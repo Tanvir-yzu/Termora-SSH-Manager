@@ -401,6 +401,7 @@ class SettingsRepository:
         "ai_error_hints": True,               # show "Explain error" in terminal panes
         "terminal_side_tab": "snippets",
         "terminal_color_scheme": "auto",
+        "launcher_shell": "cmd",          # shell opened by "termora" / "Open in Termora"
         "confirm_on_close_sessions": True,
         "sftp_show_hidden": False,
         "keys_directory": "",

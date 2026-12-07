@@ -9,7 +9,7 @@ default shown below.
 | Anthropic Claude | `https://api.anthropic.com` | `x-api-key: <key>`, `anthropic-version: 2023-06-01` | Messages API (`/v1/messages`); system prompt sent as top-level `system`. A base URL ending in `/v1` also works. |
 | Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `x-goog-api-key: <key>` | The key is sent in a header, never in the URL. `models/` prefixes are accepted. |
 | DeepSeek | `https://api.deepseek.com` | `Authorization: Bearer <key>` | OpenAI-compatible chat completions. |
-| OpenRouter | `https://openrouter.ai/api/v1` | `Authorization: Bearer <key>` | Model IDs look like `vendor/model`. Usage accounting is requested so the real cost is reported. Sends `X-Title: OpenSSH Manager`. |
+| OpenRouter | `https://openrouter.ai/api/v1` | `Authorization: Bearer <key>` | Model IDs look like `vendor/model`. Usage accounting is requested so the real cost is reported. Sends `X-Title: Termora`. |
 | Ollama | `http://localhost:11434` | none (optional `Bearer` key) | Native API: `/api/chat`, `/api/tags`. |
 | Custom | — (required) | `Authorization: Bearer <key>` if a key is set, plus custom headers | Any server implementing `POST <base>/chat/completions`. |
 

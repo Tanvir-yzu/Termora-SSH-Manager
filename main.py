@@ -36,6 +36,24 @@ def _run_gui(argv: list[str]) -> int:
     app.setApplicationVersion(config.APP_VERSION)
     app.setOrganizationName(config.APP_ORG)
 
+    # "termora" typed in Explorer / Win+R / "Open in Termora": open a terminal in that folder.
+    import os
+
+    from app.core import launch, single_instance
+    internal = launch.is_internal(argv)
+    request = None if internal else launch.parse_launch(argv[1:], os.getcwd(), config.app_base_dir())
+    pipe = single_instance.server_name(str(config.data_dir()))
+    if not internal:
+        payload = ({"action": "open_terminal", "shell": request.shell, "dir": request.directory} if request
+                   else {"action": "activate"})
+        try:
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)   # let the running window come to the front
+        except Exception:
+            pass
+        if single_instance.send_to_running(pipe, payload):
+            log.info("Handed the request to the running instance")
+            return 0
+
     from app.core.context import AppContext
     from app.core.errors import AppError
     from app.ui.main_window import MainWindow
@@ -65,6 +83,12 @@ def _run_gui(argv: list[str]) -> int:
     window = MainWindow(ctx)
     window.show()
     window.start()
+    instance = single_instance.InstanceServer(app)
+    if not internal:
+        instance.listen(pipe)
+        instance.received.connect(window.handle_remote_request)
+    if request is not None:
+        QTimer.singleShot(200, lambda: window.open_local_terminal(request.shell, request.directory))
 
     if "--smoke-test" in argv:
         QTimer.singleShot(2500, window.close)

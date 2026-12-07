@@ -1,6 +1,8 @@
 """Main application window: sidebar navigation, page stack, status bar, toasts."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import ctypes
 import logging
 
@@ -216,6 +218,34 @@ class MainWindow(QMainWindow):
         return bar
 
     # ------------------------------------------------------------------ behaviour
+    # -- launch requests (Explorer address bar, Win+R, "Open in Termora", second instance) --------
+    def open_local_terminal(self, shell: str | None, directory: str) -> None:
+        from app.core.launch import SHELLS
+        kind = shell if shell in SHELLS else self.ctx.settings.get("launcher_shell")
+        if kind not in SHELLS:
+            kind = "cmd"
+        folder = directory if directory and Path(directory).is_dir() else ""
+        self.pages["terminal"].open_local(kind, cwd=folder)
+        self.bring_to_front()
+
+    def handle_remote_request(self, payload: dict) -> None:
+        """Validated handler for messages from another Termora process of the same user."""
+        action = payload.get("action")
+        if action == "open_terminal":
+            shell = payload.get("shell")
+            folder = payload.get("dir")
+            if (shell is None or isinstance(shell, str)) and isinstance(folder, str) and len(folder) < 4096:
+                self.open_local_terminal(shell, folder)
+                return
+        self.bring_to_front()
+
+    def bring_to_front(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def start(self) -> None:
         """Start background activity once the window is visible."""
         self.update_status_bar()

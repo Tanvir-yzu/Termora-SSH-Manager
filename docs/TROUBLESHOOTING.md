@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Logs: `%LOCALAPPDATA%\OpenSSHManager\logs\openssh_manager.log`, also available from Settings → *Open logs*. The log is
+Logs: `%LOCALAPPDATA%\Termora\logs\termora.log`, also available from Settings → *Open logs*. The log is
 redacted: passwords, passphrases and private keys are never written to it. **About → Copy diagnostics** copies
 version information for bug reports.
 

@@ -8,6 +8,7 @@ started differs.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
@@ -171,7 +172,7 @@ class TerminalSession(QWidget):
         if self.is_ssh and self.server:
             s = self.server
             return f"{s.username}@{s.host}" + (f":{s.port}" if s.port != 22 else "")
-        return f"{self.title} · local"
+        return f"{self.title} · {self.profile.cwd}" if self.profile.cwd else f"{self.title} · local"
 
     def eventFilter(self, obj: QObject, e: QEvent) -> bool:
         if obj is self.term.view and e.type() == QEvent.FocusIn:
@@ -236,7 +237,8 @@ class TerminalSession(QWidget):
             return
         cols, rows = self._grid()
         try:
-            self.session.start(argv, local_environment(), cols, rows, cwd=local_start_dir())
+            start_dir = self.profile.cwd if self.profile.cwd and Path(self.profile.cwd).is_dir() else local_start_dir()
+            self.session.start(argv, local_environment(), cols, rows, cwd=start_dir)
         except Exception as e:
             log.exception("Local terminal spawn failed")
             self._abort(f"Could not start {self.title}: {e}")

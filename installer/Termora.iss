@@ -49,13 +49,26 @@ RestartApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
+Name: "explorer"; Description: "Type “termora” in File Explorer's address bar or Win+R to open a terminal in that folder"; GroupDescription: "Explorer integration:"
+Name: "foldermenu"; Description: "Add “Open in Termora” to the folder right-click menu"; GroupDescription: "Explorer integration:"
 
 [Files]
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Your Servers. One Terminal."
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+; WorkingDir = install folder: a normal start opens the app; a start from another folder opens a terminal there.
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Comment: "Your Servers. One Terminal."
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\termora.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe}"; Flags: uninsdeletekey; Tasks: explorer
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\termora.exe"; ValueType: string; ValueName: "Path"; ValueData: "{app}"; Tasks: explorer
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Termora"; ValueType: string; ValueName: ""; ValueData: "Open in Termora"; Flags: uninsdeletekey; Tasks: foldermenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Termora"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"",0"; Tasks: foldermenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Termora\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --dir ""%V"""; Tasks: foldermenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Termora"; ValueType: string; ValueName: ""; ValueData: "Open in Termora"; Flags: uninsdeletekey; Tasks: foldermenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Termora"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"",0"; Tasks: foldermenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Termora\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --dir ""%1"""; Tasks: foldermenu
 
 [InstallDelete]
 ; Shortcuts of the former "OpenSSH Manager" name.

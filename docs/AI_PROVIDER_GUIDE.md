@@ -1,6 +1,6 @@
 # AI provider guide
 
-OpenSSH Manager can use an AI model to answer questions (**AI Chat**), explain errors (**AI Debugger**)
+Termora can use an AI model to answer questions (**AI Chat**), explain errors (**AI Debugger**)
 and plan fixes step by step (**AI Agent**). AI is optional: everything else in the app works without it.
 
 ## Supported providers
@@ -97,7 +97,7 @@ is stored — never prompts or answers.
 | Provider Unavailable | The provider returned a 5xx/overloaded error. Retried automatically. |
 | Credential Unavailable | Windows Credential Manager could not be used; the key was not stored. |
 
-Logs (`%LOCALAPPDATA%\OpenSSHManager\logs`) contain request IDs, status, latency and error categories —
+Logs (`%LOCALAPPDATA%\Termora\logs`) contain request IDs, status, latency and error categories —
 never keys, headers, prompts or answers.
 
 See also: [AI_API_CONFIGURATION.md](AI_API_CONFIGURATION.md) (per-provider settings, Ollama, custom endpoints)

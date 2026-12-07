@@ -44,7 +44,7 @@ the first value it sees, so custom options cannot override them.
 
 **Non-interactive authentication.** Background work (tests, SFTP, monitoring) runs with
 `BatchMode=yes`. For password servers it uses `BatchMode=no` plus `SSH_ASKPASS_REQUIRE=force`, pointing at
-`osm-askpass.exe` (frozen build) or a generated `.cmd` wrapper (source run). The helper reads the
+`termora-askpass.exe` (frozen build) or a generated `.cmd` wrapper (source run). The helper reads the
 Windows Credential Manager entry named by `OSM_ASKPASS_KEY` and answers only prompts that contain
 "password". `PreferredAuthentications=password` ensures only the client-generated
 `user@host's password:` prompt can reach it, never server-controlled keyboard-interactive text.

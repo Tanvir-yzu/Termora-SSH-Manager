@@ -17,7 +17,7 @@ OpenSSH_for_Windows_9.5p2.
 | 8 | History & settings | ✅ | History/activity tables, CSV export, retention, backup/restore tests |
 | 9 | Security hardening | ✅ | See README "Security model"; validation/redaction/askpass tests; banner-based online detection |
 | 10 | Testing & bug fixing | ✅ | 239 automated tests + GUI E2E (13 checks) passing; live check against a real Ubuntu 24.04 / OpenSSH 9.6p1 server (2026-12-07) |
-| 11 | Windows packaging | ✅ | `dist\OpenSSHManager\OpenSSHManager.exe` + `osm-askpass.exe`; packaged smoke test and frozen-askpass password login against real ssh.exe |
+| 11 | Windows packaging | ✅ | `dist\Termora\Termora.exe` + `termora-askpass.exe`; packaged smoke test and frozen-askpass password login against real ssh.exe |
 | 12 | Documentation | ✅ | README, INSTALL, TROUBLESHOOTING, ARCHITECTURE, this checklist |
 
 ## Bugs found and fixed during verification
@@ -27,7 +27,7 @@ OpenSSH_for_Windows_9.5p2.
 - `LogLevel=ERROR` hid the "connection refused" reason. The option was removed.
 - Hosts behind proxy/TUN adapters that accept every TCP connection were reported online. Online now requires an SSH banner.
 - The dynamic property `iconSize` collided with a built-in Qt property, and `&` in labels became a mnemonic.
-- Packaged build only: terminals died instantly with exit `3221225786` (0xC000013A). PyInstaller bundled pywinpty's `conpty.dll` but not its console host `OpenConsole.exe` or `winpty-agent.exe`. The spec now bundles both, and `build.ps1` checks they are present and runs `OpenSSHManager.exe --self-test-pty` (a real ConPTY session inside the frozen app). Older packaged builds also could not read Windows Credential Manager ("No recommended backend"). `build.ps1` now runs `--self-test-keyring`, which writes, reads and deletes a throwaway entry.
+- Packaged build only: terminals died instantly with exit `3221225786` (0xC000013A). PyInstaller bundled pywinpty's `conpty.dll` but not its console host `OpenConsole.exe` or `winpty-agent.exe`. The spec now bundles both, and `build.ps1` checks they are present and runs `Termora.exe --self-test-pty` (a real ConPTY session inside the frozen app). Older packaged builds also could not read Windows Credential Manager ("No recommended backend"). `build.ps1` now runs `--self-test-keyring`, which writes, reads and deletes a throwaway entry.
 - Live server: the status probe waited passively for the banner, but transparent proxies/TUN adapters (such as Karing) connect upstream only after the client sends data. The probe now sends its identification first (RFC 4253 §4.2).
 - Live server: Windows `ssh-keyscan` 9.5 fails against current servers (`unsupported KEX method sntrup761…`). Host keys are now fetched through `ssh.exe`'s own handshake into a temporary known_hosts, with no credentials offered.
 - Live server: Windows `sftp.exe` masks group/other permission bits (`rwx******`) for real OpenSSH servers. Chmod now reads the exact mode with a constant `stat` command and passes the path on stdin; a warning appears if `stat` is unavailable.

@@ -162,6 +162,25 @@ class SettingsPage(Page):
             lambda _i: self.shell.pages["terminal"].set_color_scheme(self.term_scheme.currentData()))
         self.ctx.bus.settings_changed.connect(self._sync_term_scheme)
         f.addRow("Colour theme", self.term_scheme)
+
+        # Explorer integration: "termora" in the address bar / Win+R, and "Open in Termora"
+        self.launcher_shell = QComboBox()
+        for prof in available_local_profiles():
+            self.launcher_shell.addItem(prof.title, prof.kind)
+        self.launcher_shell.setCurrentIndex(max(0, self.launcher_shell.findData(s.get("launcher_shell"))))
+        self.launcher_shell.currentIndexChanged.connect(
+            lambda _i: self._set("launcher_shell", self.launcher_shell.currentData()))
+        f.addRow("Shell opened from Explorer", self.launcher_shell)
+        self.explorer_cmd = QCheckBox("Type “termora” in File Explorer's address bar or in Run (Win+R) to open a "
+                                      "terminal in that folder")
+        self.explorer_menu = QCheckBox("Add “Open in Termora” to the folder right-click menu")
+        f.addRow("", self.explorer_cmd)
+        f.addRow("", self.explorer_menu)
+        self.explorer_note = label("", "subtle", wrap=True)
+        f.addRow("", self.explorer_note)
+        self._load_explorer_integration()
+        self.explorer_cmd.toggled.connect(self._toggle_app_path)
+        self.explorer_menu.toggled.connect(self._toggle_context_menu)
         f.addRow("Font", self.font)
         f.addRow("Font size", self.font_size)
         f.addRow("Scrollback", self.scrollback)
@@ -203,6 +222,50 @@ class SettingsPage(Page):
         sp.setFixedWidth(150)
         sp.valueChanged.connect(lambda val: self._set(key, val, terminal=terminal))
         return sp
+
+    # -- Explorer integration ----------------------------------------------------------------------
+    @staticmethod
+    def _termora_exe() -> str | None:
+        import sys
+        return str(Path(sys.executable).resolve()) if config.IS_FROZEN else None
+
+    def _load_explorer_integration(self) -> None:
+        from app.core import shell_integration as si
+        exe = self._termora_exe()
+        try:
+            app_path, menu = si.app_path_target(), si.context_menu_target()
+        except OSError:
+            app_path = menu = None
+        same = (lambda target: bool(exe and target and Path(target).resolve() == Path(exe)))
+        for box, target in ((self.explorer_cmd, app_path), (self.explorer_menu, menu)):
+            box.blockSignals(True)
+            box.setChecked(same(target) if exe else bool(target))
+            box.setEnabled(exe is not None)
+            box.blockSignals(False)
+        if exe is None:
+            self.explorer_note.setText("Available in the installed (or portable) Termora.exe. The installer turns "
+                                       "both on; on Windows 11 the menu item is under “Show more options”.")
+        else:
+            self.explorer_note.setText("On Windows 11 the folder menu item is under “Show more options”. If Termora "
+                                       "is already open, the terminal opens as a new tab there.")
+
+    def _toggle_app_path(self, on: bool) -> None:
+        from app.core import shell_integration as si
+        exe = self._termora_exe()
+        try:
+            si.register_app_path(exe) if on and exe else si.unregister_app_path()
+        except OSError as e:
+            show_error(self, "Explorer integration", str(e))
+        self._load_explorer_integration()
+
+    def _toggle_context_menu(self, on: bool) -> None:
+        from app.core import shell_integration as si
+        exe = self._termora_exe()
+        try:
+            si.register_context_menu(exe) if on and exe else si.unregister_context_menu()
+        except OSError as e:
+            show_error(self, "Explorer integration", str(e))
+        self._load_explorer_integration()
 
     def _sync_term_scheme(self, key: str) -> None:
         if key == "terminal_color_scheme":

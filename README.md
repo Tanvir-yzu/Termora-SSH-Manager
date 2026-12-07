@@ -1,4 +1,8 @@
-# OpenSSH Manager
+# Termora SSH Manager
+
+**Your Servers. One Terminal.**
+
+> Termora was formerly called “OpenSSH Manager”. Installing Termora upgrades it in place: servers, snippets, history, settings and AI providers are copied from `%LOCALAPPDATA%\OpenSSHManager` to `%LOCALAPPDATA%\Termora` on first start (the old folder is kept as a backup), and saved passwords and API keys keep working.
 
 A Windows 10/11 desktop application for managing SSH servers. It uses the **native Windows OpenSSH
 client** (`ssh.exe`, `sftp.exe`, `ssh-keygen.exe`, `ssh-add.exe`, `ssh-keyscan.exe`) as its SSH engine
@@ -17,6 +21,15 @@ and is built with Python 3.12 and PySide6.
 | **History**           | Connection history and an audit log of actions, with filters and CSV export                                                                                                                                                                                         |
 | **Settings**          | Theme (dark/light), OpenSSH location, host-key policy, known_hosts, defaults, retention, terminal font, and database backup/restore                                                                                                                                 |
 
+
+### Open Termora from File Explorer
+
+* Type **`termora`** in File Explorer's address bar (or in Run, Win+R) — a **CMD terminal opens in that folder**.
+  If Termora is already running it opens as a new tab there.
+* Right-click a folder (or empty space in a folder) → **Open in Termora** (Windows 11: *Show more options*).
+* Command line: `Termora.exe [--cmd | --powershell | --pwsh] [--dir <folder> | <folder>]`, `--no-terminal`.
+* Settings → General → Terminal: choose the shell (default CMD) and turn both Explorer features on or off.
+  The installer enables them (per user, no administrator rights).
 
 ### Terminal shortcuts
 
@@ -54,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1          # tests -> b
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Zip     # also creates a .zip
 ```
 
-Output: `dist\OpenSSHManager\OpenSSHManager.exe` (plus `osm-askpass.exe`, runtime files and `_internal\resources`).
+Output: `dist\Termora\Termora.exe` (plus `termora-askpass.exe`, runtime files and `_internal\resources`).
 
 ## Tests
 
@@ -89,8 +102,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and
 
 | Mode     | Location                                                                                 |
 | ---------- | ------------------------------------------------------------------------------------------ |
-| Default  | `%LOCALAPPDATA%\OpenSSHManager\` (`openssh_manager.db`, `logs\`, `backups\`, `runtime\`) |
-| Portable | Put an empty `portable.flag` file next to `OpenSSHManager.exe`; data goes to `.\data\`   |
+| Default  | `%LOCALAPPDATA%\Termora\` (`termora.db`, `logs\`, `backups\`, `runtime\`) |
+| Portable | Put an empty `portable.flag` file next to `Termora.exe`; data goes to `.\data\`   |
 | Override | Set the `OSM_DATA_DIR` environment variable                                              |
 
 Host keys go to your normal `%USERPROFILE%\.ssh\known_hosts` unless you set a different file in Settings.

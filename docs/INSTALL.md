@@ -32,15 +32,15 @@ You can also click **Start agent service** on the SSH Keys page. Windows will sh
 
 ## 2a. Installer (recommended)
 
-Run `OpenSSHManager-Setup-1.0.0.exe` and click through the wizard. No administrator rights are needed.
-It installs to `%LOCALAPPDATA%\Programs\OpenSSH Manager`, adds a Start-menu shortcut (and optionally a
+Run `Termora-Setup-1.0.0.exe` and click through the wizard. No administrator rights are needed.
+It installs to `%LOCALAPPDATA%\Programs\Termora`, adds a Start-menu shortcut (and optionally a
 desktop one), and warns you if the Windows OpenSSH Client is missing. Running it again upgrades in place.
 
 ## 2b. Packaged folder (portable, no installer)
 
-1. Copy the `OpenSSHManager` folder anywhere you like, for example `C:\Program Files\OpenSSHManager` or
-   `D:\Tools\OpenSSHManager`.
-2. Run `OpenSSHManager.exe`. Keep `osm-askpass.exe` in the same folder; it supplies saved passwords to OpenSSH.
+1. Copy the `Termora` folder anywhere you like, for example `C:\Program Files\Termora` or
+   `D:\Tools\Termora`.
+2. Run `Termora.exe`. Keep `termora-askpass.exe` in the same folder; it supplies saved passwords to OpenSSH.
 3. Optional portable mode: create an empty `portable.flag` file next to the exe and all data is stored in `.\data`.
 
 ## 2c. Run from source
@@ -67,7 +67,7 @@ py -3.12 -m venv venv
 
 ## 4. Uninstall
 
-Installer: Settings → Apps → *OpenSSH Manager* → Uninstall. Portable folder: delete it. Your data is kept either way;
-to remove it as well, delete `%LOCALAPPDATA%\OpenSSHManager` (or `.\data` in portable mode).
+Installer: Settings → Apps → *Termora* → Uninstall. Portable folder: delete it. Your data is kept either way;
+to remove it as well, delete `%LOCALAPPDATA%\Termora` (or `.\data` in portable mode).
 Saved passwords are in Windows Credential Manager under *Generic credentials*, named `server:<id>@OpenSSHManager`.
 Delete them there if you no longer need them.

@@ -26,6 +26,7 @@ class TerminalProfile:
     kind: str                     # cmd | powershell | pwsh | ssh
     server_id: int | None = None
     title: str = ""
+    cwd: str = ""                 # local shells: starting folder ("" = the user's home)
 
     @property
     def is_local(self) -> bool:

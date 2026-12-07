@@ -285,13 +285,13 @@ class TerminalPage(Page):
             return None
         return self.open_profile(TerminalProfile("ssh", server_id))
 
-    def open_local(self, kind: str) -> TerminalSession | None:
+    def open_local(self, kind: str, cwd: str = "") -> TerminalSession | None:
         if kind not in LOCAL_TITLES:
             return None
         if not any(p.kind == kind for p in available_local_profiles()):
             self.toast(f"{LOCAL_TITLES[kind]} is not installed on this computer.", "warning")
             return None
-        return self.open_profile(TerminalProfile(kind, title=LOCAL_TITLES[kind]))
+        return self.open_profile(TerminalProfile(kind, title=LOCAL_TITLES[kind], cwd=cwd))
 
     def open_profile(self, profile: TerminalProfile) -> TerminalSession:
         self.ctx.bus.navigate.emit(self.key)
