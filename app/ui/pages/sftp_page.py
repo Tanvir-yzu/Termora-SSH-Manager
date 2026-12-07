@@ -420,6 +420,11 @@ class SftpPage(Page):
         self._job_seq = 0
         self._running = 0
         self._list_handle = None
+        from app.core.edit_sync import EditSync
+        self.edits = EditSync(self)                     # opened remote files, uploaded back on save
+        self.edits.changed.connect(self._edit_saved)
+        self.edits.files_changed.connect(self._sync_edits_button)
+        self._edit_jobs: dict[int, tuple] = {}
         self._build()
         self.ctx.bus.servers_changed.connect(self._fill_servers)
         self.ctx.bus.open_sftp.connect(self.open_server)
@@ -629,6 +634,10 @@ class SftpPage(Page):
         self.transfer_summary = label("No transfers", "subtle")
         head.addWidget(self.transfer_summary)
         head.addStretch(1)
+        self.btn_edits = button("Editing", "edit", on_click=self._show_edits_menu)
+        self.btn_edits.setToolTip("Files opened from a server: every time you save one, Termora uploads it back")
+        self.btn_edits.hide()
+        head.addWidget(self.btn_edits)
         head.addWidget(button("Clear finished", on_click=self.clear_finished))
         card.lay.addLayout(head)
         self.transfer_area = QScrollArea()
@@ -654,6 +663,9 @@ class SftpPage(Page):
             self.server_combo.setCurrentIndex(self.server_combo.findData(cur))
         if self.server and not self.ctx.servers.get(self.server.id):
             self._disconnect()
+        for f in self.edits.files():
+            if not self.ctx.servers.get(f.server_id):
+                self.edits.unwatch(f.local_path)
 
     def open_server(self, server_id: int) -> None:
         self.ctx.bus.navigate.emit(self.key)
@@ -911,7 +923,9 @@ class SftpPage(Page):
     OPEN_WARN_BYTES = 200 * 1024 * 1024
 
     def open_remote_file(self, e: RemoteEntry) -> None:
-        """Download a temporary copy (to Termora's data folder) and open it with the default app."""
+        """Download a temporary copy (to Termora's data folder) and open it with the default app.
+
+        The copy is then watched: saving it uploads it back to the server (see :class:`EditSync`)."""
         if not self.server or e.is_dir:
             return
         if e.size and e.size > self.OPEN_WARN_BYTES and not confirm(
@@ -921,8 +935,16 @@ class SftpPage(Page):
         import config
         folder = config.runtime_dir() / "opened" / f"server-{self.server.id}"
         folder.mkdir(parents=True, exist_ok=True)
-        self._add_job(TransferJob("download", str(folder / safe_local_name(e.name)), e.path, size=e.size,
-                                  open_after=True))
+        local = str(folder / safe_local_name(e.name))
+        watched = self.edits.get(local)
+        if watched and (watched.busy or watched.needs_upload()):
+            # The local copy has changes the server does not have yet: open it rather than replace it.
+            self._open_downloaded(local)
+            self.toast(f"{e.name} has local changes that are not on the server yet; opened your copy.", "warning")
+            return
+        if watched:
+            self.edits.unwatch(local)       # re-downloading rewrites the copy: that is not a save
+        self._add_job(TransferJob("download", local, e.path, size=e.size, open_after=True))
         self.toast(f"Opening {e.name}… (downloading a copy)", "info")
 
     def _remote_menu(self, pos) -> None:
@@ -1083,7 +1105,8 @@ class SftpPage(Page):
     def _add_job(self, job: TransferJob) -> None:
         self._job_seq += 1
         job.id = self._job_seq
-        job.server_id = self.server.id
+        if job.server_id is None:
+            job.server_id = self.server.id
         self.jobs.append(job)
         row = TransferRow(job, self.cancel_job)
         self.rows[job.id] = row
@@ -1128,11 +1151,124 @@ class SftpPage(Page):
             if job.direction == "upload" and self.server and posixpath.dirname(job.remote_path) == self.remote_path:
                 self.remote_refresh()
             if job.open_after:
+                if server:
+                    self._start_edit_sync(job, server)
                 self._open_downloaded(job.local_path)
-        elif job.status == "failed":
+        elif job.status == "failed" and not job.edit_sync:
             self.ctx.log_activity("sftp", f"{verb[:-2]} of {job.name} failed: {job.message}", "error", server)
             self.toast(f"Transfer of {job.name} failed: {job.message}", "error")
+        if job.edit_sync:
+            self._edit_uploaded(job)
         self._pump()
+
+    # -- edit and save back ------------------------------------------------------------------------------
+    def _start_edit_sync(self, job: TransferJob, server: Server) -> None:
+        """Watch a freshly opened copy; the server version it matches is recorded in the background."""
+        f = self.edits.watch(server.id, server.name, job.remote_path, job.local_path, None)
+        f.busy = True                   # until the server stamp is known
+        run_task(lambda: self.ctx.sftp.remote_stamp(server, job.remote_path),
+                 on_done=lambda stamp: self._edit_ready(f, stamp),
+                 on_error=lambda _e: self._edit_ready(f, None), context=self)
+
+    def _edit_ready(self, f, stamp) -> None:
+        f.remote_stamp = stamp
+        f.busy = False
+        self._edit_continue(f)
+
+    def _edit_continue(self, f) -> None:
+        f.dirty_again = False
+        if self.edits.get(f.local_path) is f and f.needs_upload():
+            self._edit_saved(f)
+
+    def _edit_saved(self, f) -> None:
+        """The local copy was saved: check the server copy has not changed, then upload."""
+        if f.busy or self.edits.get(f.local_path) is not f:
+            return
+        server = self.ctx.servers.get(f.server_id)
+        if not server:
+            self.edits.unwatch(f.local_path)
+            return
+        from app.core.edit_sync import local_stamp
+        f.busy, f.dirty_again = True, False
+        stamp = local_stamp(f.local_path)
+        run_task(lambda: self.ctx.sftp.remote_stamp(server, f.remote_path),
+                 on_done=lambda remote: self._edit_checked(f, server, stamp, remote),
+                 on_error=lambda e: self._edit_failed(f, stamp, error_text(e)), context=self)
+
+    def _edit_checked(self, f, server: Server, stamp, remote) -> None:
+        if self.edits.get(f.local_path) is not f:          # stopped syncing meanwhile
+            f.busy = False
+            return
+        question = None
+        if f.remote_stamp and remote is None:
+            question = (f"{f.remote_path} is no longer on {f.server_name} (deleted or moved). "
+                        "Upload your saved copy to create it again?", "Upload my copy")
+        elif f.remote_stamp and remote != f.remote_stamp:
+            question = (f"{f.remote_path} on {f.server_name} was changed by someone else after you opened it. "
+                        "Uploading your saved copy will replace those changes.", "Replace server copy")
+        if question and not confirm(self, "File changed on the server", question[0], question[1], danger=True):
+            f.busy, f.skipped = False, stamp
+            self.toast(f"{f.name} was not uploaded. Your changes are kept in the local copy; "
+                       "save again to retry.", "warning")
+            return
+        job = TransferJob("upload", f.local_path, f.remote_path, size=stamp[1] if stamp else 0, edit_sync=True)
+        job.server_id = server.id
+        self._edit_jobs[id(job)] = (f, stamp)
+        self._add_job(job)
+
+    def _edit_uploaded(self, job: TransferJob) -> None:
+        f, stamp = self._edit_jobs.pop(id(job), (None, None))
+        if f is None:
+            return
+        if job.status != "done":
+            self._edit_failed(f, stamp, job.message or job.status)
+            return
+        f.uploads += 1
+        self.edits.mark_synced(f, stamp)
+        self.toast(f"Saved {f.name} to {f.server_name}", "success")
+        server = self.ctx.servers.get(f.server_id)
+        if not server:
+            self._edit_ready(f, None)
+            return
+        run_task(lambda: self.ctx.sftp.remote_stamp(server, f.remote_path),
+                 on_done=lambda s: self._edit_ready(f, s),
+                 on_error=lambda _e: self._edit_ready(f, None), context=self)
+
+    def _edit_failed(self, f, stamp, message: str) -> None:
+        f.busy, f.skipped = False, stamp            # no retry loop: the next save tries again
+        self.ctx.log_activity("sftp", f"Saving {f.remote_path} back to {f.server_name} failed: {message}", "error",
+                              self.ctx.servers.get(f.server_id))
+        self.toast(f"Could not save {f.name} to {f.server_name}: {message}. Save again to retry.", "error")
+
+    def stop_edit_sync(self, local_path: str) -> None:
+        f = self.edits.unwatch(local_path)
+        if f:
+            self.toast(f"Stopped syncing {f.name}. Later saves stay on this PC.", "info")
+
+    def _sync_edits_button(self) -> None:
+        n = len(self.edits.files())
+        self.btn_edits.setVisible(n > 0)
+        self.btn_edits.setText(f"Editing {n} file{'s' if n != 1 else ''}")
+
+    def _show_edits_menu(self) -> None:
+        from app.core import file_open
+        m = QMenu(self)
+        for f in self.edits.files():
+            sub_menu = m.addMenu(f"{f.name}  ·  {f.server_name}")
+            sub_menu.setToolTipsVisible(True)
+            info = sub_menu.addAction(f"{f.remote_path}  ({f.uploads} upload{'s' if f.uploads != 1 else ''})")
+            info.setEnabled(False)
+            sub_menu.addAction("Open", lambda p=f.local_path: self._open_downloaded(p))
+            sub_menu.addAction("Show in File Explorer", lambda p=f.local_path: file_open.show_in_explorer(p))
+            sub_menu.addSeparator()
+            sub_menu.addAction("Stop syncing", lambda p=f.local_path: self.stop_edit_sync(p))
+        m.addSeparator()
+        m.addAction("Stop syncing all", self._stop_all_edits)
+        m.exec(self.btn_edits.mapToGlobal(self.btn_edits.rect().bottomLeft()))
+
+    def _stop_all_edits(self) -> None:
+        self.edits.clear()
+        self.toast("Stopped syncing opened files.", "info")
 
     def _open_downloaded(self, path: str) -> None:
         from app.core import file_open
@@ -1174,6 +1310,7 @@ class SftpPage(Page):
             self.transfer_summary.setText(f"{active} active · {done} completed" + (f" · {failed} failed" if failed else ""))
 
     def shutdown(self) -> None:
+        self.edits.clear()
         for j in self.jobs:
             if j.status in ("queued", "running"):
                 j.cancel_event.set()

@@ -121,6 +121,12 @@ class IconLabel(QLabel):
         self._role = role
         self.refresh()
 
+    def set_icon(self, name: str, role: str | None = None) -> None:
+        self._name = name
+        if role:
+            self._role = role
+        self.refresh()
+
     def refresh(self) -> None:
         color = getattr(theme.current(), self._role, self._role if self._role.startswith("#") else theme.current().muted)
         self.setPixmap(icons.pixmap(self._name, color, self._size))

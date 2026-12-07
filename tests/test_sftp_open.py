@@ -35,6 +35,7 @@ def page(qtbot, tmp_path, memory_keyring, monkeypatch):
     monkeypatch.setattr(file_open, "show_in_explorer", lambda p: shown.append(str(p)))
     import app.ui.pages.sftp_page as sp
     monkeypatch.setattr(sp, "confirm", lambda *a, **k: asked.append(a[1]) or False)    # user says "No"
+    monkeypatch.setattr(ctx.sftp, "remote_stamp", lambda server, path: (1, "2026-12-08 10:00"))
     pg = w.pages["sftp"]
     pg._test = (opened, shown, asked)
     yield pg

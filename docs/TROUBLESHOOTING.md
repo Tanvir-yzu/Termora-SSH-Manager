@@ -20,3 +20,20 @@ version information for bug reports.
 | Terminal shows odd characters | Choose a font that has the glyphs you need (Settings → Terminal → Font), such as Cascadia Mono. |
 | `SmartScreen` warning on the exe | The build is not code-signed. Click *More info → Run anyway*, or sign it with your own certificate (`signtool`). |
 | Database problems after an update | Settings → *Restore…* can load a backup. Every restore first saves a `pre_restore_*.db` copy of the current database next to it. |
+
+## Set up key login fails at "Sign in with the key"
+The public key was added, but the server still refuses it. Your server settings were **not** changed.
+Common causes: `PubkeyAuthentication no` in `/etc/ssh/sshd_config`, `AuthorizedKeysFile` pointing elsewhere,
+or a home folder that is group/world-writable (sshd `StrictModes`). Fix it on the server and click **Try again**;
+the key is not added twice.
+
+## A file I edited was not uploaded back
+Saved changes are uploaded only while Termora is running and the file is listed under **Editing** in the SFTP
+transfers panel. If the server copy changed after you opened it, Termora asks before replacing it; if you
+declined, or the upload failed, save the file again to retry. The local copies live in
+`%LOCALAPPDATA%\Termora\runtime\opened\server-<id>\`.
+
+## An app I started from a terminal closed with Termora
+Windowed programs (VS Code, browsers, viewers) keep running. Console programs (`python app.py`, `node`, `ping`,
+`ssh` …) are closed with Termora on purpose, so nothing keeps running invisibly. To keep a console program
+running, start it in its own window from Explorer or Windows Terminal instead.

@@ -129,6 +129,7 @@ class TransferJob:
     id: int = 0
     server_id: int | None = None
     open_after: bool = False  # download for viewing: open with the default app when done
+    edit_sync: bool = False   # upload of a saved, opened remote file (edit and save back)
     status: str = "queued"  # queued, running, done, failed, cancelled
     percent: int = 0
     current_file: str = ""
@@ -180,6 +181,17 @@ class SFTPService:
         # Server-supplied longnames: Windows sftp.exe masks permission bits in "ls -n" mode.
         r = self.run_batch(server, [f"ls -la {sftp_quote(path)}"])
         return parse_ls(r.stdout, path)
+
+    def remote_stamp(self, server: Server, path: str) -> tuple[int, str] | None:
+        """(size, modified) of a remote file from a listing of its folder, or None if it is missing.
+
+        Used to notice that a file opened for editing was changed on the server meanwhile."""
+        parent = posixpath.dirname(path.rstrip("/")) or "/"
+        name = posixpath.basename(path.rstrip("/"))
+        for e in self.list_dir(server, parent):
+            if e.name == name and not e.is_dir:
+                return e.size, e.modified
+        return None
 
     def mkdir(self, server: Server, path: str) -> None:
         self.run_batch(server, [f"mkdir {sftp_quote(path, glob_escape=False)}"])

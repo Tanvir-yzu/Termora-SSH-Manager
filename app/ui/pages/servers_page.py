@@ -133,6 +133,10 @@ class ServersPage(Page):
             button("Open SFTP", "folder", on_click=lambda: self._with_selected(self.open_sftp)),
             button("Monitor", "activity", on_click=lambda: self._with_selected(self.open_monitor)),
         ]
+        self.d_keylogin = button("Set up key login", "key", on_click=lambda: self._with_selected(self.setup_key_login),
+                                 tooltip="Create an SSH key, add it to the server and switch this server to key "
+                                         "login — no more passwords")
+        self.d_buttons.append(self.d_keylogin)
         for b in self.d_buttons:
             grid.addWidget(b)
         row = QHBoxLayout()
@@ -266,6 +270,7 @@ class ServersPage(Page):
         state = self.shell.status.state(s.id)
         probe = self.shell.status.status.get(s.id)
         self.d_dot.set_state(state)
+        self.d_keylogin.setVisible(s.auth_method is not AuthMethod.KEY)
         self.d_name.setText(s.name)
         self.d_target.setText(f"ssh {s.username}@{s.host}" + (f" -p {s.port}" if s.port != 22 else ""))
         f = self.d_fields
@@ -304,6 +309,7 @@ class ServersPage(Page):
         m.addSeparator()
         m.addAction("Test connection", lambda: self.test_server(s))
         m.addAction("Verify host key…", lambda: self.verify_host_key(s))
+        m.addAction("Set up key login…", lambda: self.setup_key_login(s))
         m.addSeparator()
         m.addAction("Edit…", lambda: self.edit_server(s))
         m.addAction("Duplicate", lambda: self.duplicate_server(s))
@@ -416,6 +422,26 @@ class ServersPage(Page):
             self.btn_test.setEnabled(True)
 
         ensure_host_trusted(self.ctx, s, self, run_test, abort)
+
+    def setup_key_login(self, s: Server) -> None:
+        """One click from password login to SSH key login (see KeyLoginService)."""
+        from app.ui.dialogs.key_login_dialog import KeyLoginDialog
+
+        def ready() -> None:
+            dlg = KeyLoginDialog(self.ctx, s, self)
+            dlg.exec()
+            res = dlg.result_info
+            if res is None:
+                return
+            self.ctx.log_activity("security", f"Key login set up for {s.name} with key {res.key.name} "
+                                              f"({res.key.fingerprint})"
+                                  + ("; saved password removed" if res.password_removed else ""), "info", res.server)
+            if res.created_key:
+                self.ctx.bus.keys_changed.emit()
+            self.ctx.bus.servers_changed.emit()
+            self.toast(f"{s.name} now signs in with the key {res.key.name}", "success")
+
+        ensure_host_trusted(self.ctx, s, self, ready)
 
     def verify_host_key(self, s: Server) -> None:
         known = self.ctx.host_keys.is_known(s.host, s.port)

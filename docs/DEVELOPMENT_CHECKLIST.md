@@ -33,6 +33,9 @@ OpenSSH_for_Windows_9.5p2.
 - Live server: Windows `sftp.exe` masks group/other permission bits (`rwx******`) for real OpenSSH servers. Chmod now reads the exact mode with a constant `stat` command and passes the path on stdin; a warning appears if `stat` is unavailable.
 
 ## Added after 1.0.0
+- **Edit and save back** (`app/core/edit_sync.py`, SFTP page): opened remote files are watched (QFileSystemWatcher + 2 s poll, 800 ms debounce, atomic-rename saves handled) and uploaded to the same path on every save. Before uploading, the remote size/date is compared with the version that was synced (`SFTPService.remote_stamp`), and a change on the server needs confirmation. Failed or declined uploads are not retried in a loop; re-opening a file with unsent edits opens the local copy instead of replacing it. Tests: `tests/test_edit_sync.py`.
+- **One-click key login** (`app/services/key_login.py`, `KeyLoginDialog`, Servers page button + context menu): generates `termora_<server>_ed25519`, installs the public key with a constant POSIX script (the key goes on stdin, validated on both ends, no duplicate lines, chmod 700/600, restorecon), proves key-only login, then switches the server; the saved password is optionally deleted. A one-time password for servers without a saved one is kept in Credential Manager only during the setup. Tests: `tests/test_key_login.py`.
+- **Keep apps opened from a terminal running** (`app/terminal/jobs.py`): silent-breakaway job plus a sweeper that adopts console descendants and leaves GUI-subsystem ones free. Crash tests: shells and `ping` die, a `pythonw` window survives (`tests/test_job_keep_apps.py`, `tests/test_unified_terminal.py`).
 - **Snippets panel** in the terminal page (DB migration v2, `snippets` table). Click to paste, ▶/Ctrl+Enter to run (bracketed paste followed by Enter), search, edit/duplicate/delete, and "Save selection as snippet" from the terminal context menu. Snippets are stored unencrypted, and the editor warns against putting secrets in them. Covered by `tests/test_snippets.py` and a GUI run against the fake sshd.
 - **Command suggestions (autocomplete)** in terminals (DB migration v3, `command_history`). The typed input is read from the screen after the prompt anchor, so shell Tab completion and history recall are reflected. A submitted line is read only when the shell breaks the line, because the echo can arrive after Enter. Never recorded: no-echo password prompts, lines after password/token-like prompts, alternate-screen input, lines with a leading space. Capped at 2000 commands per server, and the history can be cleared and disabled in Settings. Covered by `tests/test_autocomplete.py` and a GUI run against the fake sshd.
 - **Rejected logins**: monitoring pauses on authentication or host-key failures instead of retrying every few seconds, which would risk a fail2ban ban. The terminal explains a rejected password, including the root/PermitRootLogin case. Covered by tests/test_auth_failures.py.
@@ -61,6 +64,9 @@ Passed: banner probe · host-key fetch + fingerprint · password login via askpa
 - [ ] Terminal: `top`, `vim` (alternate screen), resize the window, copy/paste, Ctrl+C, reconnect
 - [ ] SFTP: upload a folder by drag & drop, download, rename, chmod, delete, cancel a large transfer
 - [ ] Monitoring at a 5 s interval for a few minutes; check the charts and the values against `top`/`df` on the server
+- [ ] Set up key login on a password server; reconnect without a password
+- [ ] Open a remote text file, edit it in Notepad/VS Code, save twice; check the server copy
+- [ ] Run `code .` in a Termora terminal, close Termora: VS Code stays open
 - [ ] Change the server host key → connection is refused with a "CHANGED" warning
 
 ## Possible next steps

@@ -82,9 +82,15 @@ TerminalPage (tabs) ── PaneArea (QSplitter tree) ── TerminalSession pane
                                                         │  TerminalWidget/TerminalView (pyte VT renderer, input tracker)
 TerminalSessionManager (registry, shutdown_all)  ───────┤
 PtySession (ConPTY via pywinpty; reader + writer threads)
-Job Object (KILL_ON_JOB_CLOSE)  ⇒  cmd.exe | powershell.exe | pwsh.exe | ssh.exe
+Job Object (KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK)  ⇒  cmd.exe | powershell.exe | pwsh.exe | ssh.exe
+   └ sweeper thread: console descendants → job;  GUI-subsystem descendants (and their trees) → left free
 ```
 
+* **Process lifetime** (`app/terminal/jobs.py`): every shell is assigned to a kill-on-close job, so a crash
+  cannot orphan it. The job allows silent breakaway; a sweeper (every 0.5 s, Toolhelp32 snapshot) walks each
+  shell's tree and assigns console programs to the job, while programs whose PE header says *Windows GUI*
+  stay outside it and survive Termora. Parent/child links are checked with creation times (pid reuse).
+  A console program missed between sweeps still loses its pseudo console when Termora goes away.
 * **Profiles** (`app/terminal/profiles.py`): `cmd`, `powershell`, `pwsh` (only when installed) and `ssh`.
   Local shells start in the user's home folder with a clean copy of the environment. The app's own
   `SSH_ASKPASS*` / `OSM_*` / PyInstaller variables are removed, so a local shell cannot reach saved server
