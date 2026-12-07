@@ -58,11 +58,17 @@ def test_dashboard_shows_stats_cards_and_actions(qtbot, window, monkeypatch):
     assert calls == ["cmd"] and navigated[-1] == "terminal"
 
 
-def test_server_grid_reflows_with_width(qtbot, window):
-    d = window.pages["dashboard"]
-    d.refresh()
-    window.resize(1800, 900)
-    qtbot.waitUntil(lambda: d.servers._cols >= 3, timeout=3000)
-    window.resize(1000, 900)
-    qtbot.waitUntil(lambda: d.servers._cols < 3, timeout=3000)
-    assert all(d.servers.grid.indexOf(c) >= 0 for c in d.servers.items)
+def test_responsive_grid_reflows_and_caps_columns(qtbot):
+    from PySide6.QtWidgets import QWidget
+    from app.ui.components.dashboard_widgets import ResponsiveGrid
+    g = ResponsiveGrid(min_width=300, spacing=14)
+    qtbot.addWidget(g)
+    g.set_widgets([QWidget() for _ in range(3)])
+    g.resize(2000, 300)
+    g.show()
+    qtbot.waitUntil(lambda: g._cols == 3, timeout=3000)          # 6 would fit, but only 3 cards
+    g.resize(640, 300)
+    qtbot.waitUntil(lambda: g._cols == 2, timeout=3000)
+    g.resize(400, 300)
+    qtbot.waitUntil(lambda: g._cols == 1, timeout=3000)
+    assert all(g.grid.indexOf(w) >= 0 for w in g.items)

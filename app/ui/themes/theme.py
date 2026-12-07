@@ -125,6 +125,7 @@ QPushButton#HeroBtnPrimary:hover {{ background: #eef2ff; }}
 #DashTile, #ServerTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 16px; }}
 #DashTile:hover, #ServerTile:hover {{ border-color: {p.border_strong}; background: {p.surface2}; }}
 #TileValue {{ font-size: 21pt; font-weight: 800; }}
+#PcValue {{ font-size: 18pt; font-weight: 800; }}
 #TileLabel {{ color: {p.text}; font-size: 10pt; font-weight: 600; }}
 #TileCaption {{ color: {p.muted}; font-size: 8.5pt; }}
 #SectionTitle {{ font-size: 13.5pt; font-weight: 700; }}

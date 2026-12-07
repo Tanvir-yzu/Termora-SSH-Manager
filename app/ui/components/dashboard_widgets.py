@@ -15,6 +15,8 @@ GRAD_A, GRAD_B = "#4f7cff", "#8b5cf6"
 
 
 def role_color(role: str) -> QColor:
+    if role.startswith("#"):
+        return QColor(role)
     p = theme.current()
     extra = {"violet": "#8b5cf6", "teal": "#14b8a6", "pink": "#ec4899", "sky": "#0ea5e9", "orange": "#f97316"}
     return QColor(extra.get(role) or getattr(p, role, p.accent))
@@ -29,7 +31,8 @@ class Chip(QWidget):
         self.setFixedSize(size, size)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.icon = IconLabel(icon, role if hasattr(theme.current(), role) else role_color(role).name(), icon_size)
+        self.icon = IconLabel(icon, role if hasattr(theme.current(), role) and not role.startswith("#")
+                              else role_color(role).name(), icon_size)
         lay.addWidget(self.icon, 0, Qt.AlignCenter)
 
     def paintEvent(self, _e) -> None:
@@ -347,6 +350,8 @@ class ResponsiveGrid(QWidget):
 
     def _relayout(self) -> None:
         cols = max(1, (self.width() + self.grid.spacing()) // (self.min_width + self.grid.spacing()))
+        if self.items:
+            cols = min(cols, len(self.items))        # never leave empty columns
         if cols == self._cols:
             return
         self._cols = cols
@@ -363,3 +368,98 @@ class ResponsiveGrid(QWidget):
 
     def sizeHint(self) -> QSize:
         return super().sizeHint()
+
+
+class Sparkline(QWidget):
+    """Filled line chart of recent values (0–100, or auto-scaled when ``auto`` is set)."""
+
+    def __init__(self, color: str, second: str | None = None, auto: bool = False, points: int = 40):
+        super().__init__()
+        self.color, self.second, self.auto, self.points = color, second, auto, points
+        self.a: list[float] = []
+        self.b: list[float] = []
+        self.setMinimumHeight(56)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def push(self, a: float | None, b: float | None = None) -> None:
+        self.a = (self.a + [a or 0.0])[-self.points:]
+        if self.second is not None:
+            self.b = (self.b + [b or 0.0])[-self.points:]
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        pal = theme.current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 2, -1, -1)
+        grid = QColor(pal.border)
+        grid.setAlphaF(0.6)
+        p.setPen(QPen(grid, 1, Qt.DashLine))
+        for frac in (0.5,):
+            y = r.top() + r.height() * frac
+            p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
+        top = 100.0
+        if self.auto:
+            top = max([1.0] + self.a + self.b) * 1.15
+        for series, color in ((self.b, self.second), (self.a, self.color)):
+            if not series or color is None:
+                continue
+            step = r.width() / max(1, self.points - 1)
+            x0 = r.right() - step * (len(series) - 1)
+            pts = [QPointF(x0 + i * step, r.bottom() - r.height() * min(1.0, v / top)) for i, v in enumerate(series)]
+            line = QPainterPath(pts[0])
+            for pt in pts[1:]:
+                line.lineTo(pt)
+            area = QPainterPath(line)
+            area.lineTo(pts[-1].x(), r.bottom())
+            area.lineTo(pts[0].x(), r.bottom())
+            area.closeSubpath()
+            g = QLinearGradient(0, r.top(), 0, r.bottom())
+            c1, c2 = QColor(color), QColor(color)
+            c1.setAlphaF(0.35)
+            c2.setAlphaF(0.02)
+            g.setColorAt(0, c1)
+            g.setColorAt(1, c2)
+            p.fillPath(area, g)
+            p.setPen(QPen(QColor(color), 1.8))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(line)
+        p.end()
+
+
+class PcTile(QFrame):
+    """Task Manager-style tile: icon · title · big value · detail lines · sparkline."""
+
+    def __init__(self, icon: str, title: str, color: str, second: str | None = None, auto: bool = False):
+        super().__init__()
+        self.setObjectName("DashTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setSpacing(4)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(Chip(icon, color, 34, 17))
+        t = QLabel(title)
+        t.setObjectName("ActionTitle")
+        head.addWidget(t)
+        head.addStretch(1)
+        self.badge = QLabel("")
+        self.badge.setObjectName("TileCaption")
+        head.addWidget(self.badge)
+        lay.addLayout(head)
+        self.value = QLabel("—")
+        self.value.setObjectName("PcValue")
+        lay.addWidget(self.value)
+        self.detail = QLabel("")
+        self.detail.setObjectName("TileCaption")
+        self.detail.setWordWrap(True)
+        lay.addWidget(self.detail)
+        self.chart = Sparkline(color, second, auto)
+        lay.addWidget(self.chart)
+        self.setMinimumWidth(220)
+
+    def set(self, value: str, detail: str = "", badge: str = "") -> None:
+        self.value.setText(value)
+        self.detail.setText(detail)
+        self.badge.setText(badge)

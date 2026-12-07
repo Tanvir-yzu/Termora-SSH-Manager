@@ -9,10 +9,11 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QListWidget, QL
                                QVBoxLayout, QWidget)
 
 from app.models.models import Server
-from app.ui.components.dashboard_widgets import (ActionTile, Chip, Hero, ResponsiveGrid, Ring, ServerCard, StatTile,
-                                                 hero_button)
+from app.ui.components.dashboard_widgets import (ActionTile, Chip, Hero, PcTile, ResponsiveGrid, Ring, ServerCard,
+                                                 StatTile, hero_button)
 from app.ui.components.widgets import Card, EmptyState, IconLabel, button, label, tool_button
 from app.ui.pages.base import Page
+from app.workers.tasks import run_task
 
 
 def _ago(ts: str | None) -> str:
@@ -151,6 +152,25 @@ class DashboardPage(Page):
             stats.setColumnStretch(i, 1)
         self.v.addLayout(stats)
 
+        # this PC (live, like Task Manager)
+        pc_head = self._section("This PC", "Live performance of this computer")
+        self.pc_sub = pc_head.itemAt(0).layout().itemAt(1).widget()
+        self.pc_uptime = label("", "subtle")
+        pc_head.addWidget(self.pc_uptime)
+        pc_head.addWidget(button("Task Manager", "activity", on_click=self._open_task_manager))
+        self.v.addLayout(pc_head)
+        self.pc_cpu = PcTile("cpu", "CPU", "#4f8cff")
+        self.pc_mem = PcTile("memory", "Memory", "#a855f7")
+        self.pc_disk = PcTile("disk", "Disk", "#22c55e")
+        self.pc_net = PcTile("network", "Wi-Fi", "#f97316", second="#fbbf24", auto=True)
+        self.pc_gpu = PcTile("chart", "GPU", "#14b8a6")
+        self.pc_grid = ResponsiveGrid(min_width=200, spacing=14)
+        self.pc_grid.set_widgets([self.pc_cpu, self.pc_mem, self.pc_disk, self.pc_net, self.pc_gpu])
+        self.v.addWidget(self.pc_grid)
+        self._sampler = None
+        self._sampling = False
+        self._pc_timer = QTimer(self, interval=2000, timeout=self._sample_pc)
+
         # quick actions
         self.v.addLayout(self._section("Quick actions", "Start something in one click"))
         actions = ResponsiveGrid(min_width=170, spacing=14)
@@ -214,6 +234,78 @@ class DashboardPage(Page):
         col.addWidget(label(sub, "subtle"))
         h.addLayout(col, 1)
         return h
+
+    # ------------------------------------------------------------------ this PC
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if not self._pc_timer.isActive():
+            self._pc_timer.start()
+            self._sample_pc()
+
+    def hideEvent(self, e) -> None:
+        super().hideEvent(e)
+        self._pc_timer.stop()            # no sampling while another page is shown
+
+    def _sample_pc(self) -> None:
+        if self._sampling:
+            return
+        self._sampling = True
+
+        def work():
+            if self._sampler is None:
+                from app.core.sysinfo import SystemSampler
+                self._sampler = SystemSampler()
+            return self._sampler.sample()
+
+        def failed(e: BaseException) -> None:
+            self._sampling = False
+            self._pc_timer.stop()
+            self.pc_sub.setText(f"Live data unavailable: {e}")
+
+        run_task(work, on_done=self._show_pc, on_error=failed, context=self)
+
+    def _show_pc(self, s) -> None:
+        from app.core.sysinfo import fmt_bytes_rate, fmt_rate, fmt_uptime
+        self._sampling = False
+        smp = self._sampler
+        gib = 1024 ** 3
+        self.pc_sub.setText(f"{smp.host}  ·  {smp.cpu_name}")
+        self.pc_uptime.setText(f"Up {fmt_uptime(s.uptime)}" + (f"  ·  {s.processes} processes" if s.processes else ""))
+        self.pc_cpu.set("—" if s.cpu is None else f"{s.cpu:.0f}%",
+                        f"{s.cpu_ghz:.2f} GHz" if s.cpu_ghz else "", "")
+        self.pc_cpu.chart.push(s.cpu)
+        mp = s.mem_percent
+        self.pc_mem.set("—" if mp is None else f"{mp:.0f}%",
+                        f"{s.mem_used / gib:.1f} / {s.mem_total / gib:.1f} GB in use" if s.mem_total else "")
+        self.pc_mem.chart.push(mp)
+        free = f"C: {s.disk_free / gib:.0f} GB free of {s.disk_total / gib:.0f} GB" if s.disk_total else ""
+        self.pc_disk.set("—" if s.disk_active is None else f"{s.disk_active:.0f}%",
+                         f"Read {fmt_bytes_rate(s.disk_read)} · Write {fmt_bytes_rate(s.disk_write)}\n{free}",
+                         "active")
+        self.pc_disk.chart.push(s.disk_active)
+        self.pc_net.findChild(QLabel, "ActionTitle").setText(s.net_kind)
+        self.pc_net.set(f"↓ {fmt_rate(s.net_rx)}", f"↑ {fmt_rate(s.net_tx)}  ·  {s.net_name}", "")
+        self.pc_net.chart.push(s.net_rx, s.net_tx)
+        if s.gpus:
+            g = s.gpus[0]
+            self.pc_gpu.findChild(QLabel, "ActionTitle").setText("GPU")
+            bits = [g.name]
+            if g.mem_total_mb:
+                bits.append(f"{(g.mem_used_mb or 0) / 1024:.1f} / {g.mem_total_mb / 1024:.1f} GB memory")
+            self.pc_gpu.set("—" if g.util is None else f"{g.util:.0f}%", "\n".join(bits),
+                            f"{g.temp:.0f} °C" if g.temp is not None else "")
+            self.pc_gpu.chart.push(g.util)
+            self.pc_gpu.show()
+        else:
+            self.pc_gpu.hide()
+
+    @staticmethod
+    def _open_task_manager() -> None:
+        import subprocess
+        try:
+            subprocess.Popen(["taskmgr.exe"])
+        except OSError:
+            pass
 
     # ------------------------------------------------------------------ actions
     def _open_local(self, kind: str) -> None:
@@ -337,3 +429,8 @@ class DashboardPage(Page):
     def on_theme_changed(self) -> None:
         self.refresh()
         self.update()
+
+    def shutdown(self) -> None:
+        self._pc_timer.stop()
+        if self._sampler is not None:
+            self._sampler.close()
