@@ -1,0 +1,403 @@
+"""SQLite access layer: connection management, migrations, transactions, backup/restore.
+
+A single connection is shared by the UI thread and background workers; all
+access is serialised through a re-entrant lock which keeps SQLite usage safe
+while avoiding "database is locked" surprises.
+"""
+from __future__ import annotations
+
+import logging
+import shutil
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator, Sequence
+
+from app.core.errors import DatabaseError
+
+log = logging.getLogger(__name__)
+
+MIGRATIONS: list[tuple[int, str]] = [
+    (1, """
+    CREATE TABLE IF NOT EXISTS ssh_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        key_type TEXT NOT NULL DEFAULT '',
+        bits INTEGER,
+        private_key_path TEXT NOT NULL UNIQUE,
+        public_key_path TEXT,
+        fingerprint TEXT NOT NULL DEFAULT '',
+        comment TEXT NOT NULL DEFAULT '',
+        has_passphrase INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS servers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL DEFAULT 22 CHECK (port BETWEEN 1 AND 65535),
+        username TEXT NOT NULL,
+        auth_method TEXT NOT NULL CHECK (auth_method IN ('key', 'agent', 'password')),
+        key_id INTEGER REFERENCES ssh_keys(id) ON DELETE SET NULL,
+        private_key_path TEXT NOT NULL DEFAULT '',
+        group_name TEXT NOT NULL DEFAULT 'Default',
+        description TEXT NOT NULL DEFAULT '',
+        extra_options TEXT NOT NULL DEFAULT '',
+        connect_timeout INTEGER NOT NULL DEFAULT 10 CHECK (connect_timeout BETWEEN 1 AND 300),
+        keepalive_interval INTEGER NOT NULL DEFAULT 30,
+        favorite INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_connected_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_servers_group ON servers(group_name);
+
+    CREATE TABLE IF NOT EXISTS connection_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+        server_name TEXT NOT NULL,
+        host TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        duration_seconds REAL
+    );
+    CREATE INDEX IF NOT EXISTS ix_history_started ON connection_history(started_at);
+
+    CREATE TABLE IF NOT EXISTS monitoring_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        ts TEXT NOT NULL,
+        ssh_ok INTEGER NOT NULL,
+        latency_ms REAL,
+        cpu_percent REAL,
+        mem_total_kb INTEGER,
+        mem_used_kb INTEGER,
+        mem_percent REAL,
+        swap_percent REAL,
+        disk_total_kb INTEGER,
+        disk_used_kb INTEGER,
+        disk_percent REAL,
+        net_rx_bytes INTEGER,
+        net_tx_bytes INTEGER,
+        net_rx_rate REAL,
+        net_tx_rate REAL,
+        load1 REAL,
+        load5 REAL,
+        load15 REAL,
+        uptime_seconds REAL,
+        cpu_count INTEGER,
+        error TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS ix_snap_server_ts ON monitoring_snapshots(server_id, ts);
+
+    CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        level TEXT NOT NULL,
+        category TEXT NOT NULL,
+        message TEXT NOT NULL,
+        server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_activity_ts ON activity_logs(ts);
+    """),
+    (2, """
+    CREATE TABLE IF NOT EXISTS snippets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_snippets_name ON snippets(name COLLATE NOCASE);
+    """),
+    (3, """
+    CREATE TABLE IF NOT EXISTS command_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        command TEXT NOT NULL,
+        use_count INTEGER NOT NULL DEFAULT 1,
+        last_used_at TEXT NOT NULL,
+        UNIQUE (server_id, command)
+    );
+    CREATE INDEX IF NOT EXISTS ix_cmdhist_server_used ON command_history(server_id, last_used_at);
+    """),
+    (4, """
+    CREATE TABLE IF NOT EXISTS local_command_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        shell TEXT NOT NULL,
+        command TEXT NOT NULL,
+        use_count INTEGER NOT NULL DEFAULT 1,
+        last_used_at TEXT NOT NULL,
+        UNIQUE (shell, command)
+    );
+    CREATE INDEX IF NOT EXISTS ix_localhist_shell_used ON local_command_history(shell, last_used_at);
+    """),
+    (5, """
+    CREATE TABLE IF NOT EXISTS ai_provider_configs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL UNIQUE,
+        provider_type TEXT NOT NULL,
+        model_id TEXT NOT NULL DEFAULT '',
+        base_url TEXT NOT NULL DEFAULT '',
+        credential_ref TEXT NOT NULL DEFAULT '',
+        headers_ref TEXT NOT NULL DEFAULT '',
+        has_custom_headers INTEGER NOT NULL DEFAULT 0,
+        timeout INTEGER NOT NULL DEFAULT 60 CHECK (timeout BETWEEN 1 AND 600),
+        is_enabled INTEGER NOT NULL DEFAULT 1,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        is_fallback INTEGER NOT NULL DEFAULT 0,
+        allow_private_network INTEGER NOT NULL DEFAULT 0,
+        max_output_tokens INTEGER NOT NULL DEFAULT 2048,
+        temperature REAL,
+        input_price_per_mtok REAL,
+        output_price_per_mtok REAL,
+        last_connection_status TEXT NOT NULL DEFAULT '',
+        last_connection_message TEXT NOT NULL DEFAULT '',
+        last_latency_ms REAL,
+        last_tested_at TEXT,
+        last_connected_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_single_default ON ai_provider_configs(is_default) WHERE is_default = 1;
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_single_fallback ON ai_provider_configs(is_fallback) WHERE is_fallback = 1;
+
+    CREATE TABLE IF NOT EXISTS ai_model_cache (
+        config_id INTEGER NOT NULL REFERENCES ai_provider_configs(id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        context_length INTEGER,
+        input_price_per_mtok REAL,
+        output_price_per_mtok REAL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (config_id, model_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_request_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id TEXT NOT NULL,
+        config_id INTEGER REFERENCES ai_provider_configs(id) ON DELETE SET NULL,
+        config_name TEXT NOT NULL,
+        provider_type TEXT NOT NULL,
+        model_id TEXT NOT NULL DEFAULT '',
+        task TEXT NOT NULL DEFAULT 'chat',
+        status TEXT NOT NULL,
+        error_kind TEXT NOT NULL DEFAULT '',
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        total_tokens INTEGER,
+        reported_cost REAL,
+        estimated_cost REAL,
+        latency_ms REAL,
+        fallback_from TEXT NOT NULL DEFAULT '',
+        attempts INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_ai_log_created ON ai_request_log(created_at);
+    CREATE INDEX IF NOT EXISTS ix_ai_log_config ON ai_request_log(config_id, created_at);
+    """),
+]
+
+# Reverse migrations, where practical: version -> SQL that undoes it (see Database.downgrade).
+DOWNGRADES: dict[int, str] = {
+    5: """
+    DROP TABLE IF EXISTS ai_request_log;
+    DROP TABLE IF EXISTS ai_model_cache;
+    DROP TABLE IF EXISTS ai_provider_configs;
+    """,
+}
+
+SCHEMA_VERSION = MIGRATIONS[-1][0]
+REQUIRED_TABLES = {"servers", "ssh_keys", "connection_history", "monitoring_snapshots",
+                   "settings", "activity_logs"}
+
+
+def now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+class Database:
+    def __init__(self, path: Path | str):
+        self.path = Path(path) if str(path) != ":memory:" else path
+        self._lock = threading.RLock()
+        self._conn = self._open()
+        self.migrate()
+
+    # -- connection ----------------------------------------------------------
+    def _open(self) -> sqlite3.Connection:
+        try:
+            if isinstance(self.path, Path):
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=15,
+                                   isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            if isinstance(self.path, Path):
+                conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            return conn
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Could not open database: {e}") from e
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                pass
+
+    # -- migrations ------------------------------------------------------------
+    def schema_version(self) -> int:
+        return int(self._conn.execute("PRAGMA user_version").fetchone()[0])
+
+    def migrate(self) -> None:
+        with self._lock:
+            current = self.schema_version()
+            for version, sql in MIGRATIONS:
+                if version <= current:
+                    continue
+                log.info("Applying database migration %s", version)
+                try:
+                    self._conn.execute("BEGIN")
+                    for stmt in _split_sql(sql):
+                        self._conn.execute(stmt)
+                    self._conn.execute(f"PRAGMA user_version = {int(version)}")
+                    self._conn.execute("COMMIT")
+                except sqlite3.Error as e:
+                    self._conn.execute("ROLLBACK")
+                    raise DatabaseError(f"Database migration {version} failed: {e}") from e
+
+    def downgrade(self, to_version: int) -> None:
+        """Undo migrations above ``to_version`` (only those with a DOWNGRADES entry)."""
+        with self._lock:
+            current = self.schema_version()
+            for version in range(current, to_version, -1):
+                sql = DOWNGRADES.get(version)
+                if sql is None:
+                    raise DatabaseError(f"Migration {version} cannot be reversed automatically.")
+                log.warning("Reverting database migration %s", version)
+                try:
+                    self._conn.execute("BEGIN")
+                    for stmt in _split_sql(sql):
+                        self._conn.execute(stmt)
+                    self._conn.execute(f"PRAGMA user_version = {int(version) - 1}")
+                    self._conn.execute("COMMIT")
+                except sqlite3.Error as e:
+                    self._conn.execute("ROLLBACK")
+                    raise DatabaseError(f"Reverting migration {version} failed: {e}") from e
+
+    # -- queries -----------------------------------------------------------------
+    def execute(self, sql: str, params: Sequence[Any] | dict = ()) -> sqlite3.Cursor:
+        with self._lock:
+            try:
+                return self._conn.execute(sql, params)
+            except sqlite3.IntegrityError as e:
+                raise DatabaseError(_integrity_message(e)) from e
+            except sqlite3.Error as e:
+                raise DatabaseError(f"Database error: {e}") from e
+
+    def query(self, sql: str, params: Sequence[Any] | dict = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self.execute(sql, params).fetchall()
+
+    def query_one(self, sql: str, params: Sequence[Any] | dict = ()) -> sqlite3.Row | None:
+        with self._lock:
+            return self.execute(sql, params).fetchone()
+
+    @contextmanager
+    def transaction(self) -> Iterator["Database"]:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            else:
+                self._conn.execute("COMMIT")
+
+    # -- backup / restore ----------------------------------------------------------
+    def backup(self, dest: Path | str) -> Path:
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            try:
+                target = sqlite3.connect(str(dest))
+                with target:
+                    self._conn.backup(target)
+                target.close()
+            except sqlite3.Error as e:
+                raise DatabaseError(f"Backup failed: {e}") from e
+        log.info("Database backed up to %s", dest)
+        return dest
+
+    @staticmethod
+    def validate_backup(src: Path | str) -> None:
+        src = Path(src)
+        if not src.is_file():
+            raise DatabaseError("Backup file does not exist.")
+        try:
+            conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
+            try:
+                ok = conn.execute("PRAGMA integrity_check").fetchone()[0]
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+            finally:
+                conn.close()
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Not a valid Termora backup: {e}") from e
+        if ok != "ok":
+            raise DatabaseError(f"Backup failed integrity check: {ok}")
+        if not REQUIRED_TABLES.issubset(tables):
+            raise DatabaseError("Backup file is not a Termora database.")
+        if version > SCHEMA_VERSION:
+            raise DatabaseError("Backup was created by a newer version of Termora.")
+
+    def restore(self, src: Path | str) -> None:
+        """Replace the live database content with ``src`` (after validation).
+        A safety copy of the current database is made first."""
+        self.validate_backup(src)
+        if isinstance(self.path, Path):
+            safety = self.path.with_name(f"pre_restore_{datetime.now():%Y%m%d_%H%M%S}.db")
+            self.backup(safety)
+        with self._lock:
+            try:
+                source = sqlite3.connect(str(src))
+                source.backup(self._conn)
+                source.close()
+            except sqlite3.Error as e:
+                raise DatabaseError(f"Restore failed: {e}") from e
+            self._conn.execute("PRAGMA foreign_keys = ON")
+        self.migrate()
+        log.info("Database restored from %s", src)
+
+
+def _split_sql(script: str) -> list[str]:
+    return [s.strip() for s in script.split(";") if s.strip()]
+
+
+def _integrity_message(e: sqlite3.IntegrityError) -> str:
+    msg = str(e)
+    if "UNIQUE" in msg and "servers.name" in msg:
+        return "A server with this name already exists."
+    if "UNIQUE" in msg and "private_key_path" in msg:
+        return "This key is already registered."
+    if "CHECK" in msg:
+        return "A value is outside of the allowed range."
+    return f"Database constraint violated: {msg}"
+
+
+def copy_file(src: Path, dst: Path) -> None:  # small helper used by restore UI
+    shutil.copy2(src, dst)

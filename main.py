@@ -1,0 +1,166 @@
+"""Termora SSH Manager entry point.
+
+Usage:
+    python main.py                      start the application
+    python main.py --screenshot DIR     (diagnostics) render every page to PNG files and exit
+    python main.py --smoke-test         (diagnostics) start, show the window briefly and exit 0
+"""
+from __future__ import annotations
+
+import logging
+import sys
+import traceback
+from pathlib import Path
+
+
+def _run_gui(argv: list[str]) -> int:
+    import config
+    from app.core.logging_setup import setup_logging
+
+    setup_logging(config.log_dir())
+    log = logging.getLogger("termora")
+    log.info("Starting %s %s (frozen=%s)", config.APP_NAME, config.APP_VERSION, config.IS_FROZEN)
+
+    try:  # taskbar grouping + icon on Windows
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{config.APP_ID}.{config.APP_VERSION}")
+    except Exception:
+        pass
+
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication(argv)
+    app.setApplicationName(config.APP_NAME)
+    app.setApplicationVersion(config.APP_VERSION)
+    app.setOrganizationName(config.APP_ORG)
+
+    from app.core.context import AppContext
+    from app.core.errors import AppError
+    from app.ui.main_window import MainWindow
+    from app.ui.themes.theme import apply_theme
+
+    def excepthook(exc_type, exc, tb):
+        log.error("Unhandled exception:\n%s", "".join(traceback.format_exception(exc_type, exc, tb)))
+        if isinstance(exc, KeyboardInterrupt):
+            app.quit()
+            return
+        try:
+            from app.ui.components.widgets import show_error
+            show_error(None, "Unexpected error", exc if isinstance(exc, AppError) else
+                       f"{exc_type.__name__}: {exc}\n\nDetails were written to the log file.")
+        except Exception:
+            pass
+
+    sys.excepthook = excepthook
+
+    try:
+        ctx = AppContext(config.database_path())
+    except AppError as e:
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, config.APP_NAME, f"Could not start: {e.user_message}")
+        return 1
+    apply_theme(app, ctx.settings.get("theme"))
+    window = MainWindow(ctx)
+    window.show()
+    window.start()
+
+    if "--smoke-test" in argv:
+        QTimer.singleShot(2500, window.close)
+    if "--screenshot" in argv:
+        out = Path(argv[argv.index("--screenshot") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        keys = [k for k in window.pages]
+
+        def shoot(i: int = 0) -> None:
+            if i >= len(keys):
+                ctx.settings.set("confirm_on_close_sessions", ctx.settings.get("confirm_on_close_sessions"))
+                window.close()
+                return
+            window.navigate(keys[i])
+            QTimer.singleShot(700, lambda: (window.grab().save(str(out / f"{i:02d}_{keys[i]}.png")), shoot(i + 1)))
+
+        QTimer.singleShot(1500, shoot)
+
+    code = app.exec()
+    ctx.close()
+    log.info("Exited with code %s", code)
+    return code
+
+
+def _self_test_pty() -> int:
+    """Packaging check: run a fixed command through ConPTY and verify its output.
+
+    Exit 0 = PTY works. Used by scripts/build.ps1 against the frozen executable, because a
+    missing pywinpty helper (OpenConsole.exe) only breaks terminals in packaged builds.
+    """
+    import os
+    import time
+
+    from winpty import PtyProcess
+
+    marker = "OSM_PTY_SELF_TEST_OK"
+    proc = PtyProcess.spawn([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"),
+                             "/c", "echo", marker], dimensions=(24, 80))
+    out, deadline = "", time.time() + 15
+    while time.time() < deadline and marker not in out:
+        try:
+            out += proc.read(4096)
+        except EOFError:
+            break
+    deadline = time.time() + 5
+    while proc.isalive() and time.time() < deadline:
+        time.sleep(0.05)
+    ok = marker in out and proc.exitstatus == 0
+    if not ok:
+        try:
+            import config
+            (config.log_dir() / "pty_self_test.txt").write_text(
+                f"exit={proc.exitstatus}\noutput={out!r}\n", encoding="utf-8")
+        except Exception:
+            pass
+    return 0 if ok else 3
+
+
+def _self_test_keyring() -> int:
+    """Packaging check: write, read and delete a throwaway Windows Credential Manager entry.
+
+    Uses a separate service name so no real saved password is touched. Exit 0 = OK.
+    """
+    import uuid
+
+    from app.security.credentials import CredentialStore
+
+    store = CredentialStore("OpenSSHManager-SelfTest")
+    key, secret = 999_999_999, uuid.uuid4().hex
+    try:
+        store.set_password(key, secret)
+        ok = store.get_password(key) == secret
+    except Exception as e:  # noqa: BLE001
+        ok = False
+        try:
+            import config
+            (config.log_dir() / "keyring_self_test.txt").write_text(f"{type(e).__name__}: {e}\n", encoding="utf-8")
+        except Exception:
+            pass
+    try:
+        store.delete_password(key)
+    except Exception:
+        pass
+    return 0 if ok else 4
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test-pty":
+        return _self_test_pty()
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test-keyring":
+        return _self_test_keyring()
+    if len(sys.argv) > 1 and sys.argv[1] == "--askpass":
+        from app.security.askpass import main as askpass_main
+        return askpass_main(sys.argv[2:])
+    return _run_gui(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

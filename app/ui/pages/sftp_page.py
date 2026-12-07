@@ -1,0 +1,950 @@
+"""Dual-pane SFTP file manager (local Windows <-> remote via OpenSSH sftp.exe)."""
+from __future__ import annotations
+
+import json
+import logging
+import posixpath
+from pathlib import Path
+
+from PySide6.QtCore import (QAbstractTableModel, QDir, QMimeData, QModelIndex, QSortFilterProxyModel, Qt,
+                            QUrl, Signal)
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileSystemModel, QFrame, QHBoxLayout,
+                               QHeaderView, QLineEdit, QMenu, QProgressBar, QScrollArea,
+                               QSplitter, QTableView, QTreeView, QVBoxLayout, QWidget)
+
+from app.core.errors import ValidationError
+from app.models.models import RemoteEntry, Server
+from app.services.sftp_service import TransferJob, remote_join
+from app.ui.components.widgets import (Card, IconLabel, PageHeader, Spinner, StatusDot, button, confirm,
+                                       error_text, fmt_bytes, label, show_error, tool_button)
+from app.ui.components import icons
+from app.ui.dialogs.misc_dialogs import ChmodDialog, ask_text
+from app.ui.flows import ensure_host_trusted
+from app.ui.pages.base import Page
+from app.ui.themes import theme
+from app.workers.tasks import run_task
+
+log = logging.getLogger(__name__)
+REMOTE_MIME = "application/x-openssh-manager-remote"
+
+
+def _valid_name(name: str) -> None:
+    if not name or name in (".", "..") or "/" in name or "\\" in name or any(ord(c) < 32 for c in name):
+        raise ValidationError("Enter a valid name (no slashes or control characters).")
+
+
+# =============================================================================== remote model
+THIS_PC = "This PC"
+_DRIVE_TYPES = {2: "USB Drive", 3: "Local Disk", 4: "Network Drive", 5: "CD Drive", 6: "RAM Disk"}
+
+
+def _drive_type(root: str) -> str:
+    try:
+        import ctypes
+        return _DRIVE_TYPES.get(ctypes.windll.kernel32.GetDriveTypeW(root.replace("/", "\\")), "Drive")
+    except Exception:  # noqa: BLE001 - non-Windows or no access
+        return "Drive"
+
+
+def list_drives() -> list[dict]:
+    """Mounted drives like Explorer shows them: 'Local Disk (C:)', 'Program (D:)'."""
+    from PySide6.QtCore import QStorageInfo
+    out = []
+    for v in QStorageInfo.mountedVolumes():
+        root = v.rootPath()
+        if not root or not v.isValid():
+            continue
+        letter = root.rstrip("/\\")
+        label = v.name() or _drive_type(root)
+        text = f"{label} ({letter})" if len(letter) == 2 and letter.endswith(":") else (label or root)
+        out.append({"root": root, "text": text, "ready": v.isReady(),
+                    "free": v.bytesAvailable() if v.isReady() else None,
+                    "total": v.bytesTotal() if v.isReady() else None})
+    return sorted(out, key=lambda d: d["root"].upper())
+
+
+def _gb(n: int | None) -> str:
+    return f"{n / 1024 ** 3:,.0f} GB" if n else "?"
+
+
+class DriveCombo(QComboBox):
+    """'This PC' + drives with native icons. The list is refreshed every time it opens (USB sticks)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFileIconProvider
+        self._icons = QFileIconProvider()
+        self.setMinimumWidth(170)
+        self.setToolTip("Switch drive")
+        self.fill()
+
+    def fill(self, current: str = "") -> None:
+        from PySide6.QtCore import QFileInfo
+        from PySide6.QtWidgets import QFileIconProvider
+        self.blockSignals(True)
+        self.clear()
+        self.addItem(self._icons.icon(QFileIconProvider.Computer), THIS_PC, "")
+        for d in list_drives():
+            self.addItem(self._icons.icon(QFileInfo(d["root"])), d["text"], d["root"])
+            tip = (f"{_gb(d['free'])} free of {_gb(d['total'])}" if d["ready"] else "Not ready")
+            self.setItemData(self.count() - 1, tip, Qt.ToolTipRole)
+        self.select_for(current)
+        self.blockSignals(False)
+
+    def select_for(self, path: str) -> None:
+        """Select the drive that contains ``path`` ('' selects This PC)."""
+        best, best_len = 0, -1
+        norm = path.replace("\\", "/").upper()
+        for i in range(1, self.count()):
+            root = (self.itemData(i) or "").upper()
+            if root and norm.startswith(root) and len(root) > best_len:
+                best, best_len = i, len(root)
+        self.blockSignals(True)
+        self.setCurrentIndex(best if path else 0)
+        self.blockSignals(False)
+
+    def showPopup(self) -> None:
+        cur = self.currentData() or ""
+        self.fill(cur)
+        super().showPopup()
+
+
+class RemoteModel(QAbstractTableModel):
+    HEAD = ("Name", "Size", "Modified", "Permissions", "Owner")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.entries: list[RemoteEntry] = []
+
+    def set_entries(self, entries: list[RemoteEntry]) -> None:
+        self.beginResetModel()
+        self.entries = entries
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.entries)
+
+    def columnCount(self, parent=QModelIndex()) -> int:
+        return len(self.HEAD)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return self.HEAD[section]
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        e = self.entries[index.row()]
+        c = index.column()
+        if role == Qt.DisplayRole:
+            return [e.name, "" if e.is_dir else fmt_bytes(e.size), e.modified, e.permissions,
+                    f"{e.owner}:{e.group}"][c]
+        if role == Qt.DecorationRole and c == 0:
+            if e.is_dir:
+                return icons.icon("folder", theme.current().accent, 16)
+            return icons.icon("link" if e.is_link else "file", theme.current().muted, 16)
+        if role == Qt.UserRole:  # sort key
+            return [(not e.is_dir, e.name.lower()), (not e.is_dir, e.size), (not e.is_dir, e.modified),
+                    e.permissions, e.owner][c]
+        if role == Qt.ToolTipRole and c == 0:
+            return e.path
+        return None
+
+    def flags(self, index):
+        f = super().flags(index)
+        if index.isValid():
+            f |= Qt.ItemIsDragEnabled
+        return f | Qt.ItemIsDropEnabled
+
+    def mimeTypes(self):
+        return [REMOTE_MIME]
+
+    def mimeData(self, indexes):
+        rows = sorted({i.row() for i in indexes})
+        payload = [{"name": self.entries[r].name, "path": self.entries[r].path, "is_dir": self.entries[r].is_dir,
+                    "size": self.entries[r].size} for r in rows]
+        md = QMimeData()
+        md.setData(REMOTE_MIME, json.dumps(payload).encode())
+        return md
+
+    def supportedDragActions(self):
+        return Qt.CopyAction
+
+    def supportedDropActions(self):
+        return Qt.CopyAction
+
+
+class _SortProxy(QSortFilterProxyModel):
+    def lessThan(self, a, b):
+        return self.sourceModel().data(a, Qt.UserRole) < self.sourceModel().data(b, Qt.UserRole)
+
+    def filterAcceptsRow(self, row, parent):
+        if self.show_hidden:
+            return True
+        return not self.sourceModel().entries[row].name.startswith(".")
+
+    show_hidden = False
+
+
+class RemoteView(QTableView):
+    files_dropped = Signal(list, str)  # local paths, target remote dir (or "" for current)
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.CopyAction)
+        self.setDropIndicatorShown(True)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and e.source() is None:
+            e.acceptProposedAction()
+        elif e.mimeData().hasUrls():
+            e.acceptProposedAction()
+        else:
+            super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        if not e.mimeData().hasUrls():
+            e.ignore()
+            return
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        target = ""
+        idx = self.indexAt(e.position().toPoint())
+        if idx.isValid():
+            src = self.model().mapToSource(idx)
+            entry = self.model().sourceModel().entries[src.row()]
+            if entry.is_dir:
+                target = entry.path
+        if paths:
+            self.files_dropped.emit(paths, target)
+        e.acceptProposedAction()
+
+
+class LocalView(QTreeView):
+    remote_dropped = Signal(list, str)  # remote entries (dicts), local target dir
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.CopyAction)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat(REMOTE_MIME):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasFormat(REMOTE_MIME):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        if not e.mimeData().hasFormat(REMOTE_MIME):
+            e.ignore()
+            return
+        entries = json.loads(bytes(e.mimeData().data(REMOTE_MIME)).decode())
+        target = ""
+        idx = self.indexAt(e.position().toPoint())
+        if idx.isValid() and self.model().isDir(idx):
+            target = self.model().filePath(idx)
+        self.remote_dropped.emit(entries, target)
+        e.acceptProposedAction()
+
+
+# =============================================================================== transfer row
+class TransferRow(QFrame):
+    def __init__(self, job: TransferJob, on_cancel):
+        super().__init__()
+        self.job = job
+        self.setObjectName("CardFlat")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 7, 8, 7)
+        lay.setSpacing(10)
+        lay.addWidget(IconLabel("upload" if job.direction == "upload" else "download", "accent", 16))
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        self.title = label(job.name)
+        self.title.setStyleSheet("font-weight: 600;")
+        self.sub = label("Queued", "subtle")
+        top = QHBoxLayout()
+        top.addWidget(self.title)
+        top.addStretch(1)
+        top.addWidget(self.sub)
+        col.addLayout(top)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setFixedHeight(6)
+        self.bar.setTextVisible(False)
+        col.addWidget(self.bar)
+        lay.addLayout(col, 1)
+        self.cancel = tool_button("x", "Cancel transfer", lambda: on_cancel(job))
+        lay.addWidget(self.cancel)
+
+    def refresh(self) -> None:
+        j = self.job
+        self.bar.setValue(j.percent)
+        if j.status == "running":
+            cur = f" · {j.current_file}" if j.current_file and j.current_file != j.name else ""
+            self.sub.setText(f"{j.percent}%{cur}")
+        elif j.status == "done":
+            self.sub.setText("Completed")
+            self.bar.setProperty("level", "ok")
+            self.bar.style().polish(self.bar)
+        elif j.status in ("failed", "cancelled"):
+            self.sub.setText(("Cancelled" if j.status == "cancelled" else f"Failed: {j.message}")[:90])
+            self.sub.setToolTip(j.message)
+            self.bar.setProperty("level", "crit")
+            self.bar.style().polish(self.bar)
+        self.cancel.setVisible(j.status in ("queued", "running"))
+
+
+# =============================================================================== page
+class SftpPage(Page):
+    key = "sftp"
+    title = "SFTP File Manager"
+    MAX_PARALLEL = 2
+
+    def __init__(self, shell):
+        super().__init__(shell)
+        self.root.setContentsMargins(20, 18, 20, 14)
+        self.server: Server | None = None
+        self.remote_path = ""
+        self.remote_home = "/"
+        self.jobs: list[TransferJob] = []
+        self.rows: dict[int, TransferRow] = {}
+        self._job_seq = 0
+        self._running = 0
+        self._list_handle = None
+        self._build()
+        self.ctx.bus.servers_changed.connect(self._fill_servers)
+        self.ctx.bus.open_sftp.connect(self.open_server)
+        self._fill_servers()
+        self._set_connected(False)
+
+    # ------------------------------------------------------------------- build
+    def _build(self) -> None:
+        self.server_combo = QComboBox()
+        self.server_combo.setMinimumWidth(260)
+        self.btn_connect = button("Connect", "plug", "primary", on_click=self._toggle_connect)
+        self.root.addWidget(PageHeader("SFTP File Manager", "Transfer files between this PC and your servers over OpenSSH SFTP.",
+                                       [self.server_combo, self.btn_connect]))
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self._build_local())
+        split.addWidget(self._build_remote())
+        split.setSizes([1, 1])
+        vsplit = QSplitter(Qt.Vertical)
+        vsplit.setChildrenCollapsible(False)
+        vsplit.addWidget(split)
+        vsplit.addWidget(self._build_transfers())
+        vsplit.setStretchFactor(0, 4)
+        vsplit.setStretchFactor(1, 1)
+        self.root.addWidget(vsplit, 1)
+
+    def _pane_header(self, icon_name: str, title: str) -> tuple[QFrame, QHBoxLayout]:
+        fr = QFrame()
+        fr.setObjectName("PaneHeader")
+        lay = QHBoxLayout(fr)
+        lay.setContentsMargins(10, 6, 6, 6)
+        lay.setSpacing(4)
+        lay.addWidget(IconLabel(icon_name, "accent", 16))
+        lay.addWidget(label(title, "h2"))
+        lay.addSpacing(6)
+        return fr, lay
+
+    def _build_local(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        head, hl = self._pane_header("disk", "Local")
+        self.drives = DriveCombo()
+        self.drives.activated.connect(lambda _i: self.local_cd(self.drives.currentData() or THIS_PC))
+        hl.addWidget(self.drives)
+        self.local_path = QLineEdit()
+        self.local_path.returnPressed.connect(lambda: self.local_cd(self.local_path.text()))
+        hl.addWidget(self.local_path, 1)
+        hl.addWidget(tool_button("arrow-up", "Parent folder", self.local_up))
+        hl.addWidget(tool_button("home", "Home folder", lambda: self.local_cd(str(Path.home()))))
+        hl.addWidget(tool_button("refresh", "Refresh", lambda: self.local_cd(self.local_dir)))
+        hl.addWidget(tool_button("folder-plus", "New folder", self.local_mkdir))
+        self.btn_upload = tool_button("upload", "Upload selected to remote folder", self.upload_selected, "accent")
+        hl.addWidget(self.btn_upload)
+        v.addWidget(head)
+        self.fs_model = QFileSystemModel(self)
+        self.fs_model.setRootPath("")
+        self.fs_model.setReadOnly(True)
+        self.fs_model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.AllDirs)
+        self.local_view = LocalView()
+        self.local_view.setModel(self.fs_model)
+        self.local_view.setRootIsDecorated(False)
+        self.local_view.setItemsExpandable(False)
+        self.local_view.setSortingEnabled(True)
+        self.local_view.sortByColumn(0, Qt.AscendingOrder)
+        self.local_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.local_view.setUniformRowHeights(True)
+        self.local_view.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.local_view.header().setStretchLastSection(False)
+        self.local_view.setColumnWidth(1, 90)
+        self.local_view.setColumnWidth(3, 140)
+        self.local_view.doubleClicked.connect(self._local_activate)
+        self.local_view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.local_view.customContextMenuRequested.connect(self._local_menu)
+        self.local_view.remote_dropped.connect(self._download_dropped)
+        v.addWidget(self.local_view, 1)
+        self.local_dir = str(Path.home())
+        self.local_cd(self.local_dir)
+        return w
+
+    def _build_remote(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        head, hl = self._pane_header("server", "Remote")
+        self.remote_dot = StatusDot("disconnected", 8)
+        hl.insertWidget(2, self.remote_dot)
+        self.remote_edit = QLineEdit()
+        self.remote_edit.setPlaceholderText("Not connected")
+        self.remote_edit.returnPressed.connect(lambda: self.remote_cd(self.remote_edit.text().strip() or "/"))
+        hl.addWidget(self.remote_edit, 1)
+        self.spinner = Spinner(16)
+        hl.addWidget(self.spinner)
+        self.remote_buttons = [
+            tool_button("arrow-up", "Parent folder", self.remote_up),
+            tool_button("home", "Home folder", lambda: self.remote_cd(self.remote_home)),
+            tool_button("refresh", "Refresh", self.remote_refresh),
+            tool_button("folder-plus", "New folder", self.remote_mkdir),
+            tool_button("download", "Download selected to local folder", self.download_selected, "accent"),
+        ]
+        for b in self.remote_buttons:
+            hl.addWidget(b)
+        v.addWidget(head)
+        self.remote_model = RemoteModel(self)
+        self.remote_proxy = _SortProxy(self)
+        self.remote_proxy.show_hidden = bool(self.ctx.settings.get("sftp_show_hidden"))
+        self.remote_proxy.setSourceModel(self.remote_model)
+        self.remote_view = RemoteView()
+        self.remote_view.setModel(self.remote_proxy)
+        self.remote_view.setSortingEnabled(True)
+        self.remote_view.sortByColumn(0, Qt.AscendingOrder)
+        self.remote_view.verticalHeader().hide()
+        self.remote_view.verticalHeader().setDefaultSectionSize(30)
+        self.remote_view.setShowGrid(False)
+        self.remote_view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.remote_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.remote_view.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        hh = self.remote_view.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        for c, wdt in ((1, 80), (2, 130), (3, 95), (4, 90)):
+            hh.setSectionResizeMode(c, QHeaderView.Interactive)
+            hh.resizeSection(c, wdt)
+        self.remote_view.doubleClicked.connect(self._remote_activate)
+        self.remote_view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.remote_view.customContextMenuRequested.connect(self._remote_menu)
+        self.remote_view.files_dropped.connect(self._upload_dropped)
+        v.addWidget(self.remote_view, 1)
+        return w
+
+    def _build_transfers(self) -> QWidget:
+        card = Card(margins=12, spacing=8)
+        head = QHBoxLayout()
+        head.addWidget(IconLabel("network", "accent", 16))
+        head.addWidget(label("Transfers", "h2"))
+        self.transfer_summary = label("No transfers", "subtle")
+        head.addWidget(self.transfer_summary)
+        head.addStretch(1)
+        head.addWidget(button("Clear finished", on_click=self.clear_finished))
+        card.lay.addLayout(head)
+        self.transfer_area = QScrollArea()
+        self.transfer_area.setWidgetResizable(True)
+        inner = QWidget()
+        inner.setObjectName("ScrollContent")
+        self.transfer_list = QVBoxLayout(inner)
+        self.transfer_list.setContentsMargins(0, 0, 0, 0)
+        self.transfer_list.setSpacing(6)
+        self.transfer_list.addStretch(1)
+        self.transfer_area.setWidget(inner)
+        card.lay.addWidget(self.transfer_area, 1)
+        card.setMinimumHeight(120)
+        return card
+
+    # ------------------------------------------------------------------- connection
+    def _fill_servers(self) -> None:
+        cur = self.server_combo.currentData()
+        self.server_combo.clear()
+        for s in self.ctx.servers.list():
+            self.server_combo.addItem(f"{s.name}  ·  {s.target}", s.id)
+        if cur is not None and self.server_combo.findData(cur) >= 0:
+            self.server_combo.setCurrentIndex(self.server_combo.findData(cur))
+        if self.server and not self.ctx.servers.get(self.server.id):
+            self._disconnect()
+
+    def open_server(self, server_id: int) -> None:
+        self.ctx.bus.navigate.emit(self.key)
+        i = self.server_combo.findData(server_id)
+        if i >= 0:
+            self.server_combo.setCurrentIndex(i)
+        if self.server and self.server.id == server_id:
+            return
+        self._disconnect()
+        self._connect()
+
+    def _toggle_connect(self) -> None:
+        if self.server:
+            self._disconnect()
+        else:
+            self._connect()
+
+    def _connect(self) -> None:
+        sid = self.server_combo.currentData()
+        server = self.ctx.servers.get(sid) if sid is not None else None
+        if not server:
+            self.toast("Select a server to connect.", "warning")
+            return
+        self.spinner.start()
+        self.btn_connect.setEnabled(False)
+        self.remote_dot.set_state("connecting")
+
+        def start() -> None:
+            rid = self.ctx.history.start(server, "sftp")
+
+            def done(home: str) -> None:
+                self.spinner.stop()
+                self.btn_connect.setEnabled(True)
+                self.server = server
+                self.remote_home = home
+                self.ctx.history.finish(rid, "success", f"SFTP session opened at {home}")
+                self.ctx.servers.touch_connected(server.id)
+                self.ctx.log_activity("sftp", f"Opened SFTP session to {server.name}", server=server)
+                self.ctx.bus.history_changed.emit()
+                self._set_connected(True)
+                self.remote_cd(home)
+
+            def failed(e: BaseException) -> None:
+                self.spinner.stop()
+                self.btn_connect.setEnabled(True)
+                self.remote_dot.set_state("error")
+                self.ctx.history.finish(rid, "failed", error_text(e))
+                self.ctx.bus.history_changed.emit()
+                show_error(self, f"SFTP connection to {server.name} failed", e)
+
+            run_task(self.ctx.sftp.home, server, on_done=done, on_error=failed, context=self)
+
+        def abort(_msg: str) -> None:
+            self.spinner.stop()
+            self.btn_connect.setEnabled(True)
+            self.remote_dot.set_state("disconnected")
+
+        ensure_host_trusted(self.ctx, server, self, start, abort)
+
+    def _disconnect(self) -> None:
+        if self._list_handle:
+            self._list_handle.cancel()
+        self.server = None
+        self.remote_path = ""
+        self.remote_model.set_entries([])
+        self._set_connected(False)
+
+    def _set_connected(self, on: bool) -> None:
+        self.remote_dot.set_state("connected" if on else "disconnected")
+        self.remote_edit.setEnabled(on)
+        if not on:
+            self.remote_edit.clear()
+        for b in self.remote_buttons:
+            b.setEnabled(on)
+        self.btn_upload.setEnabled(on)
+        self.btn_connect.setText("Disconnect" if on else "Connect")
+        from app.ui.components.widgets import set_icon
+        set_icon(self.btn_connect, "power" if on else "plug", "accent_text")
+        self.server_combo.setEnabled(not on)
+
+    # ------------------------------------------------------------------- local pane
+    def local_cd(self, path: str) -> None:
+        if path in ("", THIS_PC) or path.strip().lower() == "this pc":
+            self.local_dir = ""
+            self.fs_model.setRootPath("")
+            self.local_view.setRootIndex(QModelIndex())     # the drives, like Explorer's "This PC"
+            self.local_path.setText(THIS_PC)
+            self.drives.select_for("")
+            self.drives.fill("")
+            return
+        p = Path(path).expanduser()
+        if not p.is_dir():
+            self.toast(f"Folder not found: {path}", "error")
+            self.local_path.setText(self.local_dir)
+            return
+        self.local_dir = str(p.resolve())
+        idx = self.fs_model.setRootPath(self.local_dir)
+        self.local_view.setRootIndex(idx)
+        self.local_path.setText(self.local_dir)
+        if hasattr(self, "drives"):
+            self.drives.select_for(self.local_dir)
+
+    def local_up(self) -> None:
+        if not self.local_dir:
+            return
+        parent = Path(self.local_dir).parent
+        if str(parent) != self.local_dir:
+            self.local_cd(str(parent))
+        else:                                   # at a drive root → show all drives
+            self.local_cd(THIS_PC)
+
+    def _local_activate(self, idx) -> None:
+        path = self.fs_model.filePath(idx)
+        if self.fs_model.isDir(idx):
+            self.local_cd(path)
+        elif self.server:
+            self._queue_uploads([path], self.remote_path)
+
+    def _local_selected(self) -> list[str]:
+        """Selected files/folders. Whole drives are never returned (no accidental drive uploads)."""
+        paths = [self.fs_model.filePath(i) for i in self.local_view.selectionModel().selectedRows(0)]
+        return [p for p in paths if Path(p).parent != Path(p)]
+
+    def _local_menu(self, pos) -> None:
+        sel = self._local_selected()
+        m = QMenu(self)
+        a = m.addAction("Upload to remote folder", self.upload_selected)
+        a.setEnabled(bool(sel) and self.server is not None)
+        m.addSeparator()
+        m.addAction("New folder…", self.local_mkdir)
+        if len(sel) == 1:
+            m.addAction("Rename…", lambda: self.local_rename(sel[0]))
+        if sel:
+            m.addAction("Move to Recycle Bin…", lambda: self.local_delete(sel))
+        m.addSeparator()
+        if self.local_dir:
+            m.addAction("Open in Explorer", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.local_dir)))
+        m.exec(self.local_view.viewport().mapToGlobal(pos))
+
+    def local_mkdir(self) -> None:
+        if not self.local_dir:
+            self.toast("Open a drive or folder first.", "warning")
+            return
+        name = ask_text(self, "New folder", f"Create a folder in {self.local_dir}", "New folder", validator=_valid_name)
+        if name:
+            try:
+                (Path(self.local_dir) / name).mkdir()
+            except OSError as e:
+                show_error(self, "Could not create folder", str(e))
+
+    def local_rename(self, path: str) -> None:
+        p = Path(path)
+        name = ask_text(self, "Rename", f"New name for {p.name}", p.name, validator=_valid_name, ok_text="Rename")
+        if name and name != p.name:
+            try:
+                p.rename(p.with_name(name))
+            except OSError as e:
+                show_error(self, "Rename failed", str(e))
+
+    def local_delete(self, paths: list[str]) -> None:
+        from PySide6.QtCore import QFile
+        names = ", ".join(Path(p).name for p in paths[:5]) + (" …" if len(paths) > 5 else "")
+        if not confirm(self, "Move to Recycle Bin", f"Move {len(paths)} item(s) to the Recycle Bin?", "Move",
+                       danger=True, detail=names):
+            return
+        failed = [p for p in paths if not QFile.moveToTrash(p)[0]]
+        if failed:
+            show_error(self, "Some items could not be moved", "\n".join(failed[:10]))
+
+    # ------------------------------------------------------------------- remote pane
+    def remote_cd(self, path: str) -> None:
+        if not self.server:
+            return
+        path = posixpath.normpath(path) if path else "/"
+        if not path.startswith("/"):
+            path = posixpath.normpath(posixpath.join(self.remote_path or self.remote_home, path))
+        server = self.server
+        self.spinner.start()
+        if self._list_handle:
+            self._list_handle.cancel()
+
+        def done(entries: list[RemoteEntry]) -> None:
+            self.spinner.stop()
+            if self.server is not server:
+                return
+            self.remote_path = path
+            self.remote_edit.setText(path)
+            self.remote_model.set_entries(entries)
+
+        def failed(e: BaseException) -> None:
+            self.spinner.stop()
+            self.remote_edit.setText(self.remote_path)
+            self.toast(error_text(e), "error")
+
+        self._list_handle = run_task(self.ctx.sftp.list_dir, server, path, on_done=done, on_error=failed, context=self)
+
+    def remote_refresh(self) -> None:
+        self.remote_cd(self.remote_path or self.remote_home)
+
+    def remote_up(self) -> None:
+        if self.remote_path and self.remote_path != "/":
+            self.remote_cd(posixpath.dirname(self.remote_path.rstrip("/")) or "/")
+
+    def _entry_at(self, proxy_index) -> RemoteEntry:
+        return self.remote_model.entries[self.remote_proxy.mapToSource(proxy_index).row()]
+
+    def _remote_selected(self) -> list[RemoteEntry]:
+        return [self._entry_at(i) for i in self.remote_view.selectionModel().selectedRows(0)]
+
+    def _remote_activate(self, idx) -> None:
+        e = self._entry_at(idx)
+        if e.is_dir or e.is_link:
+            self.remote_cd(e.path)
+        else:
+            self._queue_downloads([e], self.local_dir)
+
+    def _remote_menu(self, pos) -> None:
+        if not self.server:
+            return
+        sel = self._remote_selected()
+        m = QMenu(self)
+        a = m.addAction("Download to local folder", self.download_selected)
+        a.setEnabled(bool(sel))
+        m.addSeparator()
+        m.addAction("New folder…", self.remote_mkdir)
+        if len(sel) == 1:
+            m.addAction("Rename…", lambda: self.remote_rename(sel[0]))
+            m.addAction("Permissions…", lambda: self.remote_chmod(sel[0]))
+            m.addAction("Copy path", lambda: self._copy(sel[0].path))
+        if sel:
+            m.addAction("Delete…", lambda: self.remote_delete(sel))
+        m.addSeparator()
+        hidden = m.addAction("Show hidden files")
+        hidden.setCheckable(True)
+        hidden.setChecked(self.remote_proxy.show_hidden)
+        hidden.toggled.connect(self._toggle_hidden)
+        m.addAction("Refresh", self.remote_refresh)
+        m.exec(self.remote_view.viewport().mapToGlobal(pos))
+
+    def _toggle_hidden(self, on: bool) -> None:
+        self.remote_proxy.show_hidden = on
+        self.remote_proxy.invalidateFilter()
+        self.ctx.settings.set("sftp_show_hidden", on)
+
+    def _copy(self, text: str) -> None:
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(text)
+
+    def _remote_op(self, fn, *args, success: str, activity: str) -> None:
+        server = self.server
+        self.spinner.start()
+
+        def done(_r) -> None:
+            self.spinner.stop()
+            self.toast(success, "success")
+            self.ctx.log_activity("sftp", activity, server=server)
+            self.remote_refresh()
+
+        def failed(e: BaseException) -> None:
+            self.spinner.stop()
+            show_error(self, "SFTP operation failed", e)
+            self.remote_refresh()
+
+        run_task(fn, server, *args, on_done=done, on_error=failed, context=self)
+
+    def remote_mkdir(self) -> None:
+        name = ask_text(self, "New remote folder", f"Create a folder in {self.remote_path}", "new-folder",
+                        validator=_valid_name)
+        if name:
+            path = remote_join(self.remote_path, name)
+            self._remote_op(self.ctx.sftp.mkdir, path, success=f"Created {name}",
+                            activity=f"Created remote folder {path} on {self.server.name}")
+
+    def remote_rename(self, e: RemoteEntry) -> None:
+        name = ask_text(self, "Rename", f"New name for {e.name}", e.name, validator=_valid_name, ok_text="Rename")
+        if name and name != e.name:
+            new = remote_join(posixpath.dirname(e.path), name)
+            if any(x.name == name for x in self.remote_model.entries):
+                if not confirm(self, "Overwrite?", f"<b>{name}</b> already exists. Replace it?", "Replace", danger=True):
+                    return
+            self._remote_op(self.ctx.sftp.rename, e.path, new, success=f"Renamed to {name}",
+                            activity=f"Renamed {e.path} to {new} on {self.server.name}")
+
+    def remote_chmod(self, e: RemoteEntry) -> None:
+        # Listings from Windows sftp.exe mask group/other bits ("rwx******"), so read the
+        # exact mode first; never pre-fill the dialog from masked data silently.
+        server = self.server
+        self.spinner.start()
+
+        def done(mode: int) -> None:
+            self.spinner.stop()
+            self._open_chmod(e, mode, exact=True)
+
+        def failed(err: BaseException) -> None:
+            self.spinner.stop()
+            self._open_chmod(e, e.mode, exact=False)
+
+        run_task(self.ctx.sftp.exact_mode, self.ctx.ssh, server, e.path, on_done=done, on_error=failed, context=self)
+
+    def _open_chmod(self, e: RemoteEntry, mode: int, exact: bool) -> None:
+        dlg = ChmodDialog(e.name, mode, self, exact=exact)
+        if dlg.exec():
+            self._remote_op(self.ctx.sftp.chmod, e.path, dlg.mode, success=f"Permissions of {e.name} set to {dlg.mode}",
+                            activity=f"chmod {dlg.mode} {e.path} on {self.server.name}")
+
+    def remote_delete(self, entries: list[RemoteEntry]) -> None:
+        dirs = [e for e in entries if e.is_dir and not e.is_link]
+        names = ", ".join(e.name for e in entries[:6]) + (" …" if len(entries) > 6 else "")
+        detail = f"{names}\n\nThis permanently deletes the items on {self.server.name}."
+        if dirs:
+            detail += " Folders are deleted recursively with all their contents."
+        if not confirm(self, "Delete remote items", f"Permanently delete {len(entries)} item(s)?", "Delete",
+                       danger=True, detail=detail):
+            return
+        server = self.server
+
+        def work(cancel_event=None) -> None:
+            for e in entries:
+                self.ctx.sftp.remove(server, e, cancel_event)
+
+        self._remote_op(lambda _s, cancel_event=None: work(cancel_event), success=f"Deleted {len(entries)} item(s)",
+                        activity=f"Deleted {names} in {self.remote_path} on {server.name}")
+
+    # ------------------------------------------------------------------- transfers
+    def upload_selected(self) -> None:
+        sel = self._local_selected()
+        if sel and self.server:
+            self._queue_uploads(sel, self.remote_path)
+
+    def download_selected(self) -> None:
+        sel = self._remote_selected()
+        if sel:
+            self._queue_downloads(sel, self.local_dir)
+
+    def _upload_dropped(self, paths: list[str], target: str) -> None:
+        if self.server:
+            self._queue_uploads(paths, target or self.remote_path)
+        else:
+            self.toast("Connect to a server first.", "warning")
+
+    def _download_dropped(self, entries: list[dict], target: str) -> None:
+        items = [RemoteEntry(d["name"], d["path"], d["is_dir"], d.get("size", 0), "", "") for d in entries]
+        self._queue_downloads(items, target or self.local_dir)
+
+    def _queue_uploads(self, paths: list[str], remote_dir: str) -> None:
+        existing = {e.name for e in self.remote_model.entries} if remote_dir == self.remote_path else set()
+        clashes = [Path(p).name for p in paths if Path(p).name in existing]
+        if clashes and not confirm(self, "Overwrite remote files?",
+                                   f"{len(clashes)} item(s) already exist in {remote_dir} and will be overwritten.",
+                                   "Overwrite", danger=True, detail=", ".join(clashes[:8])):
+            return
+        for p in paths:
+            src = Path(p)
+            self._add_job(TransferJob("upload", str(src), remote_join(remote_dir, src.name), is_dir=src.is_dir(),
+                                      size=src.stat().st_size if src.is_file() else 0))
+
+    def _queue_downloads(self, entries: list[RemoteEntry], local_dir: str) -> None:
+        if not local_dir:
+            self.toast("Open a drive or folder on the left first (not “This PC”), then download.", "warning")
+            return
+        clashes =[e.name for e in entries if (Path(local_dir) / e.name).exists()]
+        if clashes and not confirm(self, "Overwrite local files?",
+                                   f"{len(clashes)} item(s) already exist in {local_dir} and will be overwritten.",
+                                   "Overwrite", danger=True, detail=", ".join(clashes[:8])):
+            return
+        for e in entries:
+            self._add_job(TransferJob("download", str(Path(local_dir) / e.name), e.path, is_dir=e.is_dir, size=e.size))
+
+    def _add_job(self, job: TransferJob) -> None:
+        self._job_seq += 1
+        job.id = self._job_seq
+        job.server_id = self.server.id
+        self.jobs.append(job)
+        row = TransferRow(job, self.cancel_job)
+        self.rows[job.id] = row
+        self.transfer_list.insertWidget(self.transfer_list.count() - 1, row)
+        self._pump()
+
+    def _pump(self) -> None:
+        while self._running < self.MAX_PARALLEL:
+            job = next((j for j in self.jobs if j.status == "queued"), None)
+            if not job:
+                break
+            server = self.ctx.servers.get(job.server_id)
+            if not server:
+                job.status, job.message = "failed", "Server no longer exists"
+                self.rows[job.id].refresh()
+                continue
+            self._running += 1
+            job.status = "running"
+            self.rows[job.id].refresh()
+
+            def work(progress=None, job=job, server=server) -> TransferJob:
+                self.ctx.sftp.run_transfer(server, job, lambda j: progress(j) if progress else None)
+                return job
+
+            run_task(work, on_progress=self._job_progress, on_done=self._job_done,
+                     on_error=lambda e, job=job: self._job_error(job, e), context=self)
+        self._update_summary()
+
+    def _job_progress(self, job: TransferJob) -> None:
+        row = self.rows.get(job.id)
+        if row:
+            row.refresh()
+
+    def _job_done(self, job: TransferJob) -> None:
+        self._running -= 1
+        self._job_progress(job)
+        server = self.ctx.servers.get(job.server_id)
+        verb = "Uploaded" if job.direction == "upload" else "Downloaded"
+        if job.status == "done":
+            self.ctx.log_activity("sftp", f"{verb} {job.name} ({job.remote_path}) {'to' if job.direction == 'upload' else 'from'} "
+                                          f"{server.name if server else '?'}", server=server)
+            if job.direction == "upload" and self.server and posixpath.dirname(job.remote_path) == self.remote_path:
+                self.remote_refresh()
+        elif job.status == "failed":
+            self.ctx.log_activity("sftp", f"{verb[:-2]} of {job.name} failed: {job.message}", "error", server)
+            self.toast(f"Transfer of {job.name} failed: {job.message}", "error")
+        self._pump()
+
+    def _job_error(self, job: TransferJob, e: BaseException) -> None:
+        job.status, job.message = "failed", error_text(e)
+        self._job_done(job)
+
+    def cancel_job(self, job: TransferJob) -> None:
+        if job.status == "queued":
+            job.status, job.message = "cancelled", "Cancelled"
+            self.rows[job.id].refresh()
+            self._update_summary()
+        elif job.status == "running":
+            job.cancel_event.set()
+
+    def clear_finished(self) -> None:
+        for job in [j for j in self.jobs if j.status in ("done", "failed", "cancelled")]:
+            row = self.rows.pop(job.id)
+            row.deleteLater()
+            self.jobs.remove(job)
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        active = sum(1 for j in self.jobs if j.status in ("queued", "running"))
+        done = sum(1 for j in self.jobs if j.status == "done")
+        failed = sum(1 for j in self.jobs if j.status == "failed")
+        if not self.jobs:
+            self.transfer_summary.setText("No transfers — drag files between the panes to start")
+        else:
+            self.transfer_summary.setText(f"{active} active · {done} completed" + (f" · {failed} failed" if failed else ""))
+
+    def shutdown(self) -> None:
+        for j in self.jobs:
+            if j.status in ("queued", "running"):
+                j.cancel_event.set()
+                j.status = "cancelled" if j.status == "queued" else j.status
+
+

@@ -1,0 +1,8 @@
+-r requirements.txt
+# Testing, linting and packaging
+pytest==9.2.0
+pytest-qt==4.5.0
+paramiko==5.1.0        # local fake SSH server for integration tests only (never shipped)
+ruff==0.17.6
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10

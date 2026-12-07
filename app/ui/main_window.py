@@ -1,0 +1,341 @@
+"""Main application window: sidebar navigation, page stack, status bar, toasts."""
+from __future__ import annotations
+
+import ctypes
+import logging
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
+                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+
+import config
+from app.core.context import AppContext
+from app.services.key_service import AGENT_UNAVAILABLE
+from app.ui.components.widgets import Spinner, StatusDot, ToastManager, confirm, label, retint, set_icon, tool_button
+from app.ui.pages.about_page import AboutPage
+from app.ui.pages.ai_page import AIPage
+from app.ui.pages.base import Page
+from app.ui.pages.dashboard_page import DashboardPage
+from app.ui.pages.history_page import HistoryPage
+from app.ui.pages.keys_page import KeysPage
+from app.ui.pages.monitoring_page import MonitoringPage
+from app.ui.pages.servers_page import ServersPage
+from app.ui.pages.settings_page import SettingsPage
+from app.ui.pages.sftp_page import SftpPage
+from app.ui.pages.terminal_page import TerminalPage
+from app.ui.themes import theme
+from app.workers.managers import MonitorManager, StatusMonitor
+from app.workers.tasks import run_task
+
+log = logging.getLogger(__name__)
+
+NAV = [
+    ("WORKSPACE", None, None),
+    ("dashboard", "Dashboard", "dashboard"),
+    ("servers", "Server Manager", "server"),
+    ("terminal", "Terminal", "terminal"),
+    ("sftp", "SFTP Files", "folder"),
+    ("keys", "SSH Keys", "key"),
+    ("monitoring", "Monitoring", "activity"),
+    ("ai", "AI Assistant", "sparkles"),
+    ("SYSTEM", None, None),
+    ("history", "History", "history"),
+    ("settings", "Settings", "settings"),
+    ("about", "About", "info"),
+]
+
+
+def draw_logo(size: int) -> QPixmap:
+    """Application logo: rounded tile with a terminal prompt glyph."""
+    ratio = 2
+    px = QPixmap(size * ratio, size * ratio)
+    px.fill(Qt.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.Antialiasing)
+    s = size * ratio
+    grad = QLinearGradient(0, 0, s, s)
+    grad.setColorAt(0, QColor("#4f8cff"))
+    grad.setColorAt(1, QColor("#22d3ee"))
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, s, s), s * 0.24, s * 0.24)
+    p.fillPath(path, grad)
+    pen = QPen(QColor("white"), s * 0.085, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.drawPolyline([QPointF(s * 0.26, s * 0.32), QPointF(s * 0.46, s * 0.5), QPointF(s * 0.26, s * 0.68)])
+    p.drawLine(QPointF(s * 0.54, s * 0.70), QPointF(s * 0.76, s * 0.70))
+    p.end()
+    px.setDevicePixelRatio(ratio)
+    return px
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, ctx: AppContext):
+        super().__init__()
+        self.ctx = ctx
+        self.setWindowTitle(config.APP_WINDOW_TITLE)
+        self.setWindowIcon(self.app_icon())
+        self.resize(1440, 900)
+        self.setMinimumSize(1100, 680)
+        self.status = StatusMonitor(ctx, self)
+        self.monitors = MonitorManager(ctx, self)
+        self.pages: dict[str, Page] = {}
+        self._build()
+        self.toasts = ToastManager(self.centralWidget())
+        ctx.bus.toast.connect(self.toasts.show)
+        ctx.bus.navigate.connect(self.navigate)
+        ctx.bus.sessions_changed.connect(self._sessions_changed)
+        ctx.bus.monitoring_changed.connect(self.update_status_bar)
+        self._agent_timer = QTimer(self, interval=60000, timeout=self._check_agent)
+        self.navigate("dashboard")
+        self._apply_titlebar()
+
+    # ------------------------------------------------------------------ assets
+    @staticmethod
+    def app_logo(size: int = 32) -> QPixmap:
+        path = config.resource_dir() / "icons" / "app.png"
+        if path.is_file():
+            px = QPixmap(str(path))
+            if not px.isNull():
+                return _scaled(px, size)
+        return draw_logo(size)
+
+    def app_icon(self) -> QIcon:
+        ico = config.resource_dir() / "icons" / "app.ico"
+        if ico.is_file():
+            return QIcon(str(ico))
+        icon = QIcon()
+        for s in (16, 24, 32, 48, 64, 128, 256):
+            icon.addPixmap(draw_logo(s))
+        return icon
+
+    # ------------------------------------------------------------------ layout
+    def _build(self) -> None:
+        root = QWidget()
+        root.setObjectName("AppRoot")
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self._build_sidebar())
+        self.stack = QStackedWidget()
+        body.addWidget(self.stack, 1)
+        outer.addLayout(body, 1)
+        outer.addWidget(self._build_status_bar())
+        self.setCentralWidget(root)
+
+        # Construction order matters: the dashboard reads other pages.
+        for cls in (ServersPage, TerminalPage, SftpPage, KeysPage, MonitoringPage, AIPage, HistoryPage,
+                    SettingsPage, AboutPage, DashboardPage):
+            page = cls(self)
+            self.pages[page.key] = page
+        for key, text, _ in NAV:
+            if text:
+                self.stack.addWidget(self.pages[key])
+
+    def _build_sidebar(self) -> QWidget:
+        side = QFrame()
+        side.setObjectName("Sidebar")
+        side.setFixedWidth(240)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(14, 20, 14, 14)
+        v.setSpacing(3)
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(self.app_logo(34))
+        brand.addWidget(logo)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        t = QLabel(config.APP_NAME)
+        t.setObjectName("BrandTitle")
+        sub = QLabel(config.APP_TAGLINE)
+        sub.setToolTip(f"{config.APP_FULL_NAME} v{config.APP_VERSION}")
+        sub.setObjectName("BrandSub")
+        col.addWidget(t)
+        col.addWidget(sub)
+        brand.addLayout(col, 1)
+        v.addLayout(brand)
+        v.addSpacing(14)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        for key, text, icon_name in NAV:
+            if text is None:
+                sec = QLabel(key)
+                sec.setObjectName("NavSection")
+                v.addWidget(sec)
+                continue
+            b = QPushButton(text)
+            b.setObjectName("NavButton")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            set_icon(b, icon_name, "muted", 17)
+            b.clicked.connect(lambda _=False, k=key: self.navigate(k))
+            self.nav_group.addButton(b)
+            self.nav_buttons[key] = b
+            v.addWidget(b)
+        v.addStretch(1)
+        foot = QFrame()
+        fl = QHBoxLayout(foot)
+        fl.setContentsMargins(6, 8, 0, 0)
+        self.ssh_dot = StatusDot("unknown", 8)
+        self.ssh_label = QLabel("")
+        self.ssh_label.setObjectName("SidebarFooter")
+        fl.addWidget(self.ssh_dot)
+        fl.addWidget(self.ssh_label, 1)
+        self.theme_btn = tool_button("sun", "Toggle light/dark theme", self.toggle_theme)
+        fl.addWidget(self.theme_btn)
+        v.addWidget(foot)
+        return side
+
+    def _build_status_bar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("StatusBar")
+        bar.setFixedHeight(30)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(14, 0, 14, 0)
+        h.setSpacing(18)
+        self.sb_busy = Spinner(12)
+        self.sb_busy_text = label("")
+        self.sb_ssh = label("")
+        self.sb_agent = label("ssh-agent: checking…")
+        self.sb_sessions = label("0 sessions")
+        self.sb_monitor = label("")
+        self.sb_data = label(f"Data: {config.data_dir()}")
+        h.addWidget(self.sb_busy)
+        h.addWidget(self.sb_busy_text)
+        h.addWidget(self.sb_ssh)
+        h.addWidget(self.sb_agent)
+        h.addWidget(self.sb_sessions)
+        h.addWidget(self.sb_monitor)
+        h.addStretch(1)
+        h.addWidget(self.sb_data)
+        return bar
+
+    # ------------------------------------------------------------------ behaviour
+    def start(self) -> None:
+        """Start background activity once the window is visible."""
+        self.update_status_bar()
+        self.status.start()
+        self.monitors.restore()
+        self._check_agent()
+        self._agent_timer.start()
+        QTimer.singleShot(2000, self.ctx.apply_retention)
+        if not self.ctx.openssh.available:
+            QTimer.singleShot(600, lambda: self.ctx.bus.toast.emit(
+                "OpenSSH Client not found. See Settings for installation guidance.", "error"))
+
+    def navigate(self, key: str) -> None:
+        page = self.pages.get(key)
+        if not page:
+            return
+        self.stack.setCurrentWidget(page)
+        btn = self.nav_buttons.get(key)
+        if btn:
+            btn.setChecked(True)
+        for k, b in self.nav_buttons.items():
+            set_icon(b, b.property("osmIconName"), "accent" if k == key else "muted", 17)
+        page.on_show()
+
+    def busy(self, on: bool, text: str = "") -> None:
+        if on:
+            self.sb_busy.start()
+            self.sb_busy_text.setText(text)
+            QApplication.setOverrideCursor(Qt.BusyCursor)
+        else:
+            self.sb_busy.stop()
+            self.sb_busy_text.setText("")
+            QApplication.restoreOverrideCursor()
+
+    def update_status_bar(self) -> None:
+        o = self.ctx.openssh
+        self.ssh_dot.set_state("online" if o.available else "offline")
+        self.ssh_label.setText(o.version.replace("OpenSSH_for_Windows_", "OpenSSH ") if o.available else "OpenSSH missing")
+        self.sb_ssh.setText(f"{o.version or 'OpenSSH not found'}")
+        n = len(self.monitors.timers)
+        self.sb_monitor.setText(f"{n} monitored" if n else "")
+
+    def _sessions_changed(self, n: int) -> None:
+        self.sb_sessions.setText(f"{n} active session{'s' if n != 1 else ''}")
+        btn = self.nav_buttons["terminal"]
+        btn.setText(f"Terminal   ({n})" if n else "Terminal")
+
+    def _check_agent(self) -> None:
+        def done(st) -> None:
+            self.sb_agent.setText("ssh-agent: " + ("not running" if st.state == AGENT_UNAVAILABLE else
+                                                   f"{len(st.fingerprints)} key(s)"))
+        run_task(self.ctx.key_service.agent_status, on_done=done, context=self)
+
+    # ------------------------------------------------------------------ theme
+    def toggle_theme(self) -> None:
+        self.set_theme("light" if self.ctx.settings.get("theme") == "dark" else "dark")
+
+    def set_theme(self, name: str) -> None:
+        self.ctx.settings.set("theme", name)
+        theme.apply_theme(QApplication.instance(), name)
+        retint(self)
+        set_icon(self.theme_btn, "sun" if name == "dark" else "moon", "muted")
+        for p in self.pages.values():
+            p.on_theme_changed()
+        settings_page = self.pages.get("settings")
+        if settings_page and settings_page.theme.currentData() != name:
+            settings_page.theme.blockSignals(True)
+            settings_page.theme.setCurrentIndex(settings_page.theme.findData(name))
+            settings_page.theme.blockSignals(False)
+        self.ctx.bus.theme_changed.emit(name)
+        self._apply_titlebar()
+
+    def _apply_titlebar(self) -> None:
+        """Ask Windows 10/11 DWM for a dark/light title bar matching the theme."""
+        try:
+            hwnd = int(self.winId())
+            value = ctypes.c_int(1 if theme.current().name == "dark" else 0)
+            for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (new / pre-20H1)
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                    break
+        except Exception:  # pragma: no cover - non-Windows or old builds
+            pass
+
+    # ------------------------------------------------------------------ events
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if hasattr(self, "toasts"):
+            self.toasts.layout()
+
+    def closeEvent(self, e) -> None:
+        active = self.pages["terminal"].active_count()
+        transfers = sum(1 for j in self.pages["sftp"].jobs if j.status in ("queued", "running"))
+        if (active or transfers) and self.ctx.settings.get("confirm_on_close_sessions"):
+            parts = []
+            if active:
+                parts.append(f"{active} running terminal session(s)")
+            if transfers:
+                parts.append(f"{transfers} running transfer(s)")
+            if not confirm(self, "Quit Termora", f"There are {' and '.join(parts)}. Quit anyway?", "Quit",
+                           danger=True):
+                e.ignore()
+                return
+        self.shutdown()
+        e.accept()
+
+    def shutdown(self) -> None:
+        log.info("Shutting down")
+        self.status.stop()
+        self._agent_timer.stop()
+        self.monitors.stop_all()
+        for p in self.pages.values():
+            try:
+                p.shutdown()
+            except Exception as ex:  # noqa: BLE001
+                log.warning("Page shutdown failed: %s", ex)
+        from app.workers.tasks import pool
+        pool().waitForDone(4000)
+
+
+def _scaled(px: QPixmap, size: int) -> QPixmap:
+    out = px.scaled(QSize(size * 2, size * 2), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    out.setDevicePixelRatio(2)
+    return out

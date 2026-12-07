@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+build/
+dist/
+data/
+.pytest_cache/
+.ruff_cache/
+portable.flag
+dist_staging/
+dist_release/
