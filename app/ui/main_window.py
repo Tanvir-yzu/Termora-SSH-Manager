@@ -6,10 +6,10 @@ from pathlib import Path
 import ctypes
 import logging
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+                               QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 import config
 from app.core.context import AppContext
@@ -290,13 +290,43 @@ class MainWindow(QMainWindow):
         page = self.pages.get(key)
         if not page:
             return
+        previous = self.stack.currentWidget()
         self.stack.setCurrentWidget(page)
         btn = self.nav_buttons.get(key)
         if btn:
             btn.setChecked(True)
         for k, b in self.nav_buttons.items():
             set_icon(b, b.property("osmIconName"), "accent" if k == key else "muted", 17)
+        if previous is not page and previous is not None and key != "terminal":
+            self._fade_in(page)
         page.on_show()
+
+    def _fade_in(self, page: QWidget) -> None:
+        """Short opacity fade when switching pages; the effect is removed afterwards."""
+        if getattr(self, "_page_anim", None) is None:
+            self._page_anim_target: QWidget | None = None
+            a = QPropertyAnimation(self)
+            a.setPropertyName(b"opacity")
+            a.setDuration(170)
+            a.setEasingCurve(QEasingCurve.OutCubic)
+            a.finished.connect(self._fade_done)
+            self._page_anim = a
+        a = self._page_anim
+        a.stop()
+        if self._page_anim_target is not None:
+            self._page_anim_target.setGraphicsEffect(None)
+        fx = QGraphicsOpacityEffect(page)
+        page.setGraphicsEffect(fx)
+        self._page_anim_target = page
+        a.setTargetObject(fx)
+        a.setStartValue(0.0)
+        a.setEndValue(1.0)
+        a.start()
+
+    def _fade_done(self) -> None:
+        if self._page_anim_target is not None:
+            self._page_anim_target.setGraphicsEffect(None)
+            self._page_anim_target = None
 
     def busy(self, on: bool, text: str = "") -> None:
         if on:

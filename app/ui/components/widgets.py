@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Callable, Iterable
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
-                            Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
+                            QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy, QToolButton,
@@ -191,9 +191,18 @@ class PageHeader(QWidget):
 
 
 class StatCard(Card):
-    def __init__(self, icon_name: str, title: str, value: str = "—", role: str = "accent"):
+    def __init__(self, icon_name: str, title: str, value: str = "—", role: str = "accent",
+                 on_click: Callable[[], None] | None = None):
         super().__init__(margins=16, spacing=6)
         self._role = role
+        self._on_click = on_click
+        self.installEventFilter(self)
+        if on_click:
+            self.setCursor(Qt.PointingHandCursor)
+        self._count = QVariantAnimation(self)
+        self._count.setDuration(380)
+        self._count.setEasingCurve(QEasingCurve.OutCubic)
+        self._count.valueChanged.connect(lambda x: self.value.setText(str(int(x))))
         top = QHBoxLayout()
         top.setSpacing(8)
         self.icon = IconLabel(icon_name, role, 18)
@@ -216,7 +225,28 @@ class StatCard(Card):
         self.setMinimumWidth(170)
 
     def set_value(self, v: str) -> None:
-        self.value.setText(v)
+        if v == self.value.text():
+            return
+        self._count.stop()
+        try:
+            start, end = int(self.value.text()), int(v)
+        except ValueError:
+            self.value.setText(v)
+            return
+        self._count.setStartValue(start)
+        self._count.setEndValue(end)
+        self._count.start()
+
+    def eventFilter(self, obj, ev):
+        if obj is self and ev.type() in (QEvent.Enter, QEvent.Leave):
+            self.setProperty("hover", ev.type() == QEvent.Enter)
+            repolish(self)
+        return super().eventFilter(obj, ev)
+
+    def mouseReleaseEvent(self, ev) -> None:
+        if self._on_click and ev.button() == Qt.LeftButton and self.rect().contains(ev.position().toPoint()):
+            self._on_click()
+        super().mouseReleaseEvent(ev)
 
     def refresh_theme(self) -> None:
         p = theme.current()

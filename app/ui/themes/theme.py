@@ -95,8 +95,37 @@ QLabel[role="badge-warning"] {{ background: {warning_soft}; border-radius: 9px; 
 QLabel[role="badge-accent"] {{ background: {p.accent_soft}; border-radius: 9px; padding: 2px 9px; color: {p.accent}; font-size: 8.5pt; font-weight: 600; }}
 
 #Card {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; }}
+#Card[hover="true"] {{ border-color: {p.border_strong}; background: {p.surface2}; }}
 #CardFlat {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 12px; }}
+QListWidget#DashList {{ background: transparent; border: none; }}
+QListWidget#DashList::item {{ border-radius: 8px; padding: 2px; }}
+QListWidget#DashList::item:hover {{ background: {p.hover}; }}
+QListWidget#DashList::item:selected {{ background: {p.selection}; }}
 #StatValue {{ font-size: 22pt; font-weight: 700; }}
+/* ---------- home dashboard ---------- */
+#HeroDate {{ color: rgba(255,255,255,0.78); font-size: 8.5pt; font-weight: 700; letter-spacing: 1px; }}
+#HeroTitle {{ color: #ffffff; font-size: 23pt; font-weight: 800; }}
+#HeroText {{ color: rgba(255,255,255,0.86); font-size: 10.5pt; }}
+QPushButton#HeroBtn {{ background: rgba(255,255,255,0.14); color: #ffffff; border: 1px solid rgba(255,255,255,0.30);
+    border-radius: 11px; padding: 9px 16px; font-weight: 600; }}
+QPushButton#HeroBtn:hover {{ background: rgba(255,255,255,0.24); }}
+QPushButton#HeroBtnPrimary {{ background: #ffffff; color: #3b4fd8; border: none; border-radius: 11px; padding: 9px 18px;
+    font-weight: 700; }}
+QPushButton#HeroBtnPrimary:hover {{ background: #eef2ff; }}
+#DashTile, #ServerTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 16px; }}
+#DashTile:hover, #ServerTile:hover {{ border-color: {p.border_strong}; background: {p.surface2}; }}
+#TileValue {{ font-size: 21pt; font-weight: 800; }}
+#TileLabel {{ color: {p.text}; font-size: 10pt; font-weight: 600; }}
+#TileCaption {{ color: {p.muted}; font-size: 8.5pt; }}
+#SectionTitle {{ font-size: 13.5pt; font-weight: 700; }}
+#ActionTitle {{ font-size: 10.5pt; font-weight: 700; }}
+#ActionText {{ color: {p.muted}; font-size: 9pt; }}
+#ServerName {{ font-size: 11pt; font-weight: 700; }}
+#ServerTarget {{ color: {p.muted}; font-size: 9pt; }}
+#RowTitle {{ font-weight: 600; }}
+#StatusPill {{ color: {p.muted}; font-size: 8.5pt; font-weight: 600; }}
+#StatusPill[state="online"] {{ color: {p.success}; }}
+#StatusPill[state="offline"] {{ color: {p.danger}; }}
 #StatLabel {{ color: {p.muted}; font-size: 9pt; font-weight: 600; }}
 #Banner {{ background: {p.accent_soft}; border: 1px solid {p.accent}; border-radius: 12px; }}
 #BannerWarn {{ background: {_soft(p.warning, 0.10)}; border: 1px solid {p.warning}; border-radius: 12px; }}
