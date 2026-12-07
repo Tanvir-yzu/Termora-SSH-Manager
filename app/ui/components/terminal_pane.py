@@ -11,10 +11,13 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
+    QMenu,
+    QSizePolicy,
     QSplitter,
     QToolButton,
     QVBoxLayout,
@@ -37,7 +40,6 @@ from app.ui.components.widgets import (
     StatusDot,
     button,
     error_text,
-    label,
     repolish,
     tool_button,
 )
@@ -47,6 +49,40 @@ if TYPE_CHECKING:
     from app.ui.pages.terminal_page import TerminalPage
 
 log = logging.getLogger(__name__)
+
+
+class ElidedLabel(QLabel):
+    """A label that shrinks with "…" instead of forcing its parent wider."""
+
+    def __init__(self, text: str = "", role: str | None = None):
+        super().__init__()
+        self._full = text
+        if role:
+            self.setProperty("role", role)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+        super().setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt naming
+        self._full = text
+        self.setToolTip(text if text else "")
+        super().setText(text)
+        self._elide()
+
+    def text_width(self) -> int:
+        return self.fontMetrics().horizontalAdvance(self._full)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._elide()
+
+    def _elide(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.ElideRight, max(0, self.width()))
+        if shown != super().text():
+            super().setText(shown)
 
 
 class TerminalSession(QWidget):
@@ -90,10 +126,13 @@ class TerminalSession(QWidget):
         hl = QHBoxLayout(self.header)
         hl.setContentsMargins(12, 5, 8, 5)
         hl.setSpacing(6)
+        self._header_layout = hl
         self.dot = StatusDot("unknown", 9)
-        self.status_label = label("", "muted")
+        # Labels may shrink (elided) instead of pushing the buttons out of a narrow split pane.
+        self.title_label = ElidedLabel(self._subtitle(), "mono")
+        self.status_label = ElidedLabel("", "muted")
         hl.addWidget(self.dot)
-        hl.addWidget(label(self._subtitle(), "mono"))
+        hl.addWidget(self.title_label, 2)
         hl.addWidget(self.status_label, 1)
         self.btn_ai_hint = button("Explain error", "sparkles", "primary",
                                   tooltip="Looks like the last command failed. Ask the AI to explain it "
@@ -106,26 +145,51 @@ class TerminalSession(QWidget):
         stop_tip = "Disconnect" if self.is_ssh else "Stop process"
         self.btn_restart = tool_button("refresh", restart_tip, self.restart)
         self.btn_stop = tool_button("power", stop_tip, self.disconnect)
-        hl.addWidget(tool_button("copy", "Copy selection (Ctrl+Shift+C)", lambda: self.term.view.copy_selection()))
-        hl.addWidget(tool_button("clipboard", "Paste (Ctrl+Shift+V)", lambda: self.term.view.paste()))
-        for text, tip, delta in (("A−", "Smaller text (Ctrl+Shift+- or Ctrl+Wheel)", -1),
-                                 ("A+", "Larger text (Ctrl+Shift++ or Ctrl+Wheel)", 1)):
+        self.btn_close = tool_button("x", "Close pane (Ctrl+Shift+W)", lambda: self.close_requested.emit(self))
+        self._closable = False
+
+        def zoom_button(text: str, tip: str, delta: int) -> QToolButton:
             zb = QToolButton()
             zb.setText(text)
             zb.setToolTip(tip)
             zb.setProperty("variant", "ghost")
             zb.setCursor(Qt.PointingHandCursor)
             zb.clicked.connect(lambda _=False, d=delta: self.term.view.zoom(d))
-            hl.addWidget(zb)
-        hl.addWidget(tool_button("columns", "Split right (Alt+Shift+=)",
-                                 lambda: self.split_requested.emit(self, Qt.Horizontal)))
-        hl.addWidget(tool_button("rows", "Split down (Alt+Shift+-)",
-                                 lambda: self.split_requested.emit(self, Qt.Vertical)))
-        hl.addWidget(self.btn_restart)
-        hl.addWidget(self.btn_stop)
-        self.btn_close = tool_button("x", "Close pane (Ctrl+Shift+W)", lambda: self.close_requested.emit(self))
-        self.btn_close.hide()
-        hl.addWidget(self.btn_close)
+            return zb
+
+        btn_copy = tool_button("copy", "Copy selection (Ctrl+Shift+C)", lambda: self.term.view.copy_selection())
+        btn_paste = tool_button("clipboard", "Paste (Ctrl+Shift+V)", lambda: self.term.view.paste())
+        btn_smaller = zoom_button("A−", "Smaller text (Ctrl+Shift+- or Ctrl+Wheel)", -1)
+        btn_larger = zoom_button("A+", "Larger text (Ctrl+Shift++ or Ctrl+Wheel)", 1)
+        btn_right = tool_button("columns", "Split right (Alt+Shift+=)",
+                                lambda: self.split_requested.emit(self, Qt.Horizontal))
+        btn_down = tool_button("rows", "Split down (Alt+Shift+-)", lambda: self.split_requested.emit(self, Qt.Vertical))
+        # Display order, and the order in which buttons move into the "More" menu when space runs out
+        # (first entry = first to go).
+        order = [btn_copy, btn_paste, btn_smaller, btn_larger, btn_right, btn_down, self.btn_restart, self.btn_stop,
+                 self.btn_close]
+        self._overflow_order = [btn_smaller, btn_larger, btn_paste, btn_copy, btn_down, btn_right, self.btn_restart,
+                                self.btn_stop, self.btn_close]
+        for b in order:
+            hl.addWidget(b)
+        self.btn_more = tool_button("more", "More actions")
+        self.btn_more.setPopupMode(QToolButton.InstantPopup)
+        self._more_menu = QMenu(self.btn_more)
+        self._more_menu.aboutToShow.connect(self._fill_more_menu)
+        self.btn_more.setMenu(self._more_menu)
+        hl.addWidget(self.btn_more)
+        self._menu_actions = [
+            (btn_copy, "Copy selection", lambda: self.term.view.copy_selection()),
+            (btn_paste, "Paste", lambda: self.term.view.paste()),
+            (btn_smaller, "Smaller text", lambda: self.term.view.zoom(-1)),
+            (btn_larger, "Larger text", lambda: self.term.view.zoom(1)),
+            (btn_right, "Split right", lambda: self.split_requested.emit(self, Qt.Horizontal)),
+            (btn_down, "Split down", lambda: self.split_requested.emit(self, Qt.Vertical)),
+            (self.btn_restart, "Reconnect" if self.is_ssh else "Restart", self.restart),
+            (self.btn_stop, "Disconnect" if self.is_ssh else "Stop process", self.disconnect),
+            (self.btn_close, "Close pane", lambda: self.close_requested.emit(self)),
+        ]
+        self.header.installEventFilter(self)
         lay.addWidget(self.header)
 
         self.term = TerminalWidget(
@@ -172,12 +236,54 @@ class TerminalSession(QWidget):
         if self.is_ssh and self.server:
             s = self.server
             return f"{s.username}@{s.host}" + (f":{s.port}" if s.port != 22 else "")
-        return f"{self.title} · {self.profile.cwd}" if self.profile.cwd else f"{self.title} · local"
+        return f"{self.title} · {self.profile.cwd}" if self.profile.cwd else self.title
 
     def eventFilter(self, obj: QObject, e: QEvent) -> bool:
-        if obj is self.term.view and e.type() == QEvent.FocusIn:
+        if obj is self.header:
+            if e.type() == QEvent.Resize and hasattr(self, "_overflow_order"):
+                self._fit_header()
+        elif hasattr(self, "term") and obj is self.term.view and e.type() == QEvent.FocusIn:
             self.focused.emit(self)
         return False
+
+    # -- responsive header ---------------------------------------------------------------------------
+    def set_closable(self, closable: bool) -> None:
+        self._closable = closable
+        self._fit_header()
+
+    def _fit_header(self) -> None:
+        """Show as many header buttons as fit; the rest go into the "More" menu (never squeezed or cut)."""
+        hl = self._header_layout
+        m = hl.contentsMargins()
+        sp = hl.spacing()
+        avail = self.header.width() - m.left() - m.right()
+        reserved = self.dot.sizeHint().width() + sp + min(self.title_label.text_width(), 120) + sp + 40 + sp
+        if not self.btn_ai_hint.isHidden():
+            reserved += self.btn_ai_hint.sizeHint().width() + sp
+        candidates = [b for b in self._overflow_order if b is not self.btn_close or self._closable]
+        width = {b: b.sizeHint().width() + sp for b in candidates}
+        hidden: list[QWidget] = []
+        if reserved + sum(width.values()) > avail:
+            budget = avail - reserved - (self.btn_more.sizeHint().width() + sp)
+            shown = list(candidates)
+            for b in self._overflow_order:
+                if sum(width[x] for x in shown) <= budget:
+                    break
+                if b in shown:
+                    shown.remove(b)
+                    hidden.append(b)
+        for b in self._overflow_order:
+            b.setVisible(b in candidates and b not in hidden)
+        self._hidden_buttons = hidden
+        self.btn_more.setVisible(bool(hidden))
+
+    def _fill_more_menu(self) -> None:
+        self._more_menu.clear()
+        hidden = getattr(self, "_hidden_buttons", [])
+        for btn, text, fn in self._menu_actions:
+            if btn in hidden:
+                a = self._more_menu.addAction(text, fn)
+                a.setEnabled(btn.isEnabled())
 
     def set_active(self, active: bool, show_marker: bool) -> None:
         self.header.setProperty("active", "true" if active and show_marker else "false")
@@ -348,6 +454,7 @@ class TerminalSession(QWidget):
                 self._last_line = line + (typed if typed and not line.endswith(typed) else "")
             self._output_since_enter = ""
             self.btn_ai_hint.hide()
+            self._fit_header()
         if self.session.running:
             self.session.write(text)
         elif self.state in ("disconnected", "error") and text in ("\r", "r", "R"):
@@ -380,11 +487,13 @@ class TerminalSession(QWidget):
             return
         if looks_like_error(_strip_ansi(self._output_since_enter)):
             self.btn_ai_hint.show()
+            self._fit_header()
 
     def _explain_last_error(self) -> None:
         from app.ai.prompts import terminal_context
         from app.services.sftp_service import _strip_ansi
         self.btn_ai_hint.hide()
+        self._fit_header()
         output = terminal_context(_strip_ansi(self._output_since_enter), max_lines=120)
         from app.core.logging_setup import redact
         shown = redact(self._last_command or self._last_line)
@@ -501,7 +610,7 @@ class PaneArea(QWidget):
         multi = len(panes) > 1
         for p in panes:
             p.set_active(p is self.active, multi)
-            p.btn_close.setVisible(multi)
+            p.set_closable(multi)
 
     @staticmethod
     def _new_splitter(orientation) -> QSplitter:

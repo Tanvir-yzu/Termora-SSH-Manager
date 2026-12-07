@@ -126,3 +126,16 @@ def test_explorer_registry_entries():
         assert si.app_path_target(app_key) is None and si.context_menu_target(menu) is None
     finally:
         si._delete_tree(base)
+
+
+def test_active_explorer_tab_is_picked_from_window_title():
+    from app.core.explorer_folder import pick_active_tab
+    tabs = [(100, "dist_release", r"D:\Programming\OpenSSH Manager\dist_release"),
+            (100, "DBMS_2025", r"D:\Programming\DBMS_2025"),
+            (200, "Downloads", r"C:\Users\me\Downloads")]
+    assert pick_active_tab(100, "DBMS_2025 - File Explorer", tabs) == r"D:\Programming\DBMS_2025"
+    assert pick_active_tab(100, "dist_release - File Explorer", tabs) == r"D:\Programming\OpenSSH Manager\dist_release"
+    assert pick_active_tab(100, "DBMS_2025 and 1 more tab - File Explorer", tabs) == r"D:\Programming\DBMS_2025"
+    assert pick_active_tab(200, "Downloads - File Explorer", tabs) == r"C:\Users\me\Downloads"   # single tab
+    assert pick_active_tab(100, "Something else - File Explorer", tabs) is None                 # never guess
+    assert pick_active_tab(300, "x", tabs) is None

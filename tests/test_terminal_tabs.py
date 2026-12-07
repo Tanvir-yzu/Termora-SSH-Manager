@@ -81,3 +81,29 @@ def test_duplicate_keeps_color_and_close_others(qtbot, page):
     keep = page.tabs.widget(1)
     page.close_other_tabs(1)
     assert page.tabs.count() == 1 and page.tabs.widget(0) is keep
+
+
+def test_pane_headers_fit_after_repeated_splits(qtbot, page):
+    """Regression: in narrow split panes header buttons were squeezed to empty boxes or cut off."""
+    from PySide6.QtCore import Qt
+    area = page.current_area()
+    seen_overflow = False
+    for _ in range(4):                          # 1, 2, 3, 4, 5 panes side by side
+        qtbot.wait(60)
+        for pane in area.sessions():
+            hdr = pane.header
+            shown = [b for b in pane._overflow_order + [pane.btn_more] if not b.isHidden()]
+            for b in shown:
+                g = b.geometry()
+                assert g.right() <= hdr.width(), f"{b.toolTip()} cut off (pane {hdr.width()}px)"
+                assert g.width() >= b.sizeHint().width() - 1, f"{b.toolTip()} squeezed (pane {hdr.width()}px)"
+            hidden = pane._hidden_buttons
+            assert pane.btn_more.isHidden() == (not hidden)
+            if hidden:
+                seen_overflow = True
+                assert hidden[0].text() == "A−", "least important buttons move first"
+                pane._fill_more_menu()
+                assert len(pane._more_menu.actions()) == len(hidden), "every hidden button is in the More menu"
+            assert pane.status_label.minimumSizeHint().width() <= 20 and pane.title_label.minimumSizeHint().width() <= 20
+        page.split_pane(area.sessions()[-1], Qt.Horizontal)
+    assert seen_overflow, "narrow panes use the More menu"

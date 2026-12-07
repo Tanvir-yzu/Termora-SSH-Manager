@@ -25,7 +25,9 @@ class AboutPage(Page):
         row = QHBoxLayout()
         row.setSpacing(18)
         logo = QLabel()
-        logo.setPixmap(shell.app_logo(72))
+        art = shell.brand_artwork(200)
+        logo.setPixmap(art if art is not None else shell.app_logo(72))
+        logo.setObjectName("BrandArtwork")
         row.addWidget(logo, 0, Qt.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(4)
@@ -33,11 +35,13 @@ class AboutPage(Page):
         t.setObjectName("PageTitle")
         col.addWidget(t)
         col.addWidget(label(f"Version {config.APP_VERSION}", "badge-accent"), 0, Qt.AlignLeft)
-        col.addWidget(label(config.APP_TAGLINE, "h2"))
+        if art is None:                      # the artwork already shows the tagline
+            col.addWidget(label(config.APP_TAGLINE, "h2"))
         col.addWidget(label(config.APP_DESCRIPTION, "muted", wrap=True))
         col.addWidget(label("Uses the native Windows OpenSSH client (ssh, sftp, ssh-keygen, ssh-add, ssh-keyscan) "
                             "as its SSH engine, Windows ConPTY for interactive terminals and Windows Credential "
                             "Manager for secrets.", "muted", wrap=True))
+        col.addStretch(1)                    # keep the badge compact next to the tall artwork
         row.addLayout(col, 1)
         hero.lay.addLayout(row)
         self.root.addWidget(hero)

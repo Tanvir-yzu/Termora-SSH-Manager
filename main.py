@@ -42,6 +42,15 @@ def _run_gui(argv: list[str]) -> int:
     from app.core import launch, single_instance
     internal = launch.is_internal(argv)
     request = None if internal else launch.parse_launch(argv[1:], os.getcwd(), config.app_base_dir())
+    if request is None and not internal and "--no-terminal" not in argv:
+        # Started through the shortcut (e.g. the "Termora.lnk" suggestion under Explorer's address bar):
+        # if a File Explorer window is in front, open the terminal in the folder it shows.
+        from app.core.explorer_folder import foreground_explorer_folder
+        folder = foreground_explorer_folder()
+        if folder:
+            request = launch.LaunchRequest(None, folder)
+    log.info("Launch: cwd=%s args=%s -> %s", os.getcwd(), argv[1:],
+             f"terminal in {request.directory} ({request.shell or 'default shell'})" if request else "app only")
     pipe = single_instance.server_name(str(config.data_dir()))
     if not internal:
         payload = ({"action": "open_terminal", "shell": request.shell, "dir": request.directory} if request

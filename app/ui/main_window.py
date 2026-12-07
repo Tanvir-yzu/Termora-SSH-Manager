@@ -95,12 +95,36 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ assets
     @staticmethod
     def app_logo(size: int = 32) -> QPixmap:
-        path = config.resource_dir() / "icons" / "app.png"
-        if path.is_file():
-            px = QPixmap(str(path))
-            if not px.isNull():
-                return _scaled(px, size)
+        icons = config.resource_dir() / "icons"
+        for name in ("app@2x.png", "app.png"):           # the 512 px version keeps HiDPI screens sharp
+            path = icons / name
+            if path.is_file():
+                px = QPixmap(str(path))
+                if not px.isNull():
+                    return _scaled(px, size)
         return draw_logo(size)
+
+    @staticmethod
+    def brand_artwork(height: int) -> QPixmap | None:
+        """The full Termora logo (emblem, wordmark and tagline), or None if it is not bundled."""
+        path = config.resource_dir() / "brand" / "termora_logo.png"
+        px = QPixmap(str(path)) if path.is_file() else QPixmap()
+        if px.isNull():
+            return None
+        scaled = _scaled(px, height)
+        # Rounded corners, matching the app's cards.
+        out = QPixmap(scaled.size())
+        out.setDevicePixelRatio(scaled.devicePixelRatio())
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.Antialiasing)
+        clip = QPainterPath()
+        logical = scaled.size() / scaled.devicePixelRatio()
+        clip.addRoundedRect(QRectF(0, 0, logical.width(), logical.height()), 14, 14)
+        p.setClipPath(clip)
+        p.drawPixmap(0, 0, scaled)
+        p.end()
+        return out
 
     def app_icon(self) -> QIcon:
         ico = config.resource_dir() / "icons" / "app.ico"
