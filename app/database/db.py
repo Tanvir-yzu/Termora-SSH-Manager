@@ -208,10 +208,25 @@ MIGRATIONS: list[tuple[int, str]] = [
     CREATE INDEX IF NOT EXISTS ix_ai_log_created ON ai_request_log(created_at);
     CREATE INDEX IF NOT EXISTS ix_ai_log_config ON ai_request_log(config_id, created_at);
     """),
+    (6, """
+    CREATE TABLE IF NOT EXISTS tunnels (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        local_port INTEGER NOT NULL CHECK (local_port BETWEEN 1 AND 65535),
+        remote_host TEXT NOT NULL DEFAULT 'localhost',
+        remote_port INTEGER NOT NULL CHECK (remote_port BETWEEN 1 AND 65535),
+        share_on_lan INTEGER NOT NULL DEFAULT 0,
+        auto_start INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_tunnels_server ON tunnels(server_id);
+    """),
 ]
 
 # Reverse migrations, where practical: version -> SQL that undoes it (see Database.downgrade).
 DOWNGRADES: dict[int, str] = {
+    6: "DROP TABLE IF EXISTS tunnels;",
     5: """
     DROP TABLE IF EXISTS ai_request_log;
     DROP TABLE IF EXISTS ai_model_cache;

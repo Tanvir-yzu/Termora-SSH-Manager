@@ -25,7 +25,9 @@ from app.ui.pages.monitoring_page import MonitoringPage
 from app.ui.pages.servers_page import ServersPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.sftp_page import SftpPage
+from app.ui.pages.share_page import SharePage
 from app.ui.pages.terminal_page import TerminalPage
+from app.ui.pages.tunnels_page import TunnelsPage
 from app.ui.themes import theme
 from app.workers.managers import MonitorManager, StatusMonitor
 from app.workers.tasks import run_task
@@ -38,6 +40,8 @@ NAV = [
     ("servers", "Server Manager", "server"),
     ("terminal", "Terminal", "terminal"),
     ("sftp", "SFTP Files", "folder"),
+    ("tunnels", "Port Forwarding", "link"),
+    ("share", "LAN Share", "globe"),
     ("keys", "SSH Keys", "key"),
     ("monitoring", "Monitoring", "activity"),
     ("ai", "AI Assistant", "sparkles"),
@@ -153,7 +157,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         # Construction order matters: the dashboard reads other pages.
-        for cls in (ServersPage, TerminalPage, SftpPage, KeysPage, MonitoringPage, AIPage, HistoryPage,
+        for cls in (ServersPage, TerminalPage, SftpPage, TunnelsPage, SharePage, KeysPage, MonitoringPage, AIPage, HistoryPage,
                     SettingsPage, AboutPage, DashboardPage):
             page = cls(self)
             self.pages[page.key] = page

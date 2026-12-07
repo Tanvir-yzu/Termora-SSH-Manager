@@ -122,6 +122,14 @@ class SSHCommandBuilder:
                 server.host, remote_command]
         return SSHInvocation(args, env, ap)
 
+    def ssh_tunnel(self, server: Server, spec: str, gateway: bool = False) -> SSHInvocation:
+        """``ssh -N -L spec``: forwarding only, no remote command, fails fast if the port is taken."""
+        opts, env, ap = self._options(server, interactive=False)
+        extra = ["-o", "GatewayPorts=yes"] if gateway else []
+        args = [self.openssh.path("ssh"), *opts, "-o", "ExitOnForwardFailure=yes", *extra, "-N", "-T",
+                "-L", spec, "-p", str(server.port), "-l", server.username, server.host]
+        return SSHInvocation(args, env, ap)
+
     def ssh_interactive(self, server: Server) -> SSHInvocation:
         opts, env, ap = self._options(server, interactive=True)
         args = [self.openssh.path("ssh"), *opts, "-tt", "-p", str(server.port), "-l", server.username,

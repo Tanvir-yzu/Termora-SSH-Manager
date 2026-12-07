@@ -830,6 +830,13 @@ class SftpPage(Page):
         elif not sel and self.local_dir:
             m.addAction("Pin this folder to Quick access", lambda: self.pin_folder(self.local_dir))
             m.addSeparator()
+        shareable = [p for p in sel if Path(p).exists() and Path(p).parent != Path(p)]
+        if not sel and self.local_dir and Path(self.local_dir).parent != Path(self.local_dir):
+            shareable = [self.local_dir]
+        if shareable:
+            text = ("Share this folder on my network (phone, tablet…)" if not sel
+                    else "Share on my network (phone, tablet…)")
+            m.addAction(text, lambda: self._share_on_lan(shareable))
         a = m.addAction("Upload to remote folder", self.upload_selected)
         a.setEnabled(bool(sel) and self.server is not None)
         m.addSeparator()
@@ -842,6 +849,12 @@ class SftpPage(Page):
         if self.local_dir:
             m.addAction("Open in Explorer", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.local_dir)))
         m.exec(global_pos)
+
+    def _share_on_lan(self, paths: list[str]) -> None:
+        share = self.shell.pages.get("share")
+        if share:
+            share.share_paths(paths)
+            self.shell.navigate("share")
 
     def local_mkdir(self) -> None:
         if not self.local_dir:

@@ -1,0 +1,218 @@
+"""LAN Share web server: secret link, streaming with Range (video seeking), uploads, and the safety rules."""
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+
+from app.services.lan_share import LanShareServer, safe_upload_name, unique_path
+
+
+@pytest.fixture
+def share(tmp_path):
+    events = []
+    srv = LanShareServer(tmp_path / "received", lambda k, i: events.append((k, i)))
+    srv.start(port=0, host="127.0.0.1")
+    srv._events = events
+    yield srv
+    srv.stop()
+
+
+def req(srv, method, path, body=None, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+    c.request(method, path, body=body, headers=headers or {})
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r, data
+
+
+def test_token_required_and_only_shared_files_served(share, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("do not leak")
+    video = tmp_path / "Tom & Jerry's movie.mp4"
+    video.write_bytes(bytes(range(256)) * 40)
+    f = share.add(video)
+    for path in ("/", "/wrong/", f"/wrong/f/{f.id}/x", "/../", f"/{share.token}x/"):
+        r, body = req(share, "GET", path)
+        assert r.status == 404 and b"movie" not in body
+    r, body = req(share, "GET", f"/{share.token}/")
+    page = body.decode()
+    assert r.status == 200 and "Tom &amp; Jerry&#x27;s movie.mp4" in page and "<video" in page, "names are HTML-escaped"
+    assert "secret.txt" not in page
+    # ids are opaque; paths in the URL are never used to find files
+    for path in (f"/{share.token}/f/{quote(str(secret))}", f"/{share.token}/f/../../secret.txt",
+                 f"/{share.token}/f/nope/secret.txt"):
+        assert req(share, "GET", path)[0].status == 404
+    r, data = req(share, "GET", f"/{share.token}/list")
+    assert json.loads(data) == [{"id": f.id, "name": video.name, "size": 10240, "kind": "video"}]
+
+
+def test_streaming_supports_range_requests(share, tmp_path):
+    video = tmp_path / "clip.mp4"
+    payload = bytes(range(256)) * 400
+    video.write_bytes(payload)
+    f = share.add(video)
+    url = f"/{share.token}/f/{f.id}/clip.mp4"
+    r, data = req(share, "GET", url)
+    assert r.status == 200 and data == payload and r.getheader("Accept-Ranges") == "bytes"
+    assert r.getheader("Content-Type") == "video/mp4" and "sandbox" in r.getheader("Content-Security-Policy")
+    assert r.getheader("X-Content-Type-Options") == "nosniff"
+    r, data = req(share, "GET", url, headers={"Range": "bytes=1000-1999"})
+    assert r.status == 206 and data == payload[1000:2000]
+    assert r.getheader("Content-Range") == f"bytes 1000-1999/{len(payload)}"
+    r, data = req(share, "GET", url, headers={"Range": "bytes=-100"})
+    assert r.status == 206 and data == payload[-100:]
+    r, data = req(share, "GET", url, headers={"Range": "bytes=50000-"})
+    assert r.status == 206 and data == payload[50000:]
+    r, _ = req(share, "GET", url, headers={"Range": f"bytes={len(payload) + 5}-"})
+    assert r.status == 416
+    r, data = req(share, "GET", url + "?dl=1")
+    assert r.getheader("Content-Disposition").startswith("attachment") and data == payload
+    r, data = req(share, "HEAD", url)
+    assert r.status == 200 and data == b"" and r.getheader("Content-Length") == str(len(payload))
+    assert ("download", {"name": "clip.mp4", "client": "127.0.0.1"}) in share._events
+
+
+def test_uploads_are_sanitised_unique_and_limited(share, tmp_path):
+    up = f"/{share.token}/upload?name="
+    r, data = req(share, "POST", up + quote("../../evil.txt"), body=b"one")
+    assert r.status == 200 and json.loads(data) == {"saved": "evil.txt"}
+    received = tmp_path / "received"
+    assert (received / "evil.txt").read_bytes() == b"one" and not (tmp_path / "evil.txt").exists()
+    r, data = req(share, "POST", up + "evil.txt", body=b"two")
+    assert json.loads(data) == {"saved": "evil (2).txt"}, "never overwrites"
+    assert (received / "evil.txt").read_bytes() == b"one"
+    assert req(share, "POST", up + "CON", body=b"x")[1] == b'{"saved": "_CON"}'
+    assert not list(received.glob("*.part")) and not list(received.glob(".*.part"))
+    upload = [i for k, i in share._events if k == "upload"]
+    assert upload[0]["name"] == "evil.txt" and upload[0]["size"] == 3
+
+    share.max_upload = 10
+    assert req(share, "POST", up + "big.bin", body=b"x" * 11)[0].status == 413
+    share.allow_uploads = False
+    assert req(share, "POST", up + "a.txt", body=b"x")[0].status == 403
+    assert req(share, "POST", "/wrong/upload?name=a", body=b"x")[0].status == 404
+
+
+def test_new_link_revokes_old_one(share, tmp_path):
+    old = share.token
+    share.new_link()
+    assert req(share, "GET", f"/{old}/")[0].status == 404
+    assert req(share, "GET", f"/{share.token}/")[0].status == 200
+
+
+def test_name_helpers(tmp_path):
+    assert safe_upload_name(r"C:\Users\x\photo.jpg") == "photo.jpg"
+    assert safe_upload_name('a<b>:"c|?*.png') == "a_b___c___.png"
+    assert safe_upload_name("...") == "file" and safe_upload_name("nul.txt") == "_nul.txt"
+    (tmp_path / "a.txt").write_text("x")
+    assert unique_path(tmp_path, "a.txt").name == "a (2).txt"
+    assert unique_path(tmp_path, "b.txt").name == "b.txt"
+
+
+def test_stopped_server_is_unreachable(tmp_path):
+    srv = LanShareServer(tmp_path)
+    port = srv.start(port=0, host="127.0.0.1")
+    srv.stop()
+    with pytest.raises(OSError):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        c.request("GET", "/")
+        c.getresponse()
+
+
+def test_wifi_is_preferred_over_vpn_adapters():
+    from app.services.lan_share import _rank
+    wifi = _rank("Wi-Fi", "wifi", "192.168.0.103")
+    assert wifi < _rank("Ethernet", "ethernet", "192.168.1.5")
+    for name in ("Karing TUN Network Adapter", "vEthernet (WSL)", "Tailscale", "OpenVPN TAP-Windows6"):
+        assert _rank(name, "unknown", "10.20.0.1") > wifi + 50, name
+
+
+# -- folders --------------------------------------------------------------------------------------------
+import io
+import subprocess
+import sys
+import zipfile
+
+
+@pytest.fixture
+def tree(tmp_path):
+    root = tmp_path / "Holiday 2026"
+    (root / "Day 1" / "Beach").mkdir(parents=True)
+    (root / "Day 1" / "clip.mp4").write_bytes(b"v" * 5000)
+    (root / "Day 1" / "Beach" / "sun & sea.jpg").write_bytes(b"\xff\xd8jpg")
+    (root / "notes.txt").write_text("hello")
+    (root / ".secret").write_text("dotfile")
+    hidden = root / "hidden.txt"
+    hidden.write_text("hidden")
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 0x2)
+    outside = tmp_path / "private"
+    outside.mkdir()
+    (outside / "passwords.txt").write_text("top secret")
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "escape"), str(outside)], capture_output=True)
+        import os
+        assert os.path.isjunction(root / "escape"), "a real junction pointing outside the shared folder"
+    return root
+
+
+def test_shared_folder_can_be_browsed(share, tree):
+    f = share.add(tree)
+    assert f.is_dir and f.kind == "folder"
+    r, body = req(share, "GET", f"/{share.token}/")
+    page = body.decode()
+    assert "Holiday 2026" in page and f"d/{f.id}/" in page and f"z/{f.id}/" in page
+    r, body = req(share, "GET", f"/{share.token}/d/{f.id}/")
+    page = body.decode()
+    assert r.status == 200 and "Day 1" in page and "notes.txt" in page
+    for invisible in (".secret", "hidden.txt", "escape", "passwords"):
+        assert invisible not in page, invisible
+    # folder URL without the trailing slash redirects so relative links work
+    r, _ = req(share, "GET", f"/{share.token}/d/{f.id}/Day%201")
+    assert r.status == 301 and r.getheader("Location").endswith("/Day%201/")
+    r, body = req(share, "GET", f"/{share.token}/d/{f.id}/Day%201/Beach/")
+    assert "sun &amp; sea.jpg" in body.decode() and "Day 1</a>" in body.decode(), "breadcrumbs"
+    r, data = req(share, "GET", f"/{share.token}/d/{f.id}/Day%201/clip.mp4", headers={"Range": "bytes=10-19"})
+    assert r.status == 206 and data == b"v" * 10 and r.getheader("Content-Type") == "video/mp4"
+    r, data = req(share, "GET", f"/{share.token}/d/{f.id}/notes.txt?dl=1")
+    assert data == b"hello" and r.getheader("Content-Disposition").startswith("attachment")
+
+
+@pytest.mark.parametrize("path", [
+    "../private/passwords.txt", "..%2Fprivate%2Fpasswords.txt", "Day%201%2F..%2F..%2Fprivate%2Fpasswords.txt",
+    "%2E%2E/private/passwords.txt", "..%5Cprivate%5Cpasswords.txt", "escape/passwords.txt", "escape/",
+    "hidden.txt", ".secret", "notes.txt:secret", "notes.txt%3A%3A%24DATA", "C:%5CWindows%5Cwin.ini",
+    "nope.txt",
+])
+def test_folder_paths_cannot_escape_or_reveal_hidden_files(share, tree, path):
+    f = share.add(tree)
+    r, body = req(share, "GET", f"/{share.token}/d/{f.id}/{path}")
+    assert r.status == 404 and b"top secret" not in body and b"hidden" not in body
+    assert req(share, "GET", f"/{share.token}/z/{f.id}/{path}")[0].status == 404
+
+
+def test_folder_downloads_as_zip(share, tree):
+    f = share.add(tree)
+    r, data = req(share, "GET", f"/{share.token}/z/{f.id}/")
+    assert r.status == 200 and r.getheader("Content-Type") == "application/zip"
+    assert "Holiday 2026.zip" in r.getheader("Content-Disposition")
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    assert sorted(zf.namelist()) == ["Day 1/Beach/sun & sea.jpg", "Day 1/clip.mp4", "notes.txt"], \
+        "no hidden files, no junction contents"
+    assert zf.read("Day 1/clip.mp4") == b"v" * 5000 and zf.testzip() is None
+    r, data = req(share, "GET", f"/{share.token}/z/{f.id}/Day%201/Beach/")
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == ["sun & sea.jpg"]
+    assert ("download", {"name": "Holiday 2026.zip", "client": "127.0.0.1"}) in share._events
+
+
+def test_folder_items_are_not_served_as_files_and_drives_are_refused(share, tree):
+    f = share.add(tree)
+    assert req(share, "GET", f"/{share.token}/f/{f.id}/x")[0].status == 404
+    with pytest.raises(ValueError):
+        share.add(Path(tree.anchor))

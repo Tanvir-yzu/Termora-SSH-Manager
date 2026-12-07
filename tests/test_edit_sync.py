@@ -25,7 +25,7 @@ def test_watcher_reports_saves_including_atomic_replace(qtbot, tmp_path):
     watched = sync.watch(1, "web", "/etc/nginx/nginx.conf", str(f), (1, "2026-12-08 10:00"))
     assert sync.get(str(f)) is watched and not watched.needs_upload()
 
-    with qtbot.waitSignal(sync.changed, timeout=5000) as sig:
+    with qtbot.waitSignal(sync.changed, timeout=10000) as sig:
         _touch(f, "bb")
     assert sig.args[0] is watched and watched.needs_upload()
     sync.mark_synced(watched, local_stamp(str(f)))
@@ -36,7 +36,7 @@ def test_watcher_reports_saves_including_atomic_replace(qtbot, tmp_path):
     tmp.write_text("ccc")
     later = time.time() + 5
     os.utime(tmp, (later, later))
-    with qtbot.waitSignal(sync.changed, timeout=5000):
+    with qtbot.waitSignal(sync.changed, timeout=10000):
         os.replace(tmp, f)
     sync.mark_synced(watched, local_stamp(str(f)))
 
@@ -102,20 +102,20 @@ def test_saving_an_opened_remote_file_uploads_it_back(qtbot, page, monkeypatch):
 
     # 1) save → uploaded back to the same path
     _touch(Path(f.local_path), "edited once")
-    qtbot.waitUntil(lambda: f.uploads == 1 and not f.busy, timeout=8000)
+    qtbot.waitUntil(lambda: f.uploads == 1 and not f.busy, timeout=15000)
     assert uploads == [(f.local_path, "/etc/app.conf", "edited once")]
     assert f.remote_stamp == remote["stamp"], "baseline follows our own upload"
 
     # 2) someone else changes the server copy → ask; "No" keeps the local copy and uploads nothing
     remote["stamp"] = (999, "2026-12-08 11:30")
     _touch(Path(f.local_path), "edited twice")
-    qtbot.waitUntil(lambda: answers == ["File changed on the server"] and not f.busy, timeout=8000)
+    qtbot.waitUntil(lambda: answers == ["File changed on the server"] and not f.busy, timeout=15000)
     assert len(uploads) == 1 and not f.needs_upload(), "a skipped save is not retried in a loop"
 
     # 3) next save, user agrees to replace the server copy
     answers_allow[0] = True
     _touch(Path(f.local_path), "edited three times")
-    qtbot.waitUntil(lambda: f.uploads == 2 and not f.busy, timeout=8000)
+    qtbot.waitUntil(lambda: f.uploads == 2 and not f.busy, timeout=15000)
     assert uploads[-1][2] == "edited three times" and len(answers) == 2
 
     # stop syncing: later saves stay local

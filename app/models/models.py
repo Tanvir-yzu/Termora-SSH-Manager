@@ -126,6 +126,36 @@ class Snippet:
 
 
 @dataclass
+class Tunnel:
+    """SSH local port forward: ``bind:local_port`` on this PC -> server -> ``remote_host:remote_port``."""
+    name: str
+    server_id: int
+    local_port: int
+    remote_port: int
+    remote_host: str = "localhost"
+    share_on_lan: bool = False          # bind 0.0.0.0 so other devices on the network can use it
+    auto_start: bool = False
+    id: int | None = None
+    created_at: str = ""
+
+    @property
+    def bind_address(self) -> str:
+        return "0.0.0.0" if self.share_on_lan else "127.0.0.1"
+
+    @property
+    def spec(self) -> str:
+        host = f"[{self.remote_host}]" if ":" in self.remote_host else self.remote_host
+        return f"{self.bind_address}:{self.local_port}:{host}:{self.remote_port}"
+
+    @classmethod
+    def from_row(cls, row: Any) -> "Tunnel":
+        return cls(id=row["id"], name=row["name"], server_id=row["server_id"], local_port=row["local_port"],
+                   remote_host=row["remote_host"], remote_port=row["remote_port"],
+                   share_on_lan=bool(row["share_on_lan"]), auto_start=bool(row["auto_start"]),
+                   created_at=row["created_at"])
+
+
+@dataclass
 class MonitoringSnapshot:
     server_id: int
     ts: str

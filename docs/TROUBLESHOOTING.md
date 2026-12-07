@@ -37,3 +37,18 @@ declined, or the upload failed, save the file again to retry. The local copies l
 Windowed programs (VS Code, browsers, viewers) keep running. Console programs (`python app.py`, `node`, `ping`,
 `ssh` …) are closed with Termora on purpose, so nothing keeps running invisibly. To keep a console program
 running, start it in its own window from Explorer or Windows Terminal instead.
+
+## Phone can't open the LAN Share link
+* The phone must be on the **same Wi-Fi/network** as the PC (not mobile data, not a guest network that isolates clients).
+* The first time sharing starts, Windows asks whether Termora may use the network. Allow **Private networks**. If you
+  clicked Cancel: Windows Security → Firewall & network protection → Allow an app through firewall → Termora.
+* If the Wi-Fi is set to **Public** in Windows, incoming connections are blocked; switch it to Private
+  (Settings → Network & internet → Wi-Fi → your network).
+* With a VPN/proxy app (TUN mode) running, pick the Wi-Fi address (192.168.x.x) in the address list under the QR code.
+
+## A tunnel fails to start
+* "Port … is already used on this PC": another program (often a local database) uses that port — choose another
+  local port, e.g. 15432 instead of 5432.
+* "Running, but the server could not reach localhost:5432": the tunnel works but nothing listens on that port on
+  the server (service stopped, or it listens on another address).
+* Login errors are the same as for the terminal: test the server on the Servers page first.

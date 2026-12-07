@@ -7,7 +7,7 @@ from typing import Any
 
 from app.database.db import Database, now_iso
 from app.models.models import (ActivityEntry, ConnectionRecord, MonitoringSnapshot, Server, Snippet,
-                               SSHKey)
+                               SSHKey, Tunnel)
 
 _SERVER_COLUMNS = ("name", "host", "port", "username", "auth_method", "key_id", "private_key_path",
                    "group_name", "description", "extra_options", "connect_timeout",
@@ -273,6 +273,39 @@ class SnippetRepository:
         return int(self.db.query_one("SELECT COUNT(*) FROM snippets")[0])
 
 
+class TunnelRepository:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def create(self, t: Tunnel) -> Tunnel:
+        cur = self.db.execute(
+            "INSERT INTO tunnels (name, server_id, local_port, remote_host, remote_port, share_on_lan, auto_start, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (t.name.strip(), t.server_id, t.local_port, t.remote_host.strip(), t.remote_port, int(t.share_on_lan),
+             int(t.auto_start), now_iso()))
+        return self.get(cur.lastrowid)  # type: ignore[arg-type,return-value]
+
+    def update(self, t: Tunnel) -> Tunnel:
+        if t.id is None:
+            raise ValueError("Tunnel has no id")
+        self.db.execute(
+            "UPDATE tunnels SET name = ?, server_id = ?, local_port = ?, remote_host = ?, remote_port = ?, "
+            "share_on_lan = ?, auto_start = ? WHERE id = ?",
+            (t.name.strip(), t.server_id, t.local_port, t.remote_host.strip(), t.remote_port, int(t.share_on_lan),
+             int(t.auto_start), t.id))
+        return self.get(t.id)  # type: ignore[return-value]
+
+    def delete(self, tunnel_id: int) -> None:
+        self.db.execute("DELETE FROM tunnels WHERE id = ?", (tunnel_id,))
+
+    def get(self, tunnel_id: int) -> Tunnel | None:
+        row = self.db.query_one("SELECT * FROM tunnels WHERE id = ?", (tunnel_id,))
+        return Tunnel.from_row(row) if row else None
+
+    def list(self) -> list[Tunnel]:
+        return [Tunnel.from_row(r) for r in self.db.query("SELECT * FROM tunnels ORDER BY name COLLATE NOCASE, id")]
+
+
 def _like_prefix(text: str) -> str:
     """LIKE pattern matching ``text`` literally as a prefix (use with ESCAPE '!')."""
     return text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
@@ -407,6 +440,10 @@ class SettingsRepository:
         "sftp_quick_access_visible": True,
         "sftp_local_view": "details",            # "details" or "icons" (Large icons, grouped by date)
         "sftp_pinned_folders": [],
+        "share_files": [],                       # LAN Share: files offered to other devices
+        "share_allow_uploads": True,
+        "share_receive_dir": "",                 # "" = Downloads\Termora Received
+        "share_port": 8765,
         "keys_directory": "",
     }
 

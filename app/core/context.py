@@ -10,7 +10,7 @@ from app.database.db import Database
 from app.models.models import ActivityEntry, Server
 from app.repositories.repositories import (ActivityRepository, CommandHistoryRepository,HistoryRepository, KeyRepository,
                                            MonitoringRepository, ServerRepository, SettingsRepository,
-                                           SnippetRepository)
+                                           SnippetRepository, TunnelRepository)
 from app.security.credentials import CredentialStore
 from app.services.host_keys import HostKeyService
 from app.services.key_service import KeyService
@@ -35,6 +35,7 @@ class AppContext:
         self.activity_repo = ActivityRepository(self.db)
         self.monitoring_repo = MonitoringRepository(self.db)
         self.snippets = SnippetRepository(self.db)
+        self.tunnels = TunnelRepository(self.db)
         self.command_history = CommandHistoryRepository(self.db)
         self.credentials = credentials or CredentialStore()
         self.openssh = openssh or detect(self.settings.get("openssh_dir") or None)
