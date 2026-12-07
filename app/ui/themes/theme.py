@@ -156,6 +156,17 @@ QTabBar::tab {{ background: transparent; color: {p.muted}; padding: 9px 16px; bo
 QTabBar::tab:hover {{ color: {p.text}; }}
 QTabBar::tab:selected {{ color: {p.text}; border-bottom: 2px solid {p.accent}; font-weight: 600; }}
 /* ---------- terminal page (modern) ---------- */
+QListWidget#QuickAccess {{ background: transparent; border: none; border-right: 1px solid {p.border}; padding: 4px 6px 4px 0; }}
+QListWidget#QuickAccess::item {{ padding: 5px 8px; border-radius: 6px; }}
+QListWidget#QuickAccess::item:hover {{ background: {p.hover}; }}
+QListWidget#QuickAccess::item:selected {{ background: {p.accent_soft}; color: {p.text}; }}
+QListWidget#QuickAccess::item:disabled {{ color: {p.subtle}; padding: 10px 8px 3px 8px; }}
+QToolButton#IconGroupHeader {{ background: transparent; border: none; border-bottom: 1px solid {p.border}; border-radius: 0; color: {p.text}; font-weight: 600; padding: 8px 4px 5px 2px; text-align: left; }}
+QToolButton#IconGroupHeader:hover {{ color: {p.accent}; }}
+QListWidget#IconGrid {{ background: transparent; border: none; }}
+QListWidget#IconGrid::item {{ border-radius: 6px; padding: 4px; color: {p.text}; }}
+QListWidget#IconGrid::item:hover {{ background: {p.hover}; }}
+QListWidget#IconGrid::item:selected {{ background: {p.accent_soft}; border: 1px solid {p.accent}; }}
 #TerminalTitle {{ font-size: 15pt; font-weight: 700; }}
 #TerminalTabs::pane {{ border: none; background: transparent; }}
 #TerminalTabs QTabBar::tab {{ background: transparent; color: {p.muted}; border: 1px solid transparent; border-radius: 9px; padding: 6px 12px; margin: 0 6px 8px 0; min-width: 90px; }}

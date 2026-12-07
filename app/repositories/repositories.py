@@ -404,6 +404,9 @@ class SettingsRepository:
         "launcher_shell": "cmd",          # shell opened by "termora" / "Open in Termora"
         "confirm_on_close_sessions": True,
         "sftp_show_hidden": False,
+        "sftp_quick_access_visible": True,
+        "sftp_local_view": "details",            # "details" or "icons" (Large icons, grouped by date)
+        "sftp_pinned_folders": [],
         "keys_directory": "",
     }
 

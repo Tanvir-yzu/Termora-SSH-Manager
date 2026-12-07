@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import (QAbstractTableModel, QDir, QMimeData, QModelIndex, QSortFilterProxyModel, Qt,
                             QUrl, Signal)
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileSystemModel, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QStackedWidget, QListWidgetItem, QListWidget, QAbstractItemView, QComboBox, QFileSystemModel, QFrame, QHBoxLayout,
                                QHeaderView, QLineEdit, QMenu, QProgressBar, QScrollArea,
                                QSplitter, QTableView, QTreeView, QVBoxLayout, QWidget)
 
@@ -73,6 +73,90 @@ def list_drives() -> list[dict]:
 
 def _gb(n: int | None) -> str:
     return f"{n / 1024 ** 3:,.0f} GB" if n else "?"
+
+
+class QuickAccessList(QListWidget):
+    """Explorer-style navigation: Quick access folders, Termora pins and drives."""
+
+    navigate = Signal(str)
+    unpin_requested = Signal(str)
+
+    PATH_ROLE = Qt.UserRole + 1
+    KIND_ROLE = Qt.UserRole + 2
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFileIconProvider
+        self.setObjectName("QuickAccess")
+        self._icons = QFileIconProvider()
+        self.setUniformItemSizes(False)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.ElideRight)
+        self.itemClicked.connect(self._clicked)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._menu)
+
+    def _section(self, title: str) -> None:
+        it = QListWidgetItem(title.upper())
+        it.setFlags(Qt.NoItemFlags)
+        it.setData(self.KIND_ROLE, "section")
+        font = it.font()
+        font.setPointSizeF(max(7.5, font.pointSizeF() - 1.5))
+        font.setBold(True)
+        it.setFont(font)
+        self.addItem(it)
+
+    def _entry(self, text: str, path: str, kind: str) -> None:
+        from PySide6.QtCore import QFileInfo
+        it = QListWidgetItem(self._icons.icon(QFileInfo(path)), text)
+        it.setData(self.PATH_ROLE, path)
+        it.setData(self.KIND_ROLE, kind)
+        it.setToolTip(path)
+        self.addItem(it)
+
+    def fill(self, quick: list[tuple[str, str]], pins: list[tuple[str, str]], drives: list[dict]) -> None:
+        self.clear()
+        self._section("Quick access")
+        for name, path in quick:
+            self._entry(name, path, "quick")
+        if pins:
+            self._section("Pinned in Termora")
+            for name, path in pins:
+                self._entry(f"📌 {name}", path, "pin")
+        self._section("This PC")
+        for d in drives:
+            self._entry(d["text"], d["root"], "drive")
+
+    def select_path(self, path: str) -> None:
+        """Highlight the entry for the current folder (exact match only)."""
+        norm = str(Path(path)).lower().rstrip("\\/") if path else ""
+        self.blockSignals(True)
+        self.clearSelection()
+        for i in range(self.count()):
+            p = self.item(i).data(self.PATH_ROLE)
+            if p and str(Path(p)).lower().rstrip("\\/") == norm:
+                self.setCurrentRow(i)
+                break
+        self.blockSignals(False)
+
+    def _clicked(self, it: QListWidgetItem) -> None:
+        path = it.data(self.PATH_ROLE)
+        if path:
+            self.navigate.emit(path)
+
+    def _menu(self, pos) -> None:
+        it = self.itemAt(pos)
+        if it is None or not it.data(self.PATH_ROLE):
+            return
+        path = it.data(self.PATH_ROLE)
+        m = QMenu(self)
+        m.addAction("Open", lambda: self.navigate.emit(path))
+        from app.core import file_open
+        m.addAction("Show in Explorer", lambda: file_open.show_in_explorer(path))
+        if it.data(self.KIND_ROLE) == "pin":
+            m.addSeparator()
+            m.addAction("Unpin from Termora", lambda: self.unpin_requested.emit(path))
+        m.exec(self.viewport().mapToGlobal(pos))
 
 
 class DriveCombo(QComboBox):
@@ -379,6 +463,9 @@ class SftpPage(Page):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
         head, hl = self._pane_header("disk", "Local")
+        hl.addWidget(tool_button("columns", "Show or hide Quick access", self.toggle_quick_access))
+        self.btn_view = tool_button("grid", "Switch between Large icons and Details", self.toggle_local_view)
+        hl.addWidget(self.btn_view)
         self.drives = DriveCombo()
         self.drives.activated.connect(lambda _i: self.local_cd(self.drives.currentData() or THIS_PC))
         hl.addWidget(self.drives)
@@ -412,10 +499,77 @@ class SftpPage(Page):
         self.local_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.local_view.customContextMenuRequested.connect(self._local_menu)
         self.local_view.remote_dropped.connect(self._download_dropped)
-        v.addWidget(self.local_view, 1)
+        self.quick = QuickAccessList()
+        self.quick.navigate.connect(self.local_cd)
+        self.quick.unpin_requested.connect(self.unpin_folder)
+        self.local_split = QSplitter(Qt.Horizontal)
+        self.local_split.setChildrenCollapsible(False)
+        from app.ui.components.icon_view import GroupedIconView
+        self.icon_view = GroupedIconView(REMOTE_MIME)
+        self.icon_view.activated.connect(self._activate_path)
+        self.icon_view.context_requested.connect(self._show_local_menu)
+        self.icon_view.remote_dropped.connect(self._download_dropped)
+        self.local_stack = QStackedWidget()
+        self.local_stack.addWidget(self.local_view)
+        self.local_stack.addWidget(self.icon_view)
+        if self.ctx.settings.get("sftp_local_view") == "icons":
+            self.local_stack.setCurrentWidget(self.icon_view)
+        self.local_split.addWidget(self.quick)
+        self.local_split.addWidget(self.local_stack)
+        self.local_split.setStretchFactor(0, 0)
+        self.local_split.setStretchFactor(1, 1)
+        self.local_split.setSizes([190, 600])
+        self.quick.setMinimumWidth(130)
+        self.quick.setVisible(bool(self.ctx.settings.get("sftp_quick_access_visible")))
+        v.addWidget(self.local_split, 1)
         self.local_dir = str(Path.home())
         self.local_cd(self.local_dir)
+        self.refresh_quick_access()
+        self._sync_view_button()
         return w
+
+    # -- view mode ---------------------------------------------------------------------------------------
+    def icons_mode(self) -> bool:
+        return self.local_stack.currentWidget() is self.icon_view
+
+    def toggle_local_view(self) -> None:
+        icons = not self.icons_mode()
+        self.local_stack.setCurrentWidget(self.icon_view if icons else self.local_view)
+        self.ctx.settings.set("sftp_local_view", "icons" if icons else "details")
+        self._sync_view_button()
+        if icons:
+            self.icon_view.load(self.local_dir, list_drives())
+
+    def _sync_view_button(self) -> None:
+        from app.ui.components.widgets import set_icon
+        icons = self.icons_mode()
+        set_icon(self.btn_view, "list" if icons else "grid", "muted")
+        self.btn_view.setToolTip("Switch to Details" if icons else "Switch to Large icons (grouped by date)")
+
+    # -- Quick access sidebar -----------------------------------------------------------------------------
+    def refresh_quick_access(self) -> None:
+        from app.core.quick_access import quick_access
+        quick, pins = quick_access(list(self.ctx.settings.get("sftp_pinned_folders") or []))
+        self.quick.fill(quick, pins, list_drives())
+        self.quick.select_path(self.local_dir)
+
+    def toggle_quick_access(self) -> None:
+        on = self.quick.isHidden()
+        self.quick.setVisible(on)
+        self.ctx.settings.set("sftp_quick_access_visible", on)
+
+    def pin_folder(self, path: str) -> None:
+        pins = list(self.ctx.settings.get("sftp_pinned_folders") or [])
+        if path not in pins:
+            pins.append(path)
+            self.ctx.settings.set("sftp_pinned_folders", pins)
+        self.refresh_quick_access()
+        self.toast(f"Pinned {Path(path).name or path} to Quick access", "success")
+
+    def unpin_folder(self, path: str) -> None:
+        pins = [p for p in (self.ctx.settings.get("sftp_pinned_folders") or []) if p != path]
+        self.ctx.settings.set("sftp_pinned_folders", pins)
+        self.refresh_quick_access()
 
     def _build_remote(self) -> QWidget:
         w = QWidget()
@@ -589,6 +743,10 @@ class SftpPage(Page):
             self.local_path.setText(THIS_PC)
             self.drives.select_for("")
             self.drives.fill("")
+            if hasattr(self, "quick"):
+                self.quick.select_path("")
+            if hasattr(self, "icon_view") and self.icons_mode():
+                self.icon_view.load("", list_drives())
             return
         p = Path(path).expanduser()
         if not p.is_dir():
@@ -601,6 +759,10 @@ class SftpPage(Page):
         self.local_path.setText(self.local_dir)
         if hasattr(self, "drives"):
             self.drives.select_for(self.local_dir)
+        if hasattr(self, "quick"):
+            self.quick.select_path(self.local_dir)
+        if hasattr(self, "icon_view") and self.icons_mode():
+            self.icon_view.load(self.local_dir)
 
     def local_up(self) -> None:
         if not self.local_dir:
@@ -612,8 +774,10 @@ class SftpPage(Page):
             self.local_cd(THIS_PC)
 
     def _local_activate(self, idx) -> None:
-        path = self.fs_model.filePath(idx)
-        if self.fs_model.isDir(idx):
+        self._activate_path(self.fs_model.filePath(idx))
+
+    def _activate_path(self, path: str) -> None:
+        if Path(path).is_dir():
             self.local_cd(path)
         else:
             self.open_local_file(path)
@@ -630,10 +794,16 @@ class SftpPage(Page):
 
     def _local_selected(self) -> list[str]:
         """Selected files/folders. Whole drives are never returned (no accidental drive uploads)."""
-        paths = [self.fs_model.filePath(i) for i in self.local_view.selectionModel().selectedRows(0)]
+        if hasattr(self, "icon_view") and self.icons_mode():
+            paths = self.icon_view.selected_paths()
+        else:
+            paths = [self.fs_model.filePath(i) for i in self.local_view.selectionModel().selectedRows(0)]
         return [p for p in paths if Path(p).parent != Path(p)]
 
     def _local_menu(self, pos) -> None:
+        self._show_local_menu(self.local_view.viewport().mapToGlobal(pos))
+
+    def _show_local_menu(self, global_pos) -> None:
         sel = self._local_selected()
         m = QMenu(self)
         from app.core import file_open
@@ -641,6 +811,12 @@ class SftpPage(Page):
             m.addAction("Open", lambda: self.open_local_file(sel[0]))
             m.addAction("Open with…", lambda: file_open.open_with_dialog(sel[0]))
             m.addAction("Show in Explorer", lambda: file_open.show_in_explorer(sel[0]))
+            m.addSeparator()
+        if len(sel) == 1 and Path(sel[0]).is_dir():
+            m.addAction("Pin to Quick access", lambda: self.pin_folder(sel[0]))
+            m.addSeparator()
+        elif not sel and self.local_dir:
+            m.addAction("Pin this folder to Quick access", lambda: self.pin_folder(self.local_dir))
             m.addSeparator()
         a = m.addAction("Upload to remote folder", self.upload_selected)
         a.setEnabled(bool(sel) and self.server is not None)
@@ -653,7 +829,7 @@ class SftpPage(Page):
         m.addSeparator()
         if self.local_dir:
             m.addAction("Open in Explorer", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.local_dir)))
-        m.exec(self.local_view.viewport().mapToGlobal(pos))
+        m.exec(global_pos)
 
     def local_mkdir(self) -> None:
         if not self.local_dir:
