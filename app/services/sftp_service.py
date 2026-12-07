@@ -128,6 +128,7 @@ class TransferJob:
     size: int = 0
     id: int = 0
     server_id: int | None = None
+    open_after: bool = False  # download for viewing: open with the default app when done
     status: str = "queued"  # queued, running, done, failed, cancelled
     percent: int = 0
     current_file: str = ""

@@ -570,7 +570,7 @@ class PaneArea(QWidget):
         self.custom_title = ""     # user-chosen tab name ("" = automatic, e.g. "SSH: bd")
         self.color = ""            # user-chosen tab colour ("" = none)
         self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setContentsMargins(1, 1, 1, 1)      # inside the rounded panel border
         self._lay.addWidget(first)
         self.active: TerminalSession = first
         self._adopt(first)
@@ -615,8 +615,9 @@ class PaneArea(QWidget):
     @staticmethod
     def _new_splitter(orientation) -> QSplitter:
         sp = QSplitter(orientation)
+        sp.setObjectName("PaneSplitter")
         sp.setChildrenCollapsible(False)
-        sp.setHandleWidth(6)
+        sp.setHandleWidth(5)
         return sp
 
     @staticmethod

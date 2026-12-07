@@ -44,6 +44,11 @@ def popup_colors(scheme_id: str) -> dict[str, str]:
             "selected": s.selection, "text": fg, "muted": _mix(fg, bg, 0.4), "match": accent, "accent": accent}
 
 
+# Breathing room around the text grid and a slightly taller line for readability.
+PAD_X, PAD_Y = 12, 10
+LINE_HEIGHT = 1.12
+MIN_FONT, MAX_FONT = 9, 40
+
 _KEYMAP = {
     Qt.Key_Up: "A", Qt.Key_Down: "B", Qt.Key_Right: "C", Qt.Key_Left: "D",
 }
@@ -204,14 +209,14 @@ class TerminalView(QWidget):
         self._italic.setItalic(True)
         fm = QFontMetricsF(f)
         self.cell_w = max(1.0, fm.horizontalAdvance("M"))
-        self.cell_h = math.ceil(fm.lineSpacing())
+        self.cell_h = math.ceil(fm.lineSpacing() * LINE_HEIGHT)
         self.ascent = fm.ascent()
         self._configure_popup()
         self._schedule_resize()
         self.update()
 
     def zoom(self, delta: int) -> None:
-        self.set_font(self._font.family(), self._font.pointSize() + delta)
+        self.set_font(self._font.family(), max(MIN_FONT, min(MAX_FONT, self._font.pointSize() + delta)))
 
     @property
     def font_size(self) -> int:
@@ -249,8 +254,8 @@ class TerminalView(QWidget):
     # -- geometry -----------------------------------------------------------------------------
     @property
     def grid_size(self) -> tuple[int, int]:
-        cols = max(20, int((self.width() - 8) / self.cell_w))
-        rows = max(5, int((self.height() - 4) / self.cell_h))
+        cols = max(20, int((self.width() - 2 * PAD_X) / self.cell_w))
+        rows = max(5, int((self.height() - 2 * PAD_Y) / self.cell_h))
         return cols, rows
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -271,8 +276,8 @@ class TerminalView(QWidget):
             self.update()
 
     def _cell_at(self, pos: QPoint) -> tuple[int, int]:
-        col = int(max(0, pos.x() - 4) / self.cell_w)
-        row = int(max(0, pos.y() - 2) / self.cell_h)
+        col = int(max(0, pos.x() - PAD_X) / self.cell_w)
+        row = int(max(0, pos.y() - PAD_Y) / self.cell_h)
         col = min(col, self.screen.columns - 1)
         row = min(row, self.screen.lines - 1)
         return self._top_line() + row, col
@@ -306,7 +311,7 @@ class TerminalView(QWidget):
         sel = self._selection_range()
         sel_color = self._colors["selection"]
         cw, ch = self.cell_w, self.cell_h
-        x0, y0 = 4.0, 2.0
+        x0, y0 = float(PAD_X), float(PAD_Y)
         first_row = max(0, int((event.rect().top() - y0) // ch))
         last_row = min(scr.lines - 1, int((event.rect().bottom() - y0) // ch) + 1)
         for row in range(first_row, last_row + 1):
@@ -677,12 +682,12 @@ class TerminalView(QWidget):
         self.popup.set_items(prefix, items)
         size = self.popup.ideal_size(max(200, self.width() - 16))
         cw, ch = self.cell_w, self.cell_h
-        x = int(4 + self.tracker.anchor[1] * cw)  # type: ignore[index]
+        x = int(PAD_X + self.tracker.anchor[1] * cw)  # type: ignore[index]
         x = max(8, min(x, self.width() - 8 - size.width()))
         row = self.screen.cursor.y
-        y = int(2 + (row + 1) * ch + 2)
+        y = int(PAD_Y + (row + 1) * ch + 2)
         if y + size.height() > self.height() - 4:   # no room below the cursor: open above it
-            y = max(4, int(2 + row * ch - 2 - size.height()))
+            y = max(4, int(PAD_Y + row * ch - 2 - size.height()))
         self.popup.setGeometry(x, y, size.width(), size.height())
         self.popup.show()
         self.popup.raise_()
@@ -710,7 +715,15 @@ class TerminalWidget(QWidget):
         self._update_bar()
 
     def _bar_background(self, color: str) -> None:
-        self.bar.setStyleSheet(f"QScrollBar {{ background: {color}; }}")
+        fg = QColor(self.view._colors["foreground"])
+        handle = f"rgba({fg.red()},{fg.green()},{fg.blue()},70)"
+        hover = f"rgba({fg.red()},{fg.green()},{fg.blue()},130)"
+        self.bar.setStyleSheet(
+            f"QScrollBar:vertical {{ background: {color}; width: 10px; margin: 4px 2px 4px 0; border: none; }}"
+            f"QScrollBar::handle:vertical {{ background: {handle}; border-radius: 4px; min-height: 36px; }}"
+            f"QScrollBar::handle:vertical:hover {{ background: {hover}; }}"
+            "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
+            "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
 
     def _update_bar(self) -> None:
         h = len(self.view.screen.history)

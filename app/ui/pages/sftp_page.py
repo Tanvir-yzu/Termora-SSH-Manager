@@ -36,6 +36,13 @@ def _valid_name(name: str) -> None:
 
 # =============================================================================== remote model
 THIS_PC = "This PC"
+
+
+def safe_local_name(name: str) -> str:
+    """A remote file name made safe for Windows: no path separators or reserved characters."""
+    import re
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return cleaned or "file"
 _DRIVE_TYPES = {2: "USB Drive", 3: "Local Disk", 4: "Network Drive", 5: "CD Drive", 6: "RAM Disk"}
 
 
@@ -608,8 +615,18 @@ class SftpPage(Page):
         path = self.fs_model.filePath(idx)
         if self.fs_model.isDir(idx):
             self.local_cd(path)
-        elif self.server:
-            self._queue_uploads([path], self.remote_path)
+        else:
+            self.open_local_file(path)
+
+    def open_local_file(self, path: str) -> None:
+        """Open with the default Windows app; programs and scripts only after confirmation."""
+        from app.core import file_open
+        if file_open.is_executable(path) and not confirm(
+                self, "Run this program?", f"<b>{Path(path).name}</b> is a program or script. Opening it will run it.",
+                "Run", danger=True, detail=path):
+            return
+        if not file_open.open_with_default_app(path):
+            self.toast(f"Windows has no app to open {Path(path).name}. Try “Open with…”.", "warning")
 
     def _local_selected(self) -> list[str]:
         """Selected files/folders. Whole drives are never returned (no accidental drive uploads)."""
@@ -619,6 +636,12 @@ class SftpPage(Page):
     def _local_menu(self, pos) -> None:
         sel = self._local_selected()
         m = QMenu(self)
+        from app.core import file_open
+        if len(sel) == 1 and Path(sel[0]).is_file():
+            m.addAction("Open", lambda: self.open_local_file(sel[0]))
+            m.addAction("Open with…", lambda: file_open.open_with_dialog(sel[0]))
+            m.addAction("Show in Explorer", lambda: file_open.show_in_explorer(sel[0]))
+            m.addSeparator()
         a = m.addAction("Upload to remote folder", self.upload_selected)
         a.setEnabled(bool(sel) and self.server is not None)
         m.addSeparator()
@@ -707,13 +730,33 @@ class SftpPage(Page):
         if e.is_dir or e.is_link:
             self.remote_cd(e.path)
         else:
-            self._queue_downloads([e], self.local_dir)
+            self.open_remote_file(e)
+
+    OPEN_WARN_BYTES = 200 * 1024 * 1024
+
+    def open_remote_file(self, e: RemoteEntry) -> None:
+        """Download a temporary copy (to Termora's data folder) and open it with the default app."""
+        if not self.server or e.is_dir:
+            return
+        if e.size and e.size > self.OPEN_WARN_BYTES and not confirm(
+                self, "Open a large file?", f"{e.name} is {e.size / 1024 ** 2:,.0f} MB. Download a copy to open it?",
+                "Download and open"):
+            return
+        import config
+        folder = config.runtime_dir() / "opened" / f"server-{self.server.id}"
+        folder.mkdir(parents=True, exist_ok=True)
+        self._add_job(TransferJob("download", str(folder / safe_local_name(e.name)), e.path, size=e.size,
+                                  open_after=True))
+        self.toast(f"Opening {e.name}… (downloading a copy)", "info")
 
     def _remote_menu(self, pos) -> None:
         if not self.server:
             return
         sel = self._remote_selected()
         m = QMenu(self)
+        if len(sel) == 1 and not sel[0].is_dir:
+            m.addAction("Open", lambda: self.open_remote_file(sel[0]))
+            m.addSeparator()
         a = m.addAction("Download to local folder", self.download_selected)
         a.setEnabled(bool(sel))
         m.addSeparator()
@@ -908,10 +951,23 @@ class SftpPage(Page):
                                           f"{server.name if server else '?'}", server=server)
             if job.direction == "upload" and self.server and posixpath.dirname(job.remote_path) == self.remote_path:
                 self.remote_refresh()
+            if job.open_after:
+                self._open_downloaded(job.local_path)
         elif job.status == "failed":
             self.ctx.log_activity("sftp", f"{verb[:-2]} of {job.name} failed: {job.message}", "error", server)
             self.toast(f"Transfer of {job.name} failed: {job.message}", "error")
         self._pump()
+
+    def _open_downloaded(self, path: str) -> None:
+        from app.core import file_open
+        if file_open.is_executable(path):
+            # Never run a program or script that came from a server automatically.
+            file_open.show_in_explorer(path)
+            self.toast(f"{Path(path).name} is a program or script, so it was not opened. It is selected in "
+                       "File Explorer.", "warning")
+        elif not file_open.open_with_default_app(path):
+            file_open.show_in_explorer(path)
+            self.toast(f"Windows has no app for {Path(path).name}; it is selected in File Explorer.", "warning")
 
     def _job_error(self, job: TransferJob, e: BaseException) -> None:
         job.status, job.message = "failed", error_text(e)

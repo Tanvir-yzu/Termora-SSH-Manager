@@ -10,6 +10,11 @@ import logging
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QTabBar,
+    QVBoxLayout,
+    QHBoxLayout,
+    QPushButton,
+    QLabel,
     QMenu,
     QSplitter,
     QStackedWidget,
@@ -30,7 +35,7 @@ from app.ui.components.snippets import SnippetPanel
 from app.ui.components.terminal_tabs import TerminalTabBar
 from app.ui.components.theme_picker import ThemePicker
 from app.ui.components.terminal_pane import PaneArea, TerminalSession
-from app.ui.components.widgets import EmptyState, PageHeader, button, confirm, hbox
+from app.ui.components.widgets import button, confirm, label, tool_button
 from app.ui.pages.base import Page
 from app.ui.themes import theme
 
@@ -65,7 +70,11 @@ class TerminalPage(Page):
     def __init__(self, shell):
         super().__init__(shell)
         self.manager = TerminalSessionManager(self)
-        self.root.setContentsMargins(20, 18, 20, 14)
+        self.root.setContentsMargins(18, 14, 18, 12)
+        self.root.setSpacing(10)
+        # Sizes below 9 pt are unreadable (older versions allowed 6 pt): move them to the new default once.
+        if int(self.ctx.settings.get("terminal_font_size") or 13) < 9:
+            self.ctx.settings.set("terminal_font_size", 13)
 
         self.new_menu = QMenu(self)
         self.new_menu.aboutToShow.connect(self._fill_new_menu)
@@ -80,9 +89,22 @@ class TerminalPage(Page):
         self.btn_ai.setShortcut("Ctrl+Shift+A")
         self.btn_themes = button("Themes", "palette", tooltip="Terminal colour themes")
         self.btn_themes.setCheckable(True)
-        self.root.addWidget(PageHeader(
-            "Terminal", "Local CMD and PowerShell, and SSH sessions to your servers — all through Windows ConPTY.",
-            [self.btn_themes, self.btn_ai, self.btn_snippets, self.btn_new]))
+        top = QWidget()
+        top.setObjectName("TerminalTopBar")
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(2, 0, 0, 0)
+        tl.setSpacing(8)
+        title = QLabel("Terminal")
+        title.setObjectName("TerminalTitle")
+        self.session_badge = QLabel("")
+        self.session_badge.setProperty("role", "badge")
+        self.session_badge.hide()
+        tl.addWidget(title)
+        tl.addWidget(self.session_badge)
+        tl.addStretch(1)
+        for b in (self.btn_themes, self.btn_ai, self.btn_snippets, self.btn_new):
+            tl.addWidget(b)
+        self.root.addWidget(top)
 
         self.stack = QStackedWidget()
         self.tabs = QTabWidget()
@@ -93,9 +115,11 @@ class TerminalPage(Page):
         self.tab_bar.color_changed.connect(self._tab_color_changed)
         self.tab_bar.duplicate_requested.connect(self._duplicate_at)
         self.tab_bar.close_others_requested.connect(self.close_other_tabs)
-        self.tabs.setTabsClosable(True)
+        self.tabs.setTabsClosable(False)      # own close buttons: they fit the pill-shaped tabs
         self.tabs.setMovable(True)
-        self.tabs.setDocumentMode(False)
+        self.tabs.setDocumentMode(True)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.setExpanding(False)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(lambda _i: self._focus_current())
         plus = QToolButton()
@@ -108,15 +132,7 @@ class TerminalPage(Page):
         set_icon(plus, "plus", "muted")
         self.tabs.setCornerWidget(plus, Qt.TopRightCorner)
 
-        actions = hbox(button("PowerShell", "terminal", on_click=lambda: self.open_local("powershell")),
-                       button("CMD", "terminal", on_click=lambda: self.open_local("cmd")),
-                       button("SSH to a server…", "server", on_click=lambda: self.ctx.bus.navigate.emit("servers")),
-                       spacing=8)
-        holder = QWidget()
-        holder.setLayout(actions)
-        self.empty = EmptyState("terminal", "No open terminals",
-                                "Open a local PowerShell or CMD, or connect to one of your servers. "
-                                "Use the + button for more, and Alt+Shift+D to split a pane.", holder)
+        self.empty = self._build_start_screen()
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.tabs)
 
@@ -152,6 +168,69 @@ class TerminalPage(Page):
         self.side.currentChanged.connect(lambda _i: self._side_changed())
         self.ctx.bus.open_terminal.connect(self.open_server)
         self._install_shortcuts()
+
+    # -- start screen -----------------------------------------------------------------------------------
+    def _build_start_screen(self) -> QWidget:
+        from app.ui.components.widgets import IconLabel
+        w = QWidget()
+        w.setObjectName("TerminalStart")
+        v = QVBoxLayout(w)
+        v.setAlignment(Qt.AlignCenter)
+        v.setSpacing(14)
+        head = QLabel("Start a session")
+        head.setObjectName("StartTitle")
+        head.setAlignment(Qt.AlignCenter)
+        v.addWidget(head)
+        sub = label("Local shells run on this PC; SSH sessions use your saved servers.", "muted")
+        sub.setAlignment(Qt.AlignCenter)
+        v.addWidget(sub)
+        v.addSpacing(6)
+        grid = QHBoxLayout()
+        grid.setSpacing(12)
+        cards = [("terminal", "PowerShell", "Windows PowerShell", "Ctrl+Shift+2", lambda: self.open_local("powershell")),
+                 ("terminal", "Command Prompt", "cmd.exe", "Ctrl+Shift+1", lambda: self.open_local("cmd")),
+                 ("server", "SSH to a server", "Pick from your servers", "", self._open_server_menu)]
+        if any(p.kind == "pwsh" for p in available_local_profiles()):
+            cards.insert(1, ("terminal", "PowerShell 7", "pwsh.exe", "Ctrl+Shift+3", lambda: self.open_local("pwsh")))
+        self._start_cards = []
+        for icon, title, detail, keys, action in cards:
+            card = QPushButton()
+            card.setObjectName("StartCard")
+            card.setCursor(Qt.PointingHandCursor)
+            card.setFixedSize(190, 132)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(16, 14, 16, 12)
+            cl.setSpacing(4)
+            cl.addWidget(IconLabel(icon, "accent", 26))
+            cl.addStretch(1)
+            t = QLabel(title)
+            t.setObjectName("StartCardTitle")
+            cl.addWidget(t)
+            cl.addWidget(label(detail, "subtle"))
+            if keys:
+                cl.addWidget(label(keys, "subtle"))
+            for child in card.findChildren(QLabel):
+                child.setAttribute(Qt.WA_TransparentForMouseEvents)
+            card.clicked.connect(lambda _=False, a=action: a())
+            self._start_cards.append(card)
+            grid.addWidget(card)
+        v.addLayout(grid)
+        v.addSpacing(8)
+        tip = label("Tip: type <b>termora</b> in File Explorer's address bar to open a terminal in that folder · "
+                    "Alt+Shift+D splits a pane · Ctrl+Shift+A opens the AI assistant", "subtle")
+        tip.setAlignment(Qt.AlignCenter)
+        v.addWidget(tip)
+        return w
+
+    def _open_server_menu(self) -> None:
+        servers = self.ctx.servers.list()
+        if not servers:
+            self.ctx.bus.navigate.emit("servers")
+            self.toast("Add a server first, then connect to it from here.", "info")
+            return
+        self._fill_new_menu()
+        card = self._start_cards[-1]
+        self.new_menu.exec(card.mapToGlobal(card.rect().bottomLeft()))
 
     # -- shortcuts --------------------------------------------------------------------------------------
     def _install_shortcuts(self) -> None:
@@ -309,11 +388,18 @@ class TerminalPage(Page):
 
     def add_session_tab(self, session: TerminalSession) -> PaneArea:
         area = PaneArea(session)
+        area.setObjectName("PaneArea")
+        area.setAttribute(Qt.WA_StyledBackground, True)
         session.split_requested.connect(self.split_pane)
         session.close_requested.connect(self.close_pane)
         area.changed.connect(self._update_tab)
         area.emptied.connect(self._remove_area)
         idx = self.tabs.addTab(area, session.title)
+        close = tool_button("x", "Close tab (middle-click also works)",
+                            lambda: self.close_tab(self.tabs.indexOf(area)))
+        close.setObjectName("TabClose")
+        close.setFixedSize(20, 20)
+        self.tab_bar.setTabButton(idx, QTabBar.RightSide, close)
         self.tabs.setCurrentIndex(idx)
         self.stack.setCurrentWidget(self.tabs)
         self._update_tab(area)
@@ -485,7 +571,10 @@ class TerminalPage(Page):
         return sum(1 for t in self.tabs_list() if t.running)
 
     def sessions_changed(self) -> None:
-        self.ctx.bus.sessions_changed.emit(self.active_count())
+        n = self.active_count()
+        self.session_badge.setText(f"{n} running" if n else "")
+        self.session_badge.setVisible(bool(n))
+        self.ctx.bus.sessions_changed.emit(n)
 
     # -- page hooks -------------------------------------------------------------------------------------
     def on_show(self) -> None:

@@ -132,7 +132,7 @@ class SettingsPage(Page):
                 self.font.addItem(fam)
         self.font.setCurrentText(s.get("terminal_font_family"))
         self.font.currentTextChanged.connect(lambda t: self._set("terminal_font_family", t, terminal=True))
-        self.font_size = self._spin("terminal_font_size", 6, 32, " pt", terminal=True)
+        self.font_size = self._spin("terminal_font_size", 9, 32, " pt", terminal=True)
         self.scrollback = self._spin("terminal_scrollback", 100, 100000, " lines")
         self.copy_sel = QCheckBox("Copy text to clipboard when selected")
         self.copy_sel.setChecked(bool(s.get("terminal_copy_on_select")))

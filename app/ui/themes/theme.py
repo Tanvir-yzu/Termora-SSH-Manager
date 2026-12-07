@@ -155,10 +155,31 @@ QTabWidget::pane {{ border: 1px solid {p.border}; border-radius: 10px; backgroun
 QTabBar::tab {{ background: transparent; color: {p.muted}; padding: 9px 16px; border: none; border-bottom: 2px solid transparent; margin-right: 2px; }}
 QTabBar::tab:hover {{ color: {p.text}; }}
 QTabBar::tab:selected {{ color: {p.text}; border-bottom: 2px solid {p.accent}; font-weight: 600; }}
-#TerminalTabs QTabBar::tab {{ background: {p.surface}; border: 1px solid {p.border}; border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; padding: 7px 12px; }}
-#TerminalTabs QTabBar::tab:selected {{ background: {p.surface2}; border-color: {p.border_strong}; border-bottom: 2px solid {p.accent}; }}
+/* ---------- terminal page (modern) ---------- */
+#TerminalTitle {{ font-size: 15pt; font-weight: 700; }}
+#TerminalTabs::pane {{ border: none; background: transparent; }}
+#TerminalTabs QTabBar::tab {{ background: transparent; color: {p.muted}; border: 1px solid transparent; border-radius: 9px; padding: 6px 12px; margin: 0 6px 8px 0; min-width: 90px; }}
+#TerminalTabs QTabBar::tab {{ padding-right: 6px; }}
+QToolButton#TabClose {{ padding: 0; margin: 0 6px 8px 0; border-radius: 5px; background: transparent; border: none; }}
+QToolButton#TabClose:hover {{ background: {p.danger_soft}; }}
+#TerminalTabs QTabBar::tab:hover {{ background: {p.hover}; color: {p.text}; }}
+#TerminalTabs QTabBar::tab:selected {{ background: {p.surface2}; color: {p.text}; border-color: {p.border_strong}; font-weight: 600; }}
+#PaneArea {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
+#TerminalHeader {{ background: transparent; border: none; border-bottom: 1px solid {p.border}; }}
+#TerminalHeader[active="true"] {{ border-bottom: 2px solid {p.accent}; }}
+#TerminalHeader QLabel[role="mono"] {{ font-size: 9.5pt; font-weight: 600; }}
+#TerminalHeader QLabel[role="muted"] {{ font-size: 9pt; }}
+#TerminalHeader QToolButton {{ padding: 3px 6px; border-radius: 6px; }}
+QSplitter#PaneSplitter::handle {{ background: {p.border}; }}
+QSplitter#PaneSplitter::handle:hover {{ background: {p.accent}; }}
+QSplitter#PaneSplitter::handle:horizontal {{ width: 1px; margin: 0 2px; }}
+QSplitter#PaneSplitter::handle:vertical {{ height: 1px; margin: 2px 0; }}
+#StartTitle {{ font-size: 17pt; font-weight: 700; }}
+QPushButton#StartCard {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; text-align: left; padding: 0; }}
+QPushButton#StartCard:hover {{ background: {p.surface2}; border-color: {p.accent}; }}
+QPushButton#StartCard:pressed {{ background: {p.accent_soft}; }}
+#StartCardTitle {{ font-size: 11pt; font-weight: 650; }}
 #TabRenameEditor {{ padding: 1px 6px; border-radius: 6px; border: 1px solid {p.accent}; }}
-#TerminalTabs::pane {{ border-radius: 0 10px 10px 10px; }}
 
 /* ---------- misc ---------- */
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
@@ -194,12 +215,10 @@ QScrollArea {{ border: none; background: transparent; }}
 QListWidget#SnippetList {{ background: transparent; border: none; }}
 QListWidget#SnippetList::item, QListWidget#SnippetList::item:hover, QListWidget#SnippetList::item:selected {{ background: transparent; border: none; padding: 0; }}
 QPushButton:checked {{ background: {p.accent_soft}; border-color: {p.accent}; }}
-#TerminalHeader {{ background: {p.surface2}; border-bottom: 1px solid {p.border}; }}
 #SchemeCard {{ background: transparent; border: 1px solid transparent; border-radius: 10px; }}
 #SchemeCard:hover {{ border-color: {p.border_strong}; }}
 #SchemeCard[selected="true"] {{ background: {p.accent_soft}; border-color: {p.accent}; }}
 #SchemeCard[selected="true"] #SchemeTitle {{ color: {p.accent}; font-weight: 600; }}
-#TerminalHeader[active="true"] {{ border-bottom: 2px solid {p.accent}; }}
 #PaneHeader {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 10px; }}
 """
 

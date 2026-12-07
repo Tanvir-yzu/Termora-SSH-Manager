@@ -6,8 +6,8 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import QColorDialog, QLineEdit, QMenu, QTabBar
 
 TAB_COLORS: list[tuple[str, str]] = [
@@ -54,16 +54,30 @@ class TerminalTabBar(QTabBar):
     def paintEvent(self, e) -> None:
         super().paintEvent(e)
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
         for i in range(self.count()):
             color = self.tabData(i)
             if not color:
                 continue
-            r = self.tabRect(i).adjusted(1, 0, -1, 0)
+            # The pill drawn by the stylesheet sits inside the tab rect (margin: right 6 px, bottom 8 px).
+            r = QRectF(self.tabRect(i)).adjusted(0.5, 0.5, -6.5, -8.5)
+            pill = QPainterPath()
+            pill.addRoundedRect(r, 9, 9)
             tint = QColor(color)
-            tint.setAlpha(60 if i == self.currentIndex() else 34)
-            p.fillRect(r.adjusted(0, 3, 0, 0), tint)
-            p.fillRect(QRect(r.left(), r.top(), r.width(), 3), QColor(color))
+            tint.setAlpha(70 if i == self.currentIndex() else 40)
+            p.fillPath(pill, tint)
+            bar = QPainterPath()
+            bar.addRoundedRect(QRectF(r.left() + 8, r.bottom() - 3, r.width() - 16, 3), 1.5, 1.5)
+            p.fillPath(bar, QColor(color))
         p.end()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if e.button() == Qt.MiddleButton:
+            i = self.tabAt(e.position().toPoint())
+            if i >= 0:
+                self.tabCloseRequested.emit(i)
+                return
+        super().mouseReleaseEvent(e)
 
     # -- inline rename --------------------------------------------------------------------------------
     def mouseDoubleClickEvent(self, e) -> None:

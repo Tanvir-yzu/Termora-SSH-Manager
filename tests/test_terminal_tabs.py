@@ -67,7 +67,8 @@ def test_colors_follow_tabs_when_moved(qtbot, page):
     assert page.tabs.indexOf(red_area) == 2 and bar.tab_color(2) == "#e5484d" and bar.tab_color(0) == ""
     img = bar.grab().toImage()
     r = bar.tabRect(2)
-    stripe = QColor(img.pixel(r.center().x() * img.devicePixelRatio(), (r.top() + 1) * img.devicePixelRatio()))
+    # the stripe runs along the bottom of the pill (tab rect minus its 8 px bottom margin)
+    stripe = QColor(img.pixel(int(r.center().x() * img.devicePixelRatio()), int((r.bottom() - 10) * img.devicePixelRatio())))
     assert stripe.red() > 180 and stripe.green() < 120, "coloured stripe is painted"
     bar._set_color(2, "")
     assert bar.tab_color(2) == "" and red_area.color == ""

@@ -388,7 +388,7 @@ class SettingsRepository:
         "history_retention_days": 90,
         "monitoring_retention_days": 7,
         "terminal_font_family": "Cascadia Mono",
-        "terminal_font_size": 11,
+        "terminal_font_size": 13,
         "terminal_scrollback": 5000,
         "terminal_copy_on_select": False,
         "terminal_snippets_visible": True,
