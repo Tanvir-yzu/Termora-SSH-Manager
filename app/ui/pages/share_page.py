@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFileIconProvider,
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea, QVBoxLayout,
@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 from app.core import file_open
 from app.core.qr import encode, to_qimage
 from app.services.lan_share import DEFAULT_PORT, LanShareServer, fmt_size, lan_addresses
-from app.ui.components.widgets import Card, IconLabel, PageHeader, button, error_text, hbox, label, show_error
+from app.services.public_tunnel import available_providers
+from app.ui.components.widgets import (Card, IconLabel, PageHeader, button, confirm, error_text, hbox, label,
+                                       show_error)
 from app.ui.pages.base import Page
 
 
@@ -68,7 +70,14 @@ class SharePage(Page):
         self.server = LanShareServer(self.receive_dir(), self._bridge.event.emit)
         self.server.allow_uploads = bool(self.ctx.settings.get("share_allow_uploads", True))
         self._icons = QFileIconProvider()
+        from app.services.public_tunnel import PublicTunnel
+        self.tunnel = PublicTunnel(self)
+        self.tunnel.state_changed.connect(self._tunnel_changed)
+        self._net_timer = QTimer(self, singleShot=True)
+        self._net_timer.timeout.connect(self._auto_stop_public)
+        self._select_public = False
         self._build()
+        self._refresh_public()
         for p in self.ctx.settings.get("share_files", []) or []:
             if Path(p).exists():
                 try:
@@ -132,6 +141,28 @@ class SharePage(Page):
         self.state = label("", "subtle", wrap=True)
         link.lay.addWidget(self.state)
         side.addWidget(link)
+
+        net = Card(margins=16, spacing=8)
+        net.lay.addLayout(hbox(IconLabel("globe", "accent", 16), label("Share over the internet", "h2"), None,
+                               spacing=8))
+        self.net_info = label("", "subtle", wrap=True)
+        net.lay.addWidget(self.net_info)
+        self.provider = QComboBox()
+        for p in available_providers():
+            self.provider.addItem(p.name, p.key)
+        self.duration = QComboBox()
+        for text, minutes in (("Stop after 30 minutes", 30), ("Stop after 1 hour", 60), ("Stop after 4 hours", 240),
+                              ("Keep on until I stop it", 0)):
+            self.duration.addItem(text, minutes)
+        self.duration.setCurrentIndex(1)
+        self.public_uploads = QCheckBox("Also let internet visitors send files to this PC")
+        self.public_uploads.toggled.connect(lambda on: setattr(self.server, "allow_public_uploads", on))
+        self.btn_net = button("Share over the internet", "globe", on_click=self.toggle_public)
+        net.lay.addWidget(self.provider)
+        net.lay.addWidget(self.duration)
+        net.lay.addWidget(self.public_uploads)
+        net.lay.addWidget(self.btn_net)
+        side.addWidget(net)
 
         recv = Card(margins=16, spacing=8)
         recv.lay.addWidget(label("Receive files", "h2"))
@@ -229,9 +260,125 @@ class SharePage(Page):
             self.list.addItem(it)
         self.count.setText(f"{len(files)} file{'s' if len(files) != 1 else ''}")
 
+    def on_show(self) -> None:
+        self.reload_providers()
+
+    def reload_providers(self) -> None:
+        """Look for ngrok/cloudflared again (e.g. installed while Termora was open)."""
+        if self.tunnel.active:
+            return
+        current = self.provider.currentData()
+        self.provider.clear()
+        for p in available_providers():
+            self.provider.addItem(p.name, p.key)
+        i = self.provider.findData(current)
+        if i >= 0:
+            self.provider.setCurrentIndex(i)
+        self._refresh_public()
+
+    # -- internet ----------------------------------------------------------------------------------------
+    def _provider(self):
+        key = self.provider.currentData()
+        return next((p for p in available_providers() if p.key == key), None)
+
+    def toggle_public(self) -> None:
+        if self.tunnel.active:
+            self.tunnel.stop()
+            return
+        provider = self._provider()
+        if provider is None:
+            return
+        n = len(self.server.files())
+        uploads = "Internet visitors can also send files to this PC." if self.public_uploads.isChecked() else \
+            "Internet visitors can only view and download; they cannot send files."
+        if not confirm(self, "Share over the internet?",
+                       f"Anyone in the world who gets the link can open the {n} shared item(s) until you stop "
+                       f"sharing. The traffic passes through {provider.name}'s servers (encrypted with https on "
+                       f"the way). {uploads}",
+                       "Share over the internet", danger=True,
+                       detail=f"{provider.note} {self.duration.currentText()}. Use “New link” to cut off "
+                              "everyone who has the current link."):
+            return
+        if not self.server.running:
+            self.toggle()
+            if not self.server.running:
+                return
+        self.tunnel.start(provider, self.server.port)
+        self.ctx.log_activity("share", f"Internet sharing started via {provider.name} ({n} items)", "warning")
+        self._refresh_public()
+
+    def _tunnel_changed(self, state: str, text: str) -> None:
+        if getattr(self, "_closed", False):
+            return
+        from app.services.public_tunnel import FAILED, RUNNING, STOPPED
+        if state == RUNNING:
+            minutes = self.duration.currentData() or 0
+            if minutes:
+                self._net_timer.start(minutes * 60 * 1000)
+            self._log(f"Internet link ready ({self.tunnel.provider.name})")
+            self.toast("Internet link ready — share the link or QR code", "success")
+            self._select_public = True
+        elif state == FAILED:
+            self._net_timer.stop()
+            self._log("Internet sharing failed")
+            show_error(self, "Internet sharing failed", text)
+        elif state == STOPPED:
+            self._net_timer.stop()
+            self._log("Internet sharing stopped")
+            self.ctx.log_activity("share", "Internet sharing stopped")
+        self._refresh_public()
+        self._rebuild_addresses()
+        self._refresh_link()
+
+    def _auto_stop_public(self) -> None:
+        if self.tunnel.active:
+            self.tunnel.stop()
+            self.toast("Internet sharing stopped (time limit reached)", "info")
+
+    def _refresh_public(self) -> None:
+        from app.services.public_tunnel import STARTING
+        has = self.provider.count() > 0
+        active = self.tunnel.active
+        for w in (self.provider, self.duration, self.public_uploads):
+            w.setVisible(has)
+            w.setEnabled(not active)
+        self.btn_net.setVisible(has)
+        self.btn_net.setText("Connecting…" if self.tunnel.state == STARTING else
+                             "Stop internet sharing" if active else "Share over the internet")
+        self.btn_net.setProperty("variant", "danger" if active else None)
+        self.btn_net.style().unpolish(self.btn_net)
+        self.btn_net.style().polish(self.btn_net)
+        if not has:
+            self.net_info.setText("To share with people outside your Wi-Fi, install one of these (free), then "
+                                  "come back to this page:\n• Cloudflare (no account): winget install "
+                                  "Cloudflare.cloudflared\n• ngrok: winget install ngrok.ngrok, then ngrok config "
+                                  "add-authtoken <token>")
+        elif self.tunnel.url:
+            self.net_info.setText(f"Live on the internet: {self.tunnel.url}  ·  pick “Internet” under the QR code.")
+        else:
+            self.net_info.setText("Get an https link that works from anywhere (mobile data, another city…). "
+                                  "Off until you start it.")
+
+    def _rebuild_addresses(self) -> None:
+        current = self.address.currentData()
+        self.address.blockSignals(True)
+        self.address.clear()
+        if self.server.running:
+            if self.tunnel.url:
+                self.address.addItem(f"Internet  {self.tunnel.url.replace('https://', '')}", "public")
+            for ip in lan_addresses() or ["localhost"]:
+                self.address.addItem(f"Wi-Fi / network  {ip}", ip)
+            want = "public" if getattr(self, "_select_public", False) else current
+            self._select_public = False
+            i = self.address.findData(want)
+            self.address.setCurrentIndex(i if i >= 0 else 0)
+        self.address.blockSignals(False)
+
     # -- sharing ------------------------------------------------------------------------------------------
     def toggle(self) -> None:
         if self.server.running:
+            if self.tunnel.active:
+                self.tunnel.stop()
             self.server.stop()
             self._log("Stopped sharing")
         else:
@@ -250,18 +397,17 @@ class SharePage(Page):
         self.toast("New link created. Old links and QR codes no longer work.", "info")
 
     def current_url(self) -> str:
+        if not self.server.running:
+            return ""
         host = self.address.currentData() or "localhost"
-        return self.server.url(host) if self.server.running else ""
+        if host == "public" and self.tunnel.url:
+            return f"{self.tunnel.url}/{self.server.token}/"
+        return self.server.url(host)
 
     def _refresh_link(self) -> None:
         running = self.server.running
-        if running and self.address.count() == 0:
-            self.address.blockSignals(True)
-            for ip in lan_addresses() or ["localhost"]:
-                self.address.addItem(f"Network address  {ip}", ip)
-            self.address.blockSignals(False)
-        if not running:
-            self.address.clear()
+        if (running and self.address.count() == 0) or (not running and self.address.count()):
+            self._rebuild_addresses()
         self.address.setVisible(running and self.address.count() > 1)
         for b in (self.btn_copy, self.btn_open, self.btn_new):
             b.setEnabled(running)
@@ -275,9 +421,13 @@ class SharePage(Page):
             self.qr.setPixmap(QPixmap.fromImage(img).scaled(QR_SIZE - 8, QR_SIZE - 8, Qt.KeepAspectRatio,
                                                             Qt.FastTransformation))
             self.url.setText(url)
-            self.state.setText("Phones must be on the same Wi-Fi. If they can't connect, allow Termora in Windows "
-                               "Firewall for private networks. Anyone with this link on your network can open the "
-                               "shared files.")
+            if self.address.currentData() == "public":
+                self.state.setText("Internet link: works from anywhere. Anyone who gets it can open the shared "
+                                   "files — stop internet sharing when you are done.")
+            else:
+                self.state.setText("Phones must be on the same Wi-Fi. If they can't connect, allow Termora in "
+                                   "Windows Firewall for private networks. Anyone with this link on your network "
+                                   "can open the shared files.")
         else:
             self.qr.clear()
             self.qr.setText("Click “Start sharing”\nto get a QR code")
@@ -330,4 +480,7 @@ class SharePage(Page):
             file_open.show_in_explorer(path)
 
     def shutdown(self) -> None:
+        self._net_timer.stop()
+        self._closed = True             # late "stopped" signals must not touch the closed database
+        self.tunnel.stop()
         self.server.stop()

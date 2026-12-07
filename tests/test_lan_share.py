@@ -41,7 +41,7 @@ def test_token_required_and_only_shared_files_served(share, tmp_path):
         assert r.status == 404 and b"movie" not in body
     r, body = req(share, "GET", f"/{share.token}/")
     page = body.decode()
-    assert r.status == 200 and "Tom &amp; Jerry&#x27;s movie.mp4" in page and "<video" in page, "names are HTML-escaped"
+    assert r.status == 200 and "Tom &amp; Jerry&#x27;s movie.mp4" in page and 'data-kind="video"' in page, "names are HTML-escaped"
     assert "secret.txt" not in page
     # ids are opaque; paths in the URL are never used to find files
     for path in (f"/{share.token}/f/{quote(str(secret))}", f"/{share.token}/f/../../secret.txt",
@@ -216,3 +216,21 @@ def test_folder_items_are_not_served_as_files_and_drives_are_refused(share, tree
     assert req(share, "GET", f"/{share.token}/f/{f.id}/x")[0].status == 404
     with pytest.raises(ValueError):
         share.add(Path(tree.anchor))
+
+
+def test_photo_thumbnails_are_small_and_follow_the_same_rules(qapp, share, tree):
+    from PySide6.QtGui import QColor, QImage
+    big = QImage(3000, 2000, QImage.Format_RGB32)
+    big.fill(QColor("#3b82f6"))
+    big.save(str(tree / "Day 1" / "photo.jpg"), "JPEG", 95)
+    f = share.add(tree)
+    r, data = req(share, "GET", f"/{share.token}/t/{f.id}/Day%201/photo.jpg")
+    assert r.status == 200 and r.getheader("Content-Type") == "image/jpeg"
+    thumb = QImage.fromData(data)
+    assert max(thumb.width(), thumb.height()) <= 540 and len(data) < (tree / "Day 1" / "photo.jpg").stat().st_size
+    for bad in ("notes.txt", "../private/passwords.txt", "hidden.txt", "Day%201/clip.mp4"):
+        assert req(share, "GET", f"/{share.token}/t/{f.id}/{bad}")[0].status == 404, bad
+    page = req(share, "GET", f"/{share.token}/d/{f.id}/Day%201/")[1].decode()
+    assert f"/t/{f.id}/Day%201/photo.jpg" in page, "grid uses thumbnails"
+    r, _ = req(share, "GET", f"/{share.token}/")
+    assert "default-src 'none'" in r.getheader("Content-Security-Policy")

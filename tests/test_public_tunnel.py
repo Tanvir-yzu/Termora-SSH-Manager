@@ -1,0 +1,139 @@
+"""Share over the internet: agent output parsing, lifecycle, and the internet-visitor upload policy."""
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+import textwrap
+
+import pytest
+
+from app.services.lan_share import LanShareServer
+from app.services.public_tunnel import (FAILED, RUNNING, STOPPED, Provider, PublicTunnel, available_providers,
+                                        parse_line)
+
+NGROK_URL = ('{"addr":{"Host":"127.0.0.1:8765","Scheme":"http"},"lvl":"info","msg":"started tunnel",'
+             '"name":"command_line","obj":"tunnels","t":"2026-12-08T02:30:00+06:00",'
+             '"url":"https://chase-legged-tributary.ngrok-free.dev"}')
+
+
+def test_parse_ngrok_and_cloudflared_output():
+    assert parse_line("ngrok", NGROK_URL) == ("https://chase-legged-tributary.ngrok-free.dev", None)
+    assert parse_line("ngrok", '{"lvl":"info","msg":"client session established"}') == (None, None)
+    url, err = parse_line("ngrok", '{"lvl":"eror","msg":"session closing","err":"failed to start: '
+                                   'ERR_NGROK_108 limited to 1 simultaneous session"}')
+    assert url is None and "already running somewhere else" in err
+    _, err = parse_line("ngrok", "ERROR:  authentication failed: ERR_NGROK_4018")
+    assert "add-authtoken" in err
+    cf = "2026-12-08T02:30:00Z INF |  https://quiet-river-1234.trycloudflare.com                    |"
+    assert parse_line("cloudflared", cf) == ("https://quiet-river-1234.trycloudflare.com", None)
+    assert parse_line("cloudflared", "2026-12-08T02:30:00Z INF Starting tunnel") == (None, None)
+
+
+def test_provider_detection_and_safe_ngrok_arguments():
+    found = available_providers(lambda name: {"ngrok": r"C:\ngrok.exe"}.get(name))
+    assert [p.key for p in found] == ["ngrok"]
+    args = found[0].args(8765)
+    assert args[:3] == [r"C:\ngrok.exe", "http", "127.0.0.1:8765"] and "--inspect=false" in args
+    assert available_providers(lambda name: None) == []
+
+
+AGENT = textwrap.dedent('''
+    import json, sys, time
+    if sys.argv[1] == "ok":
+        print(json.dumps({"lvl": "info", "msg": "started tunnel", "url": "https://abc.ngrok-free.dev"}), flush=True)
+        time.sleep(60)
+    else:
+        print(json.dumps({"lvl": "eror", "msg": "x", "err": "ERR_NGROK_4018 authentication failed"}), flush=True)
+        sys.exit(1)
+''')
+
+
+@pytest.fixture
+def fake_provider(tmp_path):
+    script = tmp_path / "agent.py"
+    script.write_text(AGENT, encoding="utf-8")
+
+    class Fake(Provider):
+        def args(self, port):
+            return [sys.executable, str(script), self.note]
+    return lambda mode: Fake("ngrok", "ngrok", sys.executable, mode)
+
+
+def test_tunnel_lifecycle(qtbot, fake_provider):
+    t = PublicTunnel()
+    t.start(fake_provider("ok"), 8765)
+    qtbot.waitUntil(lambda: t.state == RUNNING, timeout=15000)
+    assert t.url == "https://abc.ngrok-free.dev" and t.active
+    t.stop()
+    qtbot.waitUntil(lambda: t.state == STOPPED, timeout=10000)
+    assert t.url == "" and not t.active
+
+    states = []
+    t.state_changed.connect(lambda s, m: states.append((s, m)))
+    t.start(fake_provider("fail"), 8765)
+    qtbot.waitUntil(lambda: t.state == FAILED, timeout=15000)
+    assert "add-authtoken" in states[-1][1]
+
+
+def _post(port, path, xff=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    headers = {"X-Forwarded-For": xff} if xff else {}
+    c.request("POST", path, body=b"data", headers=headers)
+    r = c.getresponse()
+    body = r.read()
+    c.close()
+    return r.status, body
+
+
+def test_internet_visitors_cannot_upload_unless_allowed(tmp_path):
+    events = []
+    srv = LanShareServer(tmp_path / "in", lambda k, i: events.append(i))
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        up = f"/{srv.token}/upload?name=a.txt"
+        assert _post(srv.port, up, xff="203.0.113.50")[0] == 403, "internet visitor (via tunnel agent)"
+        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+        c.request("GET", f"/{srv.token}/", headers={"X-Forwarded-For": "203.0.113.50"})
+        page = c.getresponse().read().decode()
+        assert 'id="fab"' not in page, "no Send button for internet visitors"
+        assert _post(srv.port, up)[0] == 200, "LAN visitors still can"
+        srv.allow_public_uploads = True
+        status, body = _post(srv.port, up, xff="203.0.113.50")
+        assert status == 200 and events[-1]["client"] == "203.0.113.50 (internet)"
+    finally:
+        srv.stop()
+
+
+@pytest.fixture
+def page(qtbot, tmp_path, memory_keyring):
+    from app.core.context import AppContext
+    from app.core.openssh import detect
+    from app.security.credentials import CredentialStore
+    ctx = AppContext(tmp_path / "p.db", credentials=CredentialStore("PubTest"), openssh=detect(probe_version=False))
+    from app.ui.main_window import MainWindow
+    w = MainWindow(ctx)
+    qtbot.addWidget(w)
+    yield w.pages["share"]
+    w.shutdown()
+    ctx.close()
+
+
+def test_page_offers_the_internet_link_and_qr(page, monkeypatch):
+    import app.ui.pages.share_page as sp
+    shown = []
+    monkeypatch.setattr(sp, "show_error", lambda *a: shown.append(a))
+    page.server.start(port=0, host="127.0.0.1")
+    page._refresh_link()
+    assert not page.current_url().startswith("https://")
+    page.tunnel.url, page.tunnel.state = "https://abc.ngrok-free.dev", RUNNING
+    page.tunnel.provider = Provider("ngrok", "ngrok", "ngrok", "")
+    page._tunnel_changed(RUNNING, page.tunnel.url)
+    assert page.address.currentData() == "public"
+    assert page.current_url() == f"https://abc.ngrok-free.dev/{page.server.token}/"
+    assert page.url.text() == page.current_url() and not page.qr.pixmap().isNull()
+    assert page._net_timer.isActive(), "auto-stop timer runs"
+    assert not page.provider.isEnabled()
+    page.tunnel.state, page.tunnel.url = STOPPED, ""
+    page._tunnel_changed(STOPPED, "")
+    assert page.address.findData("public") < 0 and not page._net_timer.isActive()

@@ -52,3 +52,12 @@ running, start it in its own window from Explorer or Windows Terminal instead.
 * "Running, but the server could not reach localhost:5432": the tunnel works but nothing listens on that port on
   the server (service stopped, or it listens on another address).
 * Login errors are the same as for the terminal: test the server on the Servers page first.
+
+## Share over the internet
+* The card says how to install a provider if none is found: `winget install ngrok.ngrok`, then
+  `ngrok config add-authtoken <token>` (free account at ngrok.com). `cloudflared` works too, without an account.
+* Free ngrok links show an ngrok notice page once; the visitor taps **Visit Site**.
+* “already running somewhere else” (ERR_NGROK_108): the free plan allows one tunnel at a time — close other
+  ngrok windows.
+* Sharing stops automatically after the chosen time and whenever Termora closes. *New link* cuts off everyone
+  who has the old link; the internet address stays the same.

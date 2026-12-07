@@ -156,6 +156,9 @@ def kind_of(name: str) -> str:
 _FILE_ATTRIBUTE_HIDDEN, _FILE_ATTRIBUTE_SYSTEM = 0x2, 0x4
 _BAD_SEGMENT = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 MAX_LISTING = 3000
+PAGE_CSP = ("default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; "
+            "script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'none'")
 
 
 def is_hidden(st: os.stat_result, name: str) -> bool:
@@ -260,6 +263,19 @@ class _ZipSink:
         pass
 
 
+class _QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        """Phones and tunnel agents drop connections all the time (seeking, closing a tab): log quietly."""
+        import sys
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, TimeoutError)):
+            log.debug("share connection from %s closed: %s", client_address[0], exc)
+        else:
+            log.warning("share request from %s failed: %r", client_address[0], exc)
+
+
 class LanShareServer:
     """Thread-based HTTP server. ``on_event(kind, info)`` is called from server threads."""
 
@@ -267,6 +283,7 @@ class LanShareServer:
         self.receive_dir = Path(receive_dir)
         self.on_event = on_event or (lambda *_: None)
         self.allow_uploads = True
+        self.allow_public_uploads = False       # visitors arriving through an internet tunnel (ngrok …)
         self.max_upload = DEFAULT_MAX_UPLOAD
         self.token = secrets.token_urlsafe(12)
         self._files: dict[str, SharedFile] = {}
@@ -325,7 +342,7 @@ class LanShareServer:
         last: OSError | None = None
         for candidate in (port, 0):            # fall back to any free port
             try:
-                httpd = ThreadingHTTPServer((host, candidate), handler)
+                httpd = _QuietServer((host, candidate), handler)
                 break
             except OSError as e:
                 last = e
@@ -369,6 +386,19 @@ class _Handler(BaseHTTPRequestHandler):
             return "", [], {}
         return "ok", segs[1:], parse_qs(parts.query)
 
+    def _is_public(self) -> bool:
+        """True for requests relayed by an internet tunnel agent (they arrive from loopback with
+        X-Forwarded-For). LAN visitors connect directly from their own address."""
+        return self.client_address[0] in ("127.0.0.1", "::1") and bool(self.headers.get("X-Forwarded-For"))
+
+    def _client(self) -> str:
+        if self._is_public():
+            return self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64] + " (internet)"
+        return self.client_address[0]
+
+    def _uploads_allowed(self) -> bool:
+        return self.share.allow_uploads and (self.share.allow_public_uploads or not self._is_public())
+
     def _common_headers(self) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -377,6 +407,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _send_simple(self, code: int, body: bytes = b"", ctype: str = "text/plain; charset=utf-8") -> None:
         self.send_response(code)
         self._common_headers()
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", PAGE_CSP)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -400,6 +432,14 @@ class _Handler(BaseHTTPRequestHandler):
             if not f or f.is_dir:
                 return self._not_found()
             return self._send_file(f.path, f.name, download="dl" in query)
+        if segs[0] == "t" and len(segs) >= 2:
+            f = self.share.get(segs[1])
+            if not f:
+                return self._not_found()
+            target = resolve_inside(f.path, segs[2:]) if f.is_dir else (Path(f.path) if len(segs) == 2 else None)
+            if target is None or not target.is_file() or file_kind(target.name) != "image":
+                return self._not_found()
+            return self._send_thumb(target)
         if segs[0] in ("d", "z") and len(segs) >= 2:
             f = self.share.get(segs[1])
             if not f or not f.is_dir:
@@ -432,7 +472,7 @@ class _Handler(BaseHTTPRequestHandler):
         ok, segs, query = self._route()
         if not ok or segs != ["upload"]:
             return self._not_found()
-        if not self.share.allow_uploads:
+        if not self._uploads_allowed():
             return self._send_simple(403, b"Sending files to this PC is turned off.")
         try:
             length = int(self.headers.get("Content-Length", ""))
@@ -464,7 +504,7 @@ class _Handler(BaseHTTPRequestHandler):
             log.warning("LAN share upload failed: %s", e)
             return self._send_simple(500, b"Could not save the file on the PC")
         self.share.on_event("upload", {"name": target.name, "path": str(target), "size": length,
-                                       "client": self.client_address[0]})
+                                       "client": self._client()})
         self._send_simple(200, json.dumps({"saved": target.name}).encode(), "application/json")
 
     # -- files ------------------------------------------------------------------------------------------
@@ -482,7 +522,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         if self.command == "HEAD":
             return
-        self.share.on_event("download", {"name": zname, "client": self.client_address[0]})
+        self.share.on_event("download", {"name": zname, "client": self._client()})
         try:
             with zipfile.ZipFile(_ZipSink(self.wfile), "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
                 for path, arc in walk_files(folder):
@@ -543,7 +583,7 @@ class _Handler(BaseHTTPRequestHandler):
             if self.command == "HEAD":
                 return
             if start == 0 and (download or code == 200):
-                self.share.on_event("download", {"name": label or name, "client": self.client_address[0]})
+                self.share.on_event("download", {"name": label or name, "client": self._client()})
             fh.seek(start)
             remaining = length
             try:
@@ -556,123 +596,425 @@ class _Handler(BaseHTTPRequestHandler):
             except (ConnectionError, OSError):
                 self.close_connection = True       # the phone stopped playback / seeked
 
-    # -- page -------------------------------------------------------------------------------------------
-    def _index_page(self) -> str:
-        files = self.share.files()
-        rows = []
-        for f in files:
-            name = html.escape(f.name)
-            if f.is_dir:
-                d = f"d/{quote(f.id)}/"
-                rows.append(f'''<li><a class="row" href="{d}"><span class="ico">📁</span><span class="name">{name}</span>
-<span class="size">Folder ›</span></a>
-<div class="acts"><a class="btn" href="{d}">Open folder</a><a class="btn primary" href="z/{quote(f.id)}/">Download all (ZIP)</a></div></li>''')
-                continue
-            href = f"f/{quote(f.id)}/{quote(f.name)}"
-            preview = ""
-            if f.kind == "video":
-                preview = f'<video controls preload="metadata" playsinline src="{href}"></video>'
-            elif f.kind == "audio":
-                preview = f'<audio controls preload="none" src="{href}"></audio>'
-            elif f.kind == "image":
-                preview = f'<a href="{href}"><img loading="lazy" src="{href}" alt=""></a>'
-            rows.append(f'''<li><div class="meta"><span class="name">{name}</span>
-<span class="size">{fmt_size(f.size)}</span></div>{preview}
-<div class="acts"><a class="btn" href="{href}">Open</a><a class="btn primary" href="{href}?dl=1">Download</a></div></li>''')
-        listing = "\n".join(rows) or '<p class="empty">Nothing is shared yet.</p>'
-        upload = ""
-        if self.share.allow_uploads:
-            upload = f'''<section class="card"><h2>Send files to this PC</h2>
-<label class="pick">Choose files<input id="pick" type="file" multiple></label>
-<div id="up"></div><p class="hint">Limit {fmt_size(self.share.max_upload)} per file.</p></section>'''
-        sub_text = f"{len(files)} item(s) shared from a PC on your network."
-        return self._page("Termora Share", sub_text, f'<section class="card"><h2>Shared</h2><ul>{listing}</ul>'
-                                                     f'</section>', upload)
+    # -- thumbnails -------------------------------------------------------------------------------------
+    def _send_thumb(self, path: Path) -> None:
+        """Small JPEG preview of a photo (so a phone does not download every full-size image)."""
+        data = make_thumbnail(path)
+        if data is None:                                  # unsupported format: fall back to the file
+            return self._send_file(str(path), path.name, download=False, label="-")
+        self.send_response(200)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "private, max-age=600")
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
-    def _page(self, title: str, sub_text: str, body: str, upload: str = "") -> str:
-        values = {"TITLE": html.escape(title), "SUB": html.escape(sub_text), "BODY": body, "UPLOAD": upload,
-                  "BASE": "/" + quote(self.share.token) + "/"}
-        # single pass: text inside file names is never treated as a placeholder
-        return re.sub(r"\{\{(TITLE|SUB|BODY|UPLOAD|BASE)\}\}", lambda m: values[m.group(1)], _PAGE)
+    # -- pages ------------------------------------------------------------------------------------------
+    def _base(self) -> str:
+        return "/" + quote(self.share.token) + "/"
+
+    def _index_page(self) -> str:
+        base = self._base()
+        tiles = []
+        for f in self.share.files():
+            try:
+                st = os.stat(f.path)
+            except OSError:
+                continue
+            if f.is_dir:
+                tiles.append(_tile(f"{base}d/{quote(f.id)}/", f"{base}z/{quote(f.id)}/", f.name, "folder",
+                                   "Folder", st.st_mtime, thumb=None))
+            else:
+                href = f"{base}f/{quote(f.id)}/{quote(f.name)}"
+                kind = file_kind(f.name)
+                thumb = f"{base}t/{quote(f.id)}/" if kind == "image" else None
+                tiles.append(_tile(href, href + "?dl=1", f.name, kind, fmt_size(st.st_size), st.st_mtime, thumb))
+        n = len(tiles)
+        body = (f'<section class="hero"><h1>Shared with you</h1><p>{n} item{"s" if n != 1 else ""} from '
+                f'<b>{html.escape(socket.gethostname())}</b> on your network.</p></section>'
+                + _toolbar([])
+                + (f'<div class="grid" id="items">{"".join(tiles)}</div>' if tiles else
+                   '<div class="empty">' + _ICON["folder"] + '<p>Nothing is shared yet.</p></div>'))
+        return self._page("Termora Share", body)
 
     def _folder_page(self, f: SharedFile, rel: list[str], folder: Path) -> str:
-        base = f"/{quote(self.share.token)}/d/{quote(f.id)}/"
-        crumbs = [f'<a href="/{quote(self.share.token)}/">Shared</a>', f'<a href="{base}">{html.escape(f.name)}</a>']
+        base = self._base()
+        root = f"{base}d/{quote(f.id)}/"
+        here = root + "".join(quote(s) + "/" for s in rel)
+        thumbs = f"{base}t/{quote(f.id)}/" + "".join(quote(s) + "/" for s in rel)
+        crumbs = [("Shared", base), (f.name, root)]
         for i, seg in enumerate(rel):
-            href = base + "/".join(quote(s) for s in rel[:i + 1]) + "/"
-            crumbs.append(f'<a href="{href}">{html.escape(seg)}</a>')
+            crumbs.append((seg, root + "".join(quote(s) + "/" for s in rel[:i + 1])))
         items, truncated = list_folder(folder)
-        rows = []
-        for name, is_dir, size, _mtime in items:
+        tiles = []
+        for name, is_dir, size, mtime in items:
             q = quote(name)
-            esc = html.escape(name)
             if is_dir:
-                rows.append(f'<li><a class="row" href="{q}/"><span class="ico">📁</span>'
-                            f'<span class="name">{esc}</span><span class="size">›</span></a></li>')
-                continue
-            kind = kind_of(name)
-            icon = {"video": "🎬", "image": "🖼️", "audio": "🎵", "text": "📄"}.get(kind, "📄")
-            thumb = f'<img class="thumb" loading="lazy" src="{q}" alt="">' if kind == "image" else \
-                f'<span class="ico">{icon}</span>'
-            rows.append(f'<li><div class="row">{thumb}<a class="name" href="{q}">{esc}</a>'
-                        f'<span class="size">{fmt_size(size)}</span>'
-                        f'<a class="mini" href="{q}?dl=1" title="Download">⬇</a></div></li>')
-        if truncated:
-            rows.append(f'<li class="hint">Showing the first {MAX_LISTING} items. Use “Download all” for '
-                        'everything.</li>')
-        listing = "\n".join(rows) or '<p class="empty">This folder is empty.</p>'
-        zip_href = f"/{quote(self.share.token)}/z/{quote(f.id)}/" + "".join(quote(s) + "/" for s in rel)
-        body = (f'<nav class="crumbs">{" / ".join(crumbs)}</nav>'
-                f'<div class="acts top"><a class="btn primary" href="{zip_href}">Download all (ZIP)</a></div>'
-                f'<section class="card"><ul>{listing}</ul></section>')
+                zip_href = f"{base}z/{quote(f.id)}/" + "".join(quote(s) + "/" for s in rel) + q + "/"
+                tiles.append(_tile(here + q + "/", zip_href, name, "folder", "Folder", mtime, None))
+            else:
+                kind = file_kind(name)
+                tiles.append(_tile(here + q, here + q + "?dl=1", name, kind, fmt_size(size), mtime,
+                                   thumbs + q if kind == "image" else None))
+        zip_href = f"{base}z/{quote(f.id)}/" + "".join(quote(s) + "/" for s in rel)
         title = rel[-1] if rel else f.name
-        return self._page(title, f"{len(items)} item(s)", body)
+        n = len(items)
+        note = (f'<p class="note">Showing the first {MAX_LISTING} items — use “Download all” to get everything.</p>'
+                if truncated else "")
+        body = (f'<section class="hero"><h1>{html.escape(title)}</h1><p>{n} item{"s" if n != 1 else ""}</p>'
+                f'</section>' + _toolbar(crumbs, zip_href)
+                + (f'<div class="grid" id="items">{"".join(tiles)}</div>' if tiles else
+                   '<div class="empty">' + _ICON["folder"] + '<p>This folder is empty.</p></div>') + note)
+        return self._page(title, body)
 
+    def _page(self, title: str, body: str) -> str:
+        upload = ""
+        if self._uploads_allowed():
+            upload = _UPLOAD.replace("{{LIMIT}}", fmt_size(self.share.max_upload))
+        values = {"TITLE": html.escape(title), "BODY": body, "UPLOAD": upload, "BASE": self._base(),
+                  "HOST": html.escape(socket.gethostname()), "LOGO": _LOGO}
+        # single pass: text inside file names is never treated as a placeholder
+        return re.sub(r"\{\{(TITLE|BODY|UPLOAD|BASE|HOST|LOGO)\}\}", lambda m: values[m.group(1)], _PAGE)
+
+
+# -- rendering helpers ----------------------------------------------------------------------------------
+_EXT_KIND = {
+    "pdf": ("pdf",), "archive": ("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso"),
+    "doc": ("doc", "docx", "odt", "rtf", "txt", "md", "pages"),
+    "sheet": ("xls", "xlsx", "ods", "csv", "numbers"), "slide": ("ppt", "pptx", "odp", "key"),
+    "code": ("py", "js", "ts", "html", "htm", "css", "json", "xml", "yml", "yaml", "sh", "ps1", "bat", "c", "cpp",
+             "h", "java", "go", "rs", "php", "rb", "sql", "ini", "conf", "log"),
+    "app": ("apk", "exe", "msi", "dmg", "deb", "rpm", "appimage"),
+}
+
+
+def file_kind(name: str) -> str:
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    for kind, exts in _EXT_KIND.items():
+        if ext in exts:
+            return kind
+    base = kind_of(name)
+    return base if base in ("image", "video", "audio") else "other"
+
+
+def _when(ts: float) -> str:
+    now = time.time()
+    if now - ts < 86400 and time.localtime(ts).tm_yday == time.localtime(now).tm_yday:
+        return "Today " + time.strftime("%H:%M", time.localtime(ts))
+    if time.localtime(ts).tm_year == time.localtime(now).tm_year:
+        return time.strftime("%d %b", time.localtime(ts))
+    return time.strftime("%d %b %Y", time.localtime(ts))
+
+
+def _tile(href: str, dl_href: str, name: str, kind: str, size_text: str, mtime: float, thumb: str | None) -> str:
+    esc = html.escape(name)
+    ext = name.rsplit(".", 1)[-1][:4].upper() if "." in name and kind not in ("folder",) else ""
+    if thumb:
+        visual = f'<img loading="lazy" src="{thumb}" alt="">'
+    else:
+        visual = _ICON.get(kind, _ICON["other"]) + (f'<span class="ext">{html.escape(ext)}</span>' if ext else "")
+    badge = f'<span class="play">{_ICON["play"]}</span>' if kind == "video" else ""
+    dl_label = "Download as ZIP" if kind == "folder" else "Download"
+    return (f'<div class="item" data-name="{html.escape(name.lower())}" data-kind="{kind}" data-src="{href}" '
+            f'data-dl="{dl_href}" data-title="{esc}">'
+            f'<a class="hit" href="{href}"><div class="thumb k-{kind}">{visual}{badge}</div>'
+            f'<div class="info"><div class="nm">{esc}</div><div class="meta">{size_text} · {_when(mtime)}</div>'
+            f'</div></a><a class="dl" href="{dl_href}" title="{dl_label}" aria-label="{dl_label} {esc}">'
+            f'{_ICON["download"]}</a></div>')
+
+
+def _toolbar(crumbs: list[tuple[str, str]], zip_href: str = "") -> str:
+    chips = "".join(
+        f'<a class="chip{" cur" if i == len(crumbs) - 1 else ""}" href="{href}">{html.escape(text)}</a>'
+        + ('<span class="sep">›</span>' if i < len(crumbs) - 1 else "")
+        for i, (text, href) in enumerate(crumbs))
+    zip_btn = (f'<a class="btn primary" href="{zip_href}">{_ICON["download"]}<span>Download all</span></a>'
+               if zip_href else "")
+    return (f'<div class="toolbar">'
+            f'<label class="search">{_ICON["search"]}<input id="q" type="search" placeholder="Search" '
+            f'autocomplete="off"></label>'
+            f'<div class="seg" role="group" aria-label="View"><button data-view="grid" title="Tiles">{_ICON["grid"]}'
+            f'</button><button data-view="list" title="List">{_ICON["list"]}</button></div>{zip_btn}</div>'
+            + (f'<nav class="crumbs">{chips}</nav>' if crumbs else ""))
+
+
+_thumb_cache: dict[tuple, bytes] = {}
+_thumb_lock = threading.Lock()
+
+
+def make_thumbnail(path: Path, size: int = 360) -> bytes | None:
+    """JPEG bytes of a downscaled image (cached), or None if Qt cannot read it."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _thumb_lock:
+        if key in _thumb_cache:
+            return _thumb_cache[key]
+    try:
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
+        from PySide6.QtGui import QImageReader
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        src = reader.size()
+        if src.isValid() and max(src.width(), src.height()) > size:
+            reader.setScaledSize(src.scaled(QSize(size, size), Qt_KeepAspectRatioByExpanding()))
+        img = reader.read()
+        if img.isNull():
+            return None
+        buf = QByteArray()
+        dev = QBuffer(buf)
+        dev.open(QIODevice.WriteOnly)
+        img.save(dev, "JPEG", 78)
+        data = bytes(buf.data())
+    except Exception:  # noqa: BLE001 - previews are best effort
+        return None
+    with _thumb_lock:
+        if len(_thumb_cache) > 400:
+            _thumb_cache.clear()
+        _thumb_cache[key] = data
+    return data
+
+
+def Qt_KeepAspectRatioByExpanding():  # noqa: N802 - small indirection keeps Qt imports lazy
+    from PySide6.QtCore import Qt
+    return Qt.KeepAspectRatioByExpanding
+
+
+def _svg(path: str, extra: str = "") -> str:
+    return (f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
+            f'stroke-linejoin="round" aria-hidden="true"{extra}>{path}</svg>')
+
+
+_ICON = {
+    "folder": _svg('<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6a2 2 0 0 1 1.6.8l1 1.2a2 2 0 0 0 1.6.8h5.2A2.5 2.5 0 0 1 21 '
+                   '10.3v7.2A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/>'),
+    "image": _svg('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/>'
+                  '<path d="m21 16-5-5-9 9"/>'),
+    "video": _svg('<rect x="3" y="5" width="14" height="14" rx="3"/><path d="m17 10 4-2.5v9L17 14"/>'),
+    "audio": _svg('<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),
+    "pdf": _svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+    "archive": _svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v2m0 2v2m0 2v2"/>'
+                    '<rect x="10.5" y="13" width="3" height="4" rx="1"/>'),
+    "doc": _svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>'),
+    "sheet": _svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>'),
+    "slide": _svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/>'),
+    "code": _svg('<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'),
+    "app": _svg('<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>'),
+    "other": _svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+    "play": _svg('<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>'),
+    "download": _svg('<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/>'),
+    "search": _svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+    "grid": _svg('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/>'
+                 '<rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'),
+    "list": _svg('<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>'),
+}
+_LOGO = ('<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">'
+         '<stop offset="0" stop-color="#5b8cff"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>'
+         '<rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="m9 11 5 5-5 5" fill="none" stroke="#fff" '
+         'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 21H23" stroke="#fff" '
+         'stroke-width="2.6" stroke-linecap="round"/></svg>')
+
+_UPLOAD = """<button class="fab" id="fab" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 19V8m0 0-4.5 4.5M12 8l4.5 4.5M5 4h14"/></svg>
+<span>Send files</span></button>
+<div class="sheet" id="sheet" hidden><div class="sheet-card" role="dialog" aria-modal="true" aria-label="Send files">
+<div class="grab"></div><div class="sheet-head"><h2>Send to this PC</h2><button class="icon-btn" id="close-sheet"
+type="button" aria-label="Close">✕</button></div>
+<label class="drop" id="drop"><input id="pick" type="file" multiple><svg viewBox="0 0 24 24" fill="none"
+stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96
+A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 9.5M12 12v8m0-8-3 3m3-3 3 3"/></svg><b>Choose files</b><span>or drop them here ·
+up to {{LIMIT}} each</span></label><div id="jobs"></div></div></div>"""
 
 _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f7fb" media="(prefers-color-scheme: light)">
+<title>{{TITLE}} · Termora Share</title>
 <style>
-:root{color-scheme:light dark;--bg:#f4f6fb;--card:#fff;--text:#111827;--muted:#6b7280;--accent:#3b82f6;--line:#e5e7eb}
-@media (prefers-color-scheme:dark){:root{--bg:#0b1020;--card:#141b2d;--text:#e5e7eb;--muted:#9ca3af;--line:#243049}}
-*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-main{max-width:760px;margin:0 auto;padding:18px 16px 40px}
-h1{font-size:22px;margin:4px 0 2px}h2{font-size:17px;margin:0 0 10px}.sub{color:var(--muted);margin:0 0 18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
-ul{list-style:none;margin:0;padding:0}li{padding:12px 0;border-top:1px solid var(--line)}li:first-child{border-top:0}
-.meta{display:flex;gap:10px;justify-content:space-between;align-items:baseline}.name{font-weight:600;word-break:break-all}
-.size{color:var(--muted);white-space:nowrap;font-size:13px}
-video,img{display:block;width:100%;max-height:60vh;object-fit:contain;background:#000;border-radius:10px;margin-top:10px}
-audio{width:100%;margin-top:10px}
-.acts{display:flex;gap:8px;margin-top:10px}.btn{flex:1;text-align:center;padding:10px;border-radius:10px;border:1px solid var(--line);color:var(--text);text-decoration:none;font-weight:600}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.pick{display:block;text-align:center;padding:14px;border:2px dashed var(--line);border-radius:12px;cursor:pointer;font-weight:600}
-.pick input{display:none}.hint,.empty{color:var(--muted);font-size:13px}
-.row{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;min-height:40px}
-.row .name{flex:1;color:var(--text);text-decoration:none}.ico{font-size:22px;width:44px;text-align:center}
-.thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;margin:0;background:var(--line)}
-.mini{padding:8px 12px;border:1px solid var(--line);border-radius:10px;text-decoration:none;color:var(--text)}
-.crumbs{margin:0 0 12px;color:var(--muted);word-break:break-all}.crumbs a{color:var(--accent);text-decoration:none}
-.acts.top{margin:0 0 14px}
-.job{margin-top:10px;font-size:14px}.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:4px}
-.bar i{display:block;height:100%;width:0;background:var(--accent)}.ok{color:#16a34a}.err{color:#dc2626}
-</style></head><body><main>
-<h1>{{TITLE}}</h1><p class="sub">{{SUB}}</p>
-{{BODY}}
+:root{color-scheme:light dark;--bg:#f5f7fb;--surface:#ffffff;--surface2:#eef2f9;--text:#0f172a;--muted:#64748b;
+--line:rgba(15,23,42,.08);--accent:#4f7cff;--accent2:#8b5cf6;--shadow:0 1px 2px rgba(15,23,42,.06),0 8px 24px rgba(15,23,42,.06);
+--glass:rgba(255,255,255,.72);--radius:18px}
+@media (prefers-color-scheme:dark){:root{--bg:#070b16;--surface:#0f1626;--surface2:#162036;--text:#e7ecf5;
+--muted:#8c98ae;--line:rgba(255,255,255,.07);--shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.35);
+--glass:rgba(10,15,28,.72)}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}body{font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+color:var(--text);background:var(--bg);min-height:100vh;
+background-image:radial-gradient(60rem 30rem at 110% -10%,rgba(139,92,246,.16),transparent 60%),
+radial-gradient(50rem 30rem at -20% -10%,rgba(79,124,255,.16),transparent 60%);background-attachment:fixed}
+a{color:inherit;text-decoration:none}svg{width:20px;height:20px;flex:none}
+.bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;
+padding:calc(12px + env(safe-area-inset-top)) 18px 12px;background:var(--glass);
+-webkit-backdrop-filter:saturate(1.6) blur(18px);backdrop-filter:saturate(1.6) blur(18px);border-bottom:1px solid var(--line)}
+.bar .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em}
+.bar .logo svg{width:30px;height:30px}.bar .host{margin-left:auto;font-size:12.5px;color:var(--muted);
+padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);white-space:nowrap;
+overflow:hidden;text-overflow:ellipsis;max-width:48vw}
+.bar .host i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:6px;
+box-shadow:0 0 0 3px rgba(34,197,94,.18)}
+main{max-width:1100px;margin:0 auto;padding:18px 18px calc(110px + env(safe-area-inset-bottom))}
+.hero{padding:10px 2px 14px}.hero h1{font-size:clamp(24px,5vw,32px);line-height:1.15;margin:0 0 4px;
+letter-spacing:-.02em;word-break:break-word}.hero p{margin:0;color:var(--muted)}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
+.search{flex:1 1 220px;display:flex;align-items:center;gap:8px;padding:0 14px;height:44px;border-radius:14px;
+background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);color:var(--muted)}
+.search input{all:unset;flex:1;color:var(--text);font-size:15px;min-width:0}
+.seg{display:flex;padding:4px;gap:4px;border-radius:14px;background:var(--surface);border:1px solid var(--line);
+box-shadow:var(--shadow)}.seg button{all:unset;cursor:pointer;display:grid;place-items:center;width:36px;height:34px;
+border-radius:10px;color:var(--muted)}.seg button.on{background:var(--surface2);color:var(--text)}
+.btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:14px;font-weight:600;
+border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow)}
+.btn.primary{color:#fff;border:0;background:linear-gradient(135deg,var(--accent),var(--accent2));
+box-shadow:0 8px 24px rgba(79,124,255,.35)}
+.crumbs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 16px}
+.chip{padding:6px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13.5px;
+color:var(--muted);max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.cur{color:var(--text);font-weight:600;background:var(--surface2)}.sep{color:var(--muted);opacity:.6}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:14px}
+.item{position:relative;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line);
+box-shadow:var(--shadow);overflow:hidden;transition:transform .18s ease,box-shadow .18s ease}
+.item:hover{transform:translateY(-2px)}.item .hit{display:block}
+.thumb{position:relative;aspect-ratio:1/1;display:grid;place-items:center;overflow:hidden;color:#fff}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block;background:var(--surface2)}
+.thumb>svg{width:42%;height:42%;opacity:.95;filter:drop-shadow(0 6px 14px rgba(0,0,0,.18))}
+.thumb .ext{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:11px;font-weight:700;
+letter-spacing:.06em;padding:3px 8px;border-radius:999px;background:rgba(0,0,0,.22)}
+.play{position:absolute;inset:auto auto 10px 10px;display:grid;place-items:center;width:34px;height:34px;
+border-radius:50%;background:rgba(0,0,0,.45);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.play svg{width:16px;height:16px;margin-left:2px}
+.k-folder{background:linear-gradient(140deg,#fbbf24,#f59e0b)}.k-image{background:linear-gradient(140deg,#38bdf8,#0ea5e9)}
+.k-video{background:linear-gradient(140deg,#a78bfa,#7c3aed)}.k-audio{background:linear-gradient(140deg,#f472b6,#db2777)}
+.k-pdf{background:linear-gradient(140deg,#fb7185,#e11d48)}.k-archive{background:linear-gradient(140deg,#fdba74,#ea580c)}
+.k-doc{background:linear-gradient(140deg,#60a5fa,#2563eb)}.k-sheet{background:linear-gradient(140deg,#4ade80,#16a34a)}
+.k-slide{background:linear-gradient(140deg,#fb923c,#dc2626)}.k-code{background:linear-gradient(140deg,#2dd4bf,#0d9488)}
+.k-app{background:linear-gradient(140deg,#94a3b8,#475569)}.k-other{background:linear-gradient(140deg,#94a3b8,#64748b)}
+.info{padding:10px 12px 12px}.nm{font-weight:600;font-size:14px;line-height:1.3;display:-webkit-box;
+-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;min-height:2.6em}
+.meta{font-size:12px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:36px;height:36px;border-radius:12px;
+color:#fff;background:rgba(0,0,0,.32);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:.92}
+.dl svg{width:18px;height:18px}
+body.list .grid{grid-template-columns:1fr;gap:8px}
+body.list .item .hit{display:flex;align-items:center;gap:12px;padding:8px 56px 8px 8px}
+body.list .thumb{width:52px;height:52px;aspect-ratio:auto;border-radius:12px;flex:none}
+body.list .thumb>svg{width:26px;height:26px}body.list .thumb .ext,body.list .play{display:none}
+body.list .info{padding:0;min-width:0}body.list .nm{min-height:0;-webkit-line-clamp:1}
+body.list .dl{top:50%;transform:translateY(-50%);right:10px;color:var(--text);background:var(--surface2)}
+.empty{display:grid;place-items:center;gap:8px;padding:60px 20px;color:var(--muted);text-align:center}
+.empty svg{width:48px;height:48px;opacity:.5}.note,.nomatch{color:var(--muted);font-size:13px;text-align:center;margin:18px 0}
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:30;display:flex;
+align-items:center;gap:10px;height:54px;padding:0 22px;border:0;border-radius:999px;cursor:pointer;color:#fff;
+font:600 15px/1 inherit;font-family:inherit;background:linear-gradient(135deg,var(--accent),var(--accent2));
+box-shadow:0 12px 30px rgba(79,124,255,.45)}.fab svg{width:20px;height:20px}
+.sheet{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center;
+background:rgba(2,6,23,.5);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.sheet[hidden]{display:none}.sheet-card{width:min(560px,100%);max-height:88vh;overflow:auto;background:var(--surface);
+border-radius:24px 24px 0 0;padding:10px 18px calc(22px + env(safe-area-inset-bottom));
+box-shadow:0 -10px 40px rgba(0,0,0,.25);animation:up .22s ease}
+@media (min-width:700px){.sheet{align-items:center}.sheet-card{border-radius:24px}}
+@keyframes up{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
+.grab{width:42px;height:5px;border-radius:9px;background:var(--line);margin:4px auto 10px}
+.sheet-head{display:flex;align-items:center;justify-content:space-between}.sheet-head h2{margin:0;font-size:19px}
+.icon-btn{all:unset;cursor:pointer;display:grid;place-items:center;width:36px;height:36px;border-radius:12px;
+background:var(--surface2);color:var(--muted)}
+.drop{display:grid;place-items:center;gap:6px;text-align:center;margin:16px 0 6px;padding:28px 16px;
+border:2px dashed var(--line);border-radius:18px;background:var(--surface2);cursor:pointer;color:var(--muted)}
+.drop svg{width:40px;height:40px;color:var(--accent)}.drop b{color:var(--text);font-size:16px}.drop input{display:none}
+.drop.over,body.dragging .drop{border-color:var(--accent);background:rgba(79,124,255,.08)}
+.job{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;padding:12px 0;
+border-top:1px solid var(--line);font-size:14px}.job .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.job .s{color:var(--muted);font-size:12.5px}.job .s.ok{color:#16a34a}.job .s.err{color:#e11d48}
+.bar2{grid-column:1/-1;height:6px;border-radius:9px;background:var(--surface2);overflow:hidden}
+.bar2 i{display:block;height:100%;width:0;border-radius:9px;background:linear-gradient(90deg,var(--accent),var(--accent2));
+transition:width .2s}
+.lb{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}.lb[hidden]{display:none}
+.lb-top{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;color:#fff;
+background:linear-gradient(#000c,#0000)}.lb-top .t{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap}.lb-top a,.lb-top button{all:unset;cursor:pointer;display:grid;place-items:center;width:40px;
+height:40px;border-radius:12px;background:rgba(255,255,255,.12)}
+.lb-stage{flex:1;display:grid;place-items:center;min-height:0;position:relative;touch-action:pan-y}
+.lb-stage img,.lb-stage video{max-width:100%;max-height:100%;object-fit:contain}
+.lb-nav{position:absolute;top:50%;transform:translateY(-50%);all:unset;cursor:pointer;width:44px;height:44px;
+border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(255,255,255,.14)}
+.lb-prev{position:absolute;left:12px;top:50%}.lb-next{position:absolute;right:12px;top:50%}
+.lb-count{color:#fff9;font-size:13px;text-align:center;padding:8px 0 calc(12px + env(safe-area-inset-bottom))}
+.toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;
+padding:12px 18px;border-radius:14px;background:#0f172a;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.3);
+font-weight:600;font-size:14px;max-width:90vw}
+</style></head><body>
+<header class="bar"><a class="logo" href="{{BASE}}">{{LOGO}}<span>Termora Share</span></a>
+<span class="host"><i></i>{{HOST}}</span></header>
+<main>{{BODY}}<p class="nomatch" id="nomatch" hidden>No matching files.</p></main>
 {{UPLOAD}}
-</main><script>
-const pick=document.getElementById('pick');
-if(pick){pick.addEventListener('change',()=>{for(const f of pick.files)send(f);pick.value='';});}
-function send(file){
-  const box=document.createElement('div');box.className='job';
-  const label=document.createElement('div');label.textContent=file.name;
-  const bar=document.createElement('div');bar.className='bar';const fill=document.createElement('i');bar.appendChild(fill);
-  box.appendChild(label);box.appendChild(bar);document.getElementById('up').appendChild(box);
-  const x=new XMLHttpRequest();x.open('POST','{{BASE}}upload?name='+encodeURIComponent(file.name));
-  x.upload.onprogress=e=>{if(e.lengthComputable)fill.style.width=(100*e.loaded/e.total)+'%';};
-  x.onload=()=>{const s=document.createElement('div');
-    if(x.status===200){s.className='ok';s.textContent='Sent ✓';fill.style.width='100%';}
-    else{s.className='err';s.textContent='Failed: '+x.responseText;}box.appendChild(s);};
-  x.onerror=()=>{const s=document.createElement('div');s.className='err';s.textContent='Connection lost';box.appendChild(s);};
-  x.send(file);
-}
+<div class="lb" id="lb" hidden><div class="lb-top"><button id="lb-close" aria-label="Close">✕</button>
+<div class="t" id="lb-title"></div><a id="lb-dl" href="#" aria-label="Download">⬇</a></div>
+<div class="lb-stage" id="lb-stage"><button class="lb-nav lb-prev" id="lb-prev" aria-label="Previous">‹</button>
+<button class="lb-nav lb-next" id="lb-next" aria-label="Next">›</button></div><div class="lb-count" id="lb-count"></div></div>
+<script>
+(function(){
+const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s));
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+// view
+function setView(v){document.body.classList.toggle('list',v==='list');
+ $$('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));store('termora-view',v)}
+$$('.seg button').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
+setView(store('termora-view')||'grid');
+// search
+const q=$('#q');if(q){q.addEventListener('input',()=>{const t=q.value.trim().toLowerCase();let n=0;
+ $$('.item').forEach(it=>{const show=!t||it.dataset.name.includes(t);it.hidden=!show;if(show)n++});
+ $('#nomatch').hidden=n>0||!$$('.item').length})}
+// viewer
+const lb=$('#lb'),stage=$('#lb-stage');let gallery=[],idx=0;
+function show(i){idx=(i+gallery.length)%gallery.length;const it=gallery[idx];
+ stage.querySelectorAll('img,video').forEach(e=>{if(e.pause)e.pause();e.remove()});
+ let el;if(it.dataset.kind==='video'){el=document.createElement('video');el.controls=true;el.autoplay=true;
+ el.playsInline=true}else{el=document.createElement('img');el.alt=''}
+ el.src=it.dataset.src;stage.prepend(el);$('#lb-title').textContent=it.dataset.title;$('#lb-dl').href=it.dataset.dl;
+ $('#lb-count').textContent=gallery.length>1?(idx+1)+' / '+gallery.length:'';
+ $('#lb-prev').hidden=$('#lb-next').hidden=gallery.length<2}
+function open(it){gallery=$$('.item').filter(x=>!x.hidden&&(x.dataset.kind==='image'||x.dataset.kind==='video'));
+ lb.hidden=false;document.body.style.overflow='hidden';show(gallery.indexOf(it))}
+function close(){stage.querySelectorAll('img,video').forEach(e=>{if(e.pause)e.pause();e.remove()});lb.hidden=true;
+ document.body.style.overflow=''}
+$$('.item').forEach(it=>{if(it.dataset.kind==='image'||it.dataset.kind==='video'){
+ it.querySelector('.hit').addEventListener('click',e=>{e.preventDefault();open(it)})}});
+$('#lb-close').onclick=close;$('#lb-prev').onclick=()=>show(idx-1);$('#lb-next').onclick=()=>show(idx+1);
+document.addEventListener('keydown',e=>{if(lb.hidden)return;if(e.key==='Escape')close();
+ if(e.key==='ArrowLeft')show(idx-1);if(e.key==='ArrowRight')show(idx+1)});
+let sx=null;stage.addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
+stage.addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;sx=null;
+ if(Math.abs(dx)>50&&gallery.length>1)show(idx+(dx<0?1:-1))});
+// toast
+function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.append(d);
+ setTimeout(()=>d.remove(),2600)}
+// upload
+const sheet=$('#sheet');if(!sheet)return;
+const openSheet=()=>{sheet.hidden=false},closeSheet=()=>{sheet.hidden=true};
+$('#fab').onclick=openSheet;$('#close-sheet').onclick=closeSheet;
+sheet.addEventListener('click',e=>{if(e.target===sheet)closeSheet()});
+const pick=$('#pick'),drop=$('#drop'),queue=[];let busy=false;
+pick.addEventListener('change',()=>{add(pick.files);pick.value=''});
+['dragenter','dragover'].forEach(t=>document.addEventListener(t,e=>{if(e.dataTransfer&&
+ Array.from(e.dataTransfer.types||[]).includes('Files')){e.preventDefault();openSheet();drop.classList.add('over')}}));
+['dragleave','drop'].forEach(t=>document.addEventListener(t,()=>drop.classList.remove('over')));
+document.addEventListener('drop',e=>{if(e.dataTransfer&&e.dataTransfer.files.length){e.preventDefault();
+ add(e.dataTransfer.files)}});
+function add(files){for(const f of files){const row=document.createElement('div');row.className='job';
+ row.innerHTML='<span class="n"></span><span class="s">Waiting…</span><div class="bar2"><i></i></div>';
+ row.querySelector('.n').textContent=f.name;$('#jobs').prepend(row);queue.push([f,row])}next()}
+function next(){if(busy||!queue.length)return;busy=true;const [f,row]=queue.shift(),s=row.querySelector('.s'),
+ bar=row.querySelector('i');const x=new XMLHttpRequest();
+ x.open('POST','{{BASE}}upload?name='+encodeURIComponent(f.name));
+ x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(100*e.loaded/e.total);bar.style.width=p+'%';
+  s.textContent=p+'%'}};
+ const done=(ok,msg)=>{s.textContent=msg;s.className='s '+(ok?'ok':'err');if(ok)bar.style.width='100%';busy=false;
+  if(ok&&!queue.length)toast('Sent to the PC ✓');next()};
+ x.onload=()=>x.status===200?done(true,'Sent ✓'):done(false,x.responseText||'Failed');
+ x.onerror=()=>done(false,'Connection lost');s.textContent='Uploading…';x.send(f)}
+})();
 </script></body></html>"""
