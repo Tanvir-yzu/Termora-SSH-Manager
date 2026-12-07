@@ -51,6 +51,9 @@ class SettingsPage(Page):
         self.tabs.addTab(scroll, "General")
         self.ai_panel = AIProvidersPanel(self.ctx)
         self.tabs.addTab(self.ai_panel, "AI Providers")
+        from app.ui.components.tunnel_setup import TunnelSetupPanel
+        self.tunnel_setup = TunnelSetupPanel(self.ctx, self.shell)
+        self.tabs.addTab(self.tunnel_setup, "Internet Sharing")
         self.root.addWidget(self.tabs, 1)
         s = self.ctx.settings
 
@@ -214,6 +217,11 @@ class SettingsPage(Page):
         self._refresh_ssh()
 
     # ------------------------------------------------------------------ helpers
+    def show_internet_sharing(self) -> None:
+        self.ctx.bus.navigate.emit(self.key)
+        self.tabs.setCurrentWidget(self.tunnel_setup)
+        self.tunnel_setup.check()
+
     def _spin(self, key: str, lo: int, hi: int, suffix: str, terminal: bool = False) -> QSpinBox:
         sp = QSpinBox()
         sp.setRange(lo, hi)

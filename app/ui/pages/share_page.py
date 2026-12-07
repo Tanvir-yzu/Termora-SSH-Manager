@@ -162,6 +162,9 @@ class SharePage(Page):
         net.lay.addWidget(self.duration)
         net.lay.addWidget(self.public_uploads)
         net.lay.addWidget(self.btn_net)
+        self.btn_guide = button("Setup guide (ngrok / Cloudflare)", "info",
+                                on_click=lambda: self.shell.pages["settings"].show_internet_sharing())
+        net.lay.addWidget(self.btn_guide)
         side.addWidget(net)
 
         recv = Card(margins=16, spacing=8)
@@ -310,6 +313,7 @@ class SharePage(Page):
     def _tunnel_changed(self, state: str, text: str) -> None:
         if getattr(self, "_closed", False):
             return
+        self._tunnel_msg = text
         from app.services.public_tunnel import FAILED, RUNNING, STOPPED
         if state == RUNNING:
             minutes = self.duration.currentData() or 0
@@ -353,6 +357,8 @@ class SharePage(Page):
                                   "come back to this page:\n• Cloudflare (no account): winget install "
                                   "Cloudflare.cloudflared\n• ngrok: winget install ngrok.ngrok, then ngrok config "
                                   "add-authtoken <token>")
+        elif self.tunnel.state == STARTING:
+            self.net_info.setText(getattr(self, "_tunnel_msg", "") or "Connecting…")
         elif self.tunnel.url:
             self.net_info.setText(f"Live on the internet: {self.tunnel.url}  ·  pick “Internet” under the QR code.")
         else:

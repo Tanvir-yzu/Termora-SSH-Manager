@@ -23,7 +23,8 @@ from PySide6.QtCore import QObject, Signal
 log = logging.getLogger(__name__)
 
 STOPPED, STARTING, RUNNING, FAILED = "stopped", "starting", "running", "failed"
-START_TIMEOUT = 40
+START_TIMEOUT = 40          # until the agent prints a link
+LIVE_TIMEOUT = 120          # until that link actually answers (new trycloudflare names take ~10–60 s)
 
 _NGROK_ERRORS = {
     "ERR_NGROK_108": "ngrok is already running somewhere else with your account (the free plan allows one "
@@ -127,6 +128,7 @@ class PublicTunnel(QObject):
         self._job = job
         self._proc: subprocess.Popen | None = None
         self._stopping = False
+        self._pending_url = ""
         self.state = STOPPED
         self.url = ""
         self.provider: Provider | None = None
@@ -146,6 +148,7 @@ class PublicTunnel(QObject):
             return
         self.provider = provider
         self._stopping = False
+        self._pending_url = ""
         log.info("Starting public tunnel via %s for port %s", provider.key, port)
         proc = subprocess.Popen(provider.args(port), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -158,9 +161,9 @@ class PublicTunnel(QObject):
 
     def _deadline(self, proc: subprocess.Popen) -> None:
         end = time.monotonic() + START_TIMEOUT
-        while time.monotonic() < end and proc.poll() is None and self.state == STARTING:
+        while time.monotonic() < end and proc.poll() is None and self.state == STARTING and not self._pending_url:
             time.sleep(0.2)
-        if proc.poll() is None and self.state == STARTING and proc is self._proc:
+        if proc.poll() is None and self.state == STARTING and not self._pending_url and proc is self._proc:
             self._error = "The tunnel service did not answer in time. Check your internet connection."
             proc.terminate()
 
@@ -169,9 +172,11 @@ class PublicTunnel(QObject):
         for raw in iter(proc.stdout.readline, b""):
             line = raw.decode("utf-8", "replace")
             url, err = parse_line(provider.key, line)
-            if url and self.state == STARTING:
-                self.url = url
-                self._set(RUNNING, url)
+            if url and self.state == STARTING and not self._pending_url:
+                self._pending_url = url
+                self.state_changed.emit(STARTING, "Almost ready — waiting for the link to go live…")
+                threading.Thread(target=self._await_live, args=(proc, url), daemon=True,
+                                 name="public-tunnel-live").start()
             elif err and not self._error:
                 self._error = err
         proc.wait()
@@ -184,6 +189,36 @@ class PublicTunnel(QObject):
             msg = self._error or f"{provider.name} stopped unexpectedly (exit {proc.returncode})."
             log.info("Public tunnel ended: %s", msg)
             self._set(FAILED, msg)
+
+    @staticmethod
+    def probe(url: str, timeout: float = 8) -> bool:
+        """True once the public link reaches Termora (any HTTP answer, e.g. our 404 for the bare host)."""
+        import urllib.error
+        import urllib.request
+        req = urllib.request.Request(url + "/", headers={"ngrok-skip-browser-warning": "1",
+                                                         "User-Agent": "Termora-link-check"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout):
+                return True
+        except urllib.error.HTTPError:
+            return True
+        except Exception:  # noqa: BLE001 - not reachable yet
+            return False
+
+    def _await_live(self, proc: subprocess.Popen, url: str) -> None:
+        end = time.monotonic() + LIVE_TIMEOUT
+        live = False
+        while time.monotonic() < end and proc.poll() is None and proc is self._proc and not self._stopping:
+            if self.probe(url):
+                live = True
+                break
+            time.sleep(2)
+        if proc.poll() is not None or proc is not self._proc or self._stopping:
+            return
+        if not live:
+            log.info("Public link %s did not answer a check from this PC; showing it anyway", url.split("//")[-1])
+        self.url = url
+        self._set(RUNNING, url)
 
     def stop(self) -> None:
         proc = self._proc
@@ -200,3 +235,73 @@ class PublicTunnel(QObject):
                 proc.kill()
             except OSError:
                 pass
+
+
+# -- setup helpers (Settings → Internet Sharing) ------------------------------------------------------------
+NGROK_SIGNUP_URL = "https://dashboard.ngrok.com/signup"
+NGROK_TOKEN_URL = "https://dashboard.ngrok.com/get-started/your-authtoken"
+CLOUDFLARED_DOCS_URL = "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/"
+WINGET_IDS = {"ngrok": "ngrok.ngrok", "cloudflared": "Cloudflare.cloudflared"}
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+
+
+def install_command(key: str) -> str:
+    return (f"winget install --id {WINGET_IDS[key]} -e --accept-source-agreements "
+            "--accept-package-agreements")
+
+
+def agent_version(exe: str, key: str) -> str:
+    """Short version string ("3.39.11"), or "" if the agent does not answer."""
+    args = [exe, "version"] if key == "ngrok" else [exe, "--version"]
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"version\s+([0-9][\w.\-]*)", (r.stdout or "") + (r.stderr or ""), re.I)
+    return m.group(1) if m else ""
+
+
+def ngrok_config_paths() -> list[str]:
+    """Where ngrok v3 keeps ngrok.yml (classic install, Microsoft Store install, legacy v2)."""
+    import glob
+    import os
+    local = os.environ.get("LOCALAPPDATA", "")
+    home = os.path.expanduser("~")
+    paths = [os.path.join(local, "ngrok", "ngrok.yml")]
+    paths += glob.glob(os.path.join(local, "Packages", "ngrok.ngrok_*", "LocalCache", "Local", "ngrok", "ngrok.yml"))
+    paths.append(os.path.join(home, ".ngrok2", "ngrok.yml"))
+    paths.append(os.path.join(home, ".config", "ngrok", "ngrok.yml"))
+    return paths
+
+
+def ngrok_token_configured(paths: list[str] | None = None) -> bool:
+    """True if an ngrok config file has an authtoken (the token itself is never read into the UI)."""
+    import os
+    for path in paths if paths is not None else ngrok_config_paths():
+        try:
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    key, _, value = line.strip().partition(":")
+                    if key.strip() == "authtoken" and value.strip().strip("'\""):
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+def save_ngrok_token(exe: str, token: str) -> None:
+    """``ngrok config add-authtoken`` — ngrok stores the token in its own config file, not Termora."""
+    token = token.strip()
+    if not _TOKEN_RE.match(token):
+        raise ValueError("That doesn't look like an ngrok authtoken. Copy it again from your ngrok dashboard.")
+    try:
+        r = subprocess.run([exe, "config", "add-authtoken", token], capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as e:
+        raise RuntimeError(f"Could not run ngrok: {e}") from e
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout or "").replace(token, "<token>").strip().splitlines()
+        raise RuntimeError(msg[-1] if msg else f"ngrok exited with code {r.returncode}")

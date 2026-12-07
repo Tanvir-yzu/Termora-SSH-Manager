@@ -102,6 +102,16 @@ QListWidget#DashList::item {{ border-radius: 8px; padding: 2px; }}
 QListWidget#DashList::item:hover {{ background: {p.hover}; }}
 QListWidget#DashList::item:selected {{ background: {p.selection}; }}
 #StatValue {{ font-size: 22pt; font-weight: 700; }}
+/* ---------- internet sharing setup ---------- */
+#StepBadge {{ background: {p.accent_soft}; color: {p.accent}; border-radius: 14px; font-weight: 800; }}
+#StepBadge[done="true"] {{ background: {_soft(p.success, 0.18)}; color: {p.success}; }}
+#StepTitle {{ font-size: 10.5pt; font-weight: 700; }}
+#CmdBox {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 10px; }}
+#SetupPill {{ border-radius: 11px; padding: 4px 12px; font-weight: 700; font-size: 9pt;
+    background: {p.surface2}; color: {p.muted}; }}
+#SetupPill[state="ok"] {{ background: {_soft(p.success, 0.16)}; color: {p.success}; }}
+#SetupPill[state="warn"] {{ background: {_soft(p.warning, 0.16)}; color: {p.warning}; }}
+#SetupPill[state="todo"] {{ background: {p.accent_soft}; color: {p.accent}; }}
 /* ---------- home dashboard ---------- */
 #HeroDate {{ color: rgba(255,255,255,0.78); font-size: 8.5pt; font-weight: 700; letter-spacing: 1px; }}
 #HeroTitle {{ color: #ffffff; font-size: 23pt; font-weight: 800; }}

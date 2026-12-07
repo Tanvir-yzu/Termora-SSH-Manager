@@ -60,11 +60,18 @@ def fake_provider(tmp_path):
     return lambda mode: Fake("ngrok", "ngrok", sys.executable, mode)
 
 
-def test_tunnel_lifecycle(qtbot, fake_provider):
+def test_tunnel_lifecycle(qtbot, fake_provider, monkeypatch):
+    checks = []
+    monkeypatch.setattr(PublicTunnel, "probe", staticmethod(lambda url, timeout=8: checks.append(url) or
+                                                            len(checks) >= 2))
     t = PublicTunnel()
+    seen = []
+    t.state_changed.connect(lambda s, m: seen.append((s, m)))
     t.start(fake_provider("ok"), 8765)
     qtbot.waitUntil(lambda: t.state == RUNNING, timeout=15000)
     assert t.url == "https://abc.ngrok-free.dev" and t.active
+    assert len(checks) == 2, "RUNNING only after the public link answered"
+    assert any("Almost ready" in m for s, m in seen if s == "starting")
     t.stop()
     qtbot.waitUntil(lambda: t.state == STOPPED, timeout=10000)
     assert t.url == "" and not t.active
@@ -137,3 +144,30 @@ def test_page_offers_the_internet_link_and_qr(page, monkeypatch):
     page.tunnel.state, page.tunnel.url = STOPPED, ""
     page._tunnel_changed(STOPPED, "")
     assert page.address.findData("public") < 0 and not page._net_timer.isActive()
+
+
+def test_setup_helpers(tmp_path):
+    from app.services.public_tunnel import install_command, ngrok_token_configured, save_ngrok_token
+    assert install_command("cloudflared").startswith("winget install --id Cloudflare.cloudflared -e")
+    assert "ngrok.ngrok" in install_command("ngrok")
+    cfg = tmp_path / "ngrok.yml"
+    cfg.write_text('version: "3"\nagent:\n    authtoken: abc123\n')
+    assert ngrok_token_configured([str(cfg)])
+    cfg.write_text('version: "3"\nagent: {}\n')
+    assert not ngrok_token_configured([str(cfg), str(tmp_path / "missing.yml")])
+    with pytest.raises(ValueError):
+        save_ngrok_token("ngrok", "not a token; rm -rf /")
+
+
+def test_settings_tab_shows_status(qtbot, page, monkeypatch):
+    from app.services import public_tunnel as ptm
+    panel = page.shell.pages["settings"].tunnel_setup
+    panel._apply({"cloudflared": {"exe": None, "version": "", "token": True},
+                  "ngrok": {"exe": r"C:\ngrok.exe", "version": "3.39.11-msix-stable", "token": False}})
+    assert panel.cf_status.text() == "Not installed" and panel.ng_status.text() == "Needs authtoken"
+    assert panel.ng_steps[0].badge.text() == "✓" and panel.ng_steps[2].badge.text() == "3"
+    assert panel.token.isEnabled() and panel.cf_install.property("variant") == "primary"
+    panel._apply({"cloudflared": {"exe": r"C:\cf.exe", "version": "2026.12.0", "token": True},
+                  "ngrok": {"exe": r"C:\ngrok.exe", "version": "3.39.11-msix-stable", "token": True}})
+    assert panel.cf_status.text() == "Ready · v2026.12.0" and panel.ng_status.text() == "Ready · v3.39.11"
+    assert all(s.badge.text() == "✓" for s in panel.ng_steps)
