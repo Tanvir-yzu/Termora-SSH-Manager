@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ def _visible(entry: os.DirEntry) -> bool:
             return False
         attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
     except OSError:
+        return False
+    if sys.platform != "win32" and entry.name.startswith("."):    # Linux/macOS: dotfiles are hidden
         return False
     return not (attrs & _HIDDEN) and not entry.name.startswith("$")
 

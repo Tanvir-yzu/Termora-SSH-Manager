@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.core.errors import CredentialError, SSHError, ValidationError
-from app.core.openssh import OpenSSHInstallation, candidate_dirs, detect
+from app.core.openssh import EXE_SUFFIX, OpenSSHInstallation, candidate_dirs, detect
 from app.models.models import AuthMethod
 from app.security.credentials import CredentialStore
 from app.services.ssh_command import SSHCommandBuilder
@@ -14,7 +14,6 @@ from app.services.ssh_service import classify_error
 
 @pytest.fixture
 def fake_openssh(tmp_path):
-    from app.core.openssh import EXE_SUFFIX
     tools = {t: tmp_path / f"{t}{EXE_SUFFIX}" for t in ("ssh", "sftp", "ssh-keygen", "ssh-add", "ssh-keyscan", "scp")}
     for p in tools.values():
         p.write_text("")
@@ -35,7 +34,7 @@ def test_agent_exec_command(builder, make_server):
     s = make_server(host="10.1.1.1", port=2200, username="ops", auth_method=AuthMethod.AGENT)
     inv = builder.ssh_exec(s, "uptime")
     a = inv.args
-    assert a[0].endswith("ssh.exe")
+    assert a[0].endswith(f"ssh{EXE_SUFFIX}")
     assert a[-2:] == ["10.1.1.1", "uptime"]
     assert a[a.index("-p") + 1] == "2200" and a[a.index("-l") + 1] == "ops"
     assert _opt(a, "StrictHostKeyChecking") == ["yes"]
@@ -98,7 +97,7 @@ def test_interactive_and_sftp(builder, make_server):
     i = builder.ssh_interactive(s).args
     assert "-tt" in i and _opt(i, "BatchMode") == []
     sf = builder.sftp_batch(s, "C:/tmp/b.batch").args
-    assert sf[0].endswith("sftp.exe") and sf[-1] == "[::1]"
+    assert sf[0].endswith(f"sftp{EXE_SUFFIX}") and sf[-1] == "[::1]"
     assert sf[sf.index("-P") + 1] == "2022" and sf[sf.index("-b") + 1] == "C:/tmp/b.batch"
     assert sf.index("BatchMode=yes") < sf.index("-b")
 
@@ -138,7 +137,6 @@ def test_openssh_detection_custom_dir(fake_openssh):
 def test_openssh_missing_tool_message():
     inst = OpenSSHInstallation()
     assert not inst.available
-    from app.core.openssh import EXE_SUFFIX
     with pytest.raises(Exception, match=f"'ssh{EXE_SUFFIX}'"):
         inst.path("ssh")
 
