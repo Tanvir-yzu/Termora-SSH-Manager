@@ -61,3 +61,10 @@ running, start it in its own window from Explorer or Windows Terminal instead.
   ngrok windows.
 * Sharing stops automatically after the chosen time and whenever Termora closes. *New link* cuts off everyone
   who has the old link; the internet address stays the same.
+
+## LocalXpose
+* There is no winget package: download the Windows zip from localxpose.io/download, unzip it, then Settings →
+  Internet Sharing → LocalXpose → **Choose loclx.exe…**.
+* Log in once with **Log in to LocalXpose** (a terminal runs `loclx account login`; paste your access token there).
+  LocalXpose stores the token itself — Termora never sees it.
+* If sharing fails with a login message, log in again and click **Check again**.

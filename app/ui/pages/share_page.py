@@ -67,6 +67,8 @@ class SharePage(Page):
         super().__init__(shell)
         self._bridge = _Bridge(self)
         self._bridge.event.connect(self._on_event)
+        from app.services.public_tunnel import set_custom_agent_path
+        set_custom_agent_path("loclx", self.ctx.settings.get("share_loclx_path") or None)
         self.server = LanShareServer(self.receive_dir(), self._bridge.event.emit)
         self.server.allow_uploads = bool(self.ctx.settings.get("share_allow_uploads", True))
         self._icons = QFileIconProvider()

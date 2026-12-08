@@ -206,6 +206,7 @@ class GroupedIconView(QScrollArea):
         self._grids: list[_Grid] = []
         self._items: dict[str, QListWidgetItem] = {}
         self.directory = ""
+        self.filter_text = ""                   # case-insensitive "name contains" filter
         self._thumb_task = None
         self._collapsed: set[str] = set()
         self._watcher = QFileSystemWatcher(self)
@@ -221,11 +222,23 @@ class GroupedIconView(QScrollArea):
         self.directory = directory
         if directory:
             self._watcher.addPath(directory)
-            groups = [(g, [(e, None) for e in items]) for g, items in group_entries(scan(directory))]
+            entries = scan(directory)
+            if self.filter_text:
+                entries = [e for e in entries if self.filter_text in e.name.lower()]
+            groups = [(g, [(e, None) for e in items]) for g, items in group_entries(entries)]
         else:   # This PC: drives
             groups = [("Devices and drives", [(Entry(d["text"], d["root"], True, 0, 0), d) for d in (drives or [])])]
         self._rebuild(groups)
         self.verticalScrollBar().setValue(0)
+
+    def set_filter(self, text: str) -> None:
+        text = text.strip().lower()
+        if text != self.filter_text:
+            self.filter_text = text
+            self.reload()
+
+    def visible_paths(self) -> list[str]:
+        return list(self._items)
 
     def reload(self) -> None:
         if self.directory:

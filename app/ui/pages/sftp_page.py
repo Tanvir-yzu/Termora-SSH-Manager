@@ -6,10 +6,10 @@ import logging
 import posixpath
 from pathlib import Path
 
-from PySide6.QtCore import (QAbstractTableModel, QDir, QMimeData, QModelIndex, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QTimer, QAbstractTableModel, QDir, QMimeData, QModelIndex, QSortFilterProxyModel, Qt,
                             QUrl, Signal)
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QStackedWidget, QListWidgetItem, QListWidget, QAbstractItemView, QComboBox, QFileSystemModel, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QToolButton, QStackedWidget, QListWidgetItem, QListWidget, QAbstractItemView, QComboBox, QFileSystemModel, QFrame, QHBoxLayout,
                                QHeaderView, QLineEdit, QMenu, QProgressBar, QScrollArea,
                                QSplitter, QTableView, QTreeView, QVBoxLayout, QWidget)
 
@@ -272,11 +272,13 @@ class _SortProxy(QSortFilterProxyModel):
         return self.sourceModel().data(a, Qt.UserRole) < self.sourceModel().data(b, Qt.UserRole)
 
     def filterAcceptsRow(self, row, parent):
-        if self.show_hidden:
-            return True
-        return not self.sourceModel().entries[row].name.startswith(".")
+        name = self.sourceModel().entries[row].name
+        if self.filter_text and self.filter_text not in name.lower():
+            return False
+        return self.show_hidden or not name.startswith(".")
 
     show_hidden = False
+    filter_text = ""
 
 
 class RemoteView(QTableView):
@@ -441,8 +443,11 @@ class SftpPage(Page):
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         split.addWidget(self._build_local())
-        split.addWidget(self._build_remote())
+        self.remote_pane = self._build_remote()
+        split.addWidget(self.remote_pane)
         split.setSizes([1, 1])
+        self.main_split = split
+        self.set_remote_visible(bool(self.ctx.settings.get("sftp_remote_visible", True)), save=False)
         vsplit = QSplitter(Qt.Vertical)
         vsplit.setChildrenCollapsible(False)
         vsplit.addWidget(split)
@@ -480,10 +485,23 @@ class SftpPage(Page):
         hl.addWidget(tool_button("arrow-up", "Parent folder", self.local_up))
         hl.addWidget(tool_button("home", "Home folder", lambda: self.local_cd(str(Path.home()))))
         hl.addWidget(tool_button("refresh", "Refresh", lambda: self.local_cd(self.local_dir)))
-        hl.addWidget(tool_button("folder-plus", "New folder", self.local_mkdir))
-        self.btn_upload = tool_button("upload", "Upload selected to remote folder", self.upload_selected, "accent")
-        hl.addWidget(self.btn_upload)
         v.addWidget(head)
+        # second row: search + actions (keeps the header readable when both panes are shown)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.local_search = self._search_box("Search this folder  ·  Enter = include subfolders")
+        self.local_search.textChanged.connect(self._local_filter_changed)
+        self.local_search.returnPressed.connect(self.deep_search)
+        row.addWidget(self.local_search, 1)
+        row.addWidget(tool_button("folder-plus", "New folder", self.local_mkdir))
+        self.btn_upload = tool_button("upload", "Upload selected to remote folder", self.upload_selected, "accent")
+        row.addWidget(self.btn_upload)
+        self.btn_cmd = self._terminal_button()
+        row.addWidget(self.btn_cmd)
+        self.btn_remote = tool_button("server", "Show or hide the Remote pane", self.toggle_remote)
+        self.btn_remote.setCheckable(True)
+        row.addWidget(self.btn_remote)
+        v.addLayout(row)
         self.fs_model = QFileSystemModel(self)
         self.fs_model.setRootPath("")
         self.fs_model.setReadOnly(True)
@@ -498,8 +516,10 @@ class SftpPage(Page):
         self.local_view.setUniformRowHeights(True)
         self.local_view.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.local_view.header().setStretchLastSection(False)
-        self.local_view.setColumnWidth(1, 90)
+        self.local_view.setColumnWidth(1, 80)
+        self.local_view.setColumnWidth(2, 100)
         self.local_view.setColumnWidth(3, 140)
+        self.local_view.header().setMinimumSectionSize(60)
         self.local_view.doubleClicked.connect(self._local_activate)
         self.local_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.local_view.customContextMenuRequested.connect(self._local_menu)
@@ -517,6 +537,11 @@ class SftpPage(Page):
         self.local_stack = QStackedWidget()
         self.local_stack.addWidget(self.local_view)
         self.local_stack.addWidget(self.icon_view)
+        self.results = self._build_results()
+        self.local_stack.addWidget(self.results)
+        self._search_task = None
+        self._filter_timer = QTimer(self, singleShot=True, interval=120, timeout=self._apply_local_filter)
+        self.fs_model.directoryLoaded.connect(lambda _p: self._filter_timer.start())
         if self.ctx.settings.get("sftp_local_view") == "icons":
             self.local_stack.setCurrentWidget(self.icon_view)
         self.local_split.addWidget(self.quick)
@@ -533,17 +558,197 @@ class SftpPage(Page):
         self._sync_view_button()
         return w
 
+    # -- helpers: search box, terminal button --------------------------------------------------------
+    def _search_box(self, placeholder: str) -> QLineEdit:
+        box = QLineEdit()
+        box.setObjectName("PaneSearch")
+        box.setPlaceholderText(placeholder)
+        box.setClearButtonEnabled(True)
+        box.addAction(icons.icon("search", theme.current().muted, 16), QLineEdit.LeadingPosition)
+        return box
+
+    def _terminal_button(self) -> QToolButton:
+        from app.terminal.profiles import available_local_profiles
+        from app.ui.components.widgets import set_icon
+        b = QToolButton()
+        b.setText(" CMD")
+        b.setProperty("variant", "ghost")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        set_icon(b, "terminal", "accent")
+        b.setToolTip("Open Command Prompt in this folder (arrow: PowerShell)")
+        b.setPopupMode(QToolButton.MenuButtonPopup)
+        b.clicked.connect(lambda _=False: self.open_terminal_here("cmd"))
+        menu = QMenu(b)
+        names = {"cmd": "Command Prompt here", "powershell": "Windows PowerShell here", "pwsh": "PowerShell 7 here"}
+        for prof in available_local_profiles():
+            if prof.kind in names:
+                menu.addAction(names[prof.kind], lambda k=prof.kind: self.open_terminal_here(k))
+        b.setMenu(menu)
+        return b
+
+    def open_terminal_here(self, kind: str = "cmd") -> None:
+        """Open a Termora terminal whose working folder is the folder shown on the Local side."""
+        folder = self.local_dir or str(Path.home())
+        sel = self._local_selected()
+        if len(sel) == 1 and Path(sel[0]).is_dir() and self.results_mode():
+            folder = sel[0]
+        self.shell.pages["terminal"].open_local(kind, cwd=folder)
+
+    # -- remote pane visibility ----------------------------------------------------------------------
+    def set_remote_visible(self, on: bool, save: bool = True) -> None:
+        self.remote_pane.setVisible(on)
+        if hasattr(self, "btn_remote"):
+            self.btn_remote.setChecked(on)
+            self.btn_remote.setToolTip("Hide the Remote pane" if on else "Show the Remote pane")
+        if save:
+            self.ctx.settings.set("sftp_remote_visible", on)
+
+    def toggle_remote(self) -> None:
+        self.set_remote_visible(self.remote_pane.isHidden())
+
+    # -- search -------------------------------------------------------------------------------------
+    def _remote_filter_changed(self, text: str) -> None:
+        self.remote_proxy.filter_text = text.strip().lower()
+        self.remote_proxy.invalidateFilter()
+
+    def _local_filter_changed(self, _text: str) -> None:
+        if self.results_mode() and not self.local_search.text().strip():
+            self.close_search()
+        self._filter_timer.start()
+
+    def _apply_local_filter(self, term: str | None = None) -> None:
+        term = (self.local_search.text() if term is None else term).strip().lower()
+        root = self.local_view.rootIndex()
+        for r in range(self.fs_model.rowCount(root)):
+            name = self.fs_model.fileName(self.fs_model.index(r, 0, root)).lower()
+            self.local_view.setRowHidden(r, root, bool(term) and term not in name)
+        if self.icons_mode():
+            self.icon_view.set_filter(term)
+
+    def results_mode(self) -> bool:
+        return self.local_stack.currentWidget() is self.results
+
+    def _build_results(self) -> QWidget:
+        from PySide6.QtWidgets import QFileIconProvider, QTreeWidget
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        bar = QHBoxLayout()
+        self.results_title = label("", "subtle")
+        bar.addWidget(self.results_title, 1)
+        self.results_stop = button("Stop", "stop", on_click=self._stop_search)
+        bar.addWidget(self.results_stop)
+        bar.addWidget(button("Back to folder", "arrow-up", on_click=self.close_search))
+        lay.addLayout(bar)
+        self.results_tree = QTreeWidget()
+        self.results_tree.setObjectName("SearchResults")
+        self.results_tree.setHeaderLabels(["Name", "In folder", "Size", "Date modified"])
+        self.results_tree.setRootIsDecorated(False)
+        self.results_tree.setUniformRowHeights(True)
+        self.results_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.results_tree.setSortingEnabled(True)
+        self.results_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.results_tree.header().setStretchLastSection(False)
+        self.results_tree.setColumnWidth(1, 220)
+        self.results_tree.setColumnWidth(2, 80)
+        self.results_tree.setColumnWidth(3, 130)
+        self.results_tree.itemDoubleClicked.connect(lambda it, _c: self._activate_path(it.data(0, Qt.UserRole)))
+        self.results_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.results_tree.customContextMenuRequested.connect(
+            lambda p: self._show_local_menu(self.results_tree.viewport().mapToGlobal(p)))
+        self._result_icons = QFileIconProvider()
+        lay.addWidget(self.results_tree, 1)
+        return w
+
+    def deep_search(self) -> None:
+        """Enter in the Local search box: search this folder and all subfolders in the background."""
+        term = self.local_search.text().strip()
+        if not term:
+            return
+        if not self.local_dir:
+            self.toast("Open a drive or folder first, then search.", "warning")
+            return
+        self._stop_search()
+        from app.core.file_search import search
+        root = self.local_dir
+        self.results_tree.clear()
+        self.results_tree.setSortingEnabled(False)
+        self.results_root = root
+        self.local_stack.setCurrentWidget(self.results)
+        self.results_stop.show()
+        self.results_title.setText(f"Searching for “{term}” in {root}…")
+
+        def work(cancel_event, progress):
+            return search(root, term, cancel_event, on_batch=progress)
+
+        def done(res) -> None:
+            hits, truncated = res
+            self._search_task = None
+            self.results_stop.hide()
+            self.results_tree.setSortingEnabled(True)
+            more = "  ·  stopped early, showing the first results" if truncated else ""
+            self.results_title.setText(f"{len(hits)} result{'s' if len(hits) != 1 else ''} for “{term}” in {root}"
+                                       f"{more}")
+
+        def failed(e: BaseException) -> None:
+            self._search_task = None
+            self.results_stop.hide()
+            self.results_title.setText(f"Search failed: {error_text(e)}")
+
+        self._search_task = run_task(work, on_progress=self._add_results, on_done=done, on_error=failed, context=self)
+
+    def _add_results(self, batch) -> None:
+        from datetime import datetime
+        from PySide6.QtCore import QFileInfo
+        from PySide6.QtWidgets import QTreeWidgetItem
+        root = Path(self.results_root)
+        for h in batch:
+            parent = Path(h.path).parent
+            try:
+                rel = str(parent.relative_to(root)) if parent != root else "."
+            except ValueError:
+                rel = str(parent)
+            it = QTreeWidgetItem([h.name, rel, "" if h.is_dir else fmt_bytes(h.size),
+                                  datetime.fromtimestamp(h.mtime).strftime("%Y-%m-%d %H:%M") if h.mtime else ""])
+            it.setIcon(0, self._result_icons.icon(QFileInfo(h.path)))
+            it.setData(0, Qt.UserRole, h.path)
+            it.setToolTip(0, h.path)
+            self.results_tree.addTopLevelItem(it)
+        if self._search_task is not None:
+            n = self.results_tree.topLevelItemCount()
+            self.results_title.setText(f"Searching… {n} found so far")
+
+    def _stop_search(self) -> None:
+        if self._search_task is not None:
+            self._search_task.cancel()
+            self._search_task = None
+        self.results_stop.hide()
+
+    def close_search(self) -> None:
+        self._stop_search()
+        self.local_stack.setCurrentWidget(self.icon_view if self.ctx.settings.get("sftp_local_view") == "icons"
+                                          else self.local_view)
+
     # -- view mode ---------------------------------------------------------------------------------------
     def icons_mode(self) -> bool:
         return self.local_stack.currentWidget() is self.icon_view
 
     def toggle_local_view(self) -> None:
-        icons = not self.icons_mode()
+        if self.results_mode():
+            self._stop_search()
+            icons = self.ctx.settings.get("sftp_local_view") != "icons"
+        else:
+            icons = not self.icons_mode()
         self.local_stack.setCurrentWidget(self.icon_view if icons else self.local_view)
         self.ctx.settings.set("sftp_local_view", "icons" if icons else "details")
         self._sync_view_button()
         if icons:
+            self.icon_view.filter_text = self.local_search.text().strip().lower()
             self.icon_view.load(self.local_dir, list_drives())
+        else:
+            self._filter_timer.start()
 
     def _sync_view_button(self) -> None:
         from app.ui.components.widgets import set_icon
@@ -597,9 +802,19 @@ class SftpPage(Page):
             tool_button("folder-plus", "New folder", self.remote_mkdir),
             tool_button("download", "Download selected to local folder", self.download_selected, "accent"),
         ]
-        for b in self.remote_buttons:
+        for b in self.remote_buttons[:3]:
             hl.addWidget(b)
+        hl.addWidget(tool_button("x", "Hide the Remote pane (show it again with the server button on the Local side)",
+                                 lambda: self.set_remote_visible(False)))
         v.addWidget(head)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.remote_search = self._search_box("Filter this remote folder")
+        self.remote_search.textChanged.connect(self._remote_filter_changed)
+        row.addWidget(self.remote_search, 1)
+        for b in self.remote_buttons[3:]:
+            row.addWidget(b)
+        v.addLayout(row)
         self.remote_model = RemoteModel(self)
         self.remote_proxy = _SortProxy(self)
         self.remote_proxy.show_hidden = bool(self.ctx.settings.get("sftp_show_hidden"))
@@ -669,6 +884,7 @@ class SftpPage(Page):
 
     def open_server(self, server_id: int) -> None:
         self.ctx.bus.navigate.emit(self.key)
+        self.set_remote_visible(True)
         i = self.server_combo.findData(server_id)
         if i >= 0:
             self.server_combo.setCurrentIndex(i)
@@ -748,6 +964,15 @@ class SftpPage(Page):
 
     # ------------------------------------------------------------------- local pane
     def local_cd(self, path: str) -> None:
+        if hasattr(self, "local_search"):
+            self._apply_local_filter("")             # unhide rows of the folder we leave
+            if self.results_mode():
+                self.close_search()
+            if self.local_search.text():
+                self.local_search.blockSignals(True)
+                self.local_search.clear()
+                self.local_search.blockSignals(False)
+                self.icon_view.filter_text = ""
         if path in ("", THIS_PC) or path.strip().lower() == "this pc":
             self.local_dir = ""
             self.fs_model.setRootPath("")
@@ -775,6 +1000,19 @@ class SftpPage(Page):
             self.quick.select_path(self.local_dir)
         if hasattr(self, "icon_view") and self.icons_mode():
             self.icon_view.load(self.local_dir)
+
+    def _reveal(self, path: str) -> None:
+        """Go to the folder that contains ``path`` and select it (from search results)."""
+        self.local_cd(str(Path(path).parent))
+        if self.icons_mode():
+            it = self.icon_view._items.get(path)
+            if it is not None:
+                it.setSelected(True)
+            return
+        idx = self.fs_model.index(path)
+        if idx.isValid():
+            self.local_view.setCurrentIndex(idx)
+            self.local_view.scrollTo(idx)
 
     def local_up(self) -> None:
         if not self.local_dir:
@@ -806,7 +1044,9 @@ class SftpPage(Page):
 
     def _local_selected(self) -> list[str]:
         """Selected files/folders. Whole drives are never returned (no accidental drive uploads)."""
-        if hasattr(self, "icon_view") and self.icons_mode():
+        if hasattr(self, "results") and self.results_mode():
+            paths = [it.data(0, Qt.UserRole) for it in self.results_tree.selectedItems()]
+        elif hasattr(self, "icon_view") and self.icons_mode():
             paths = self.icon_view.selected_paths()
         else:
             paths = [self.fs_model.filePath(i) for i in self.local_view.selectionModel().selectedRows(0)]
@@ -819,6 +1059,9 @@ class SftpPage(Page):
         sel = self._local_selected()
         m = QMenu(self)
         from app.core import file_open
+        if self.results_mode() and len(sel) == 1:
+            m.addAction("Open file location", lambda: self._reveal(sel[0]))
+            m.addSeparator()
         if len(sel) == 1 and Path(sel[0]).is_file():
             m.addAction("Open", lambda: self.open_local_file(sel[0]))
             m.addAction("Open with…", lambda: file_open.open_with_dialog(sel[0]))
@@ -890,6 +1133,8 @@ class SftpPage(Page):
     def remote_cd(self, path: str) -> None:
         if not self.server:
             return
+        if hasattr(self, "remote_search") and self.remote_search.text():
+            self.remote_search.clear()
         path = posixpath.normpath(path) if path else "/"
         if not path.startswith("/"):
             path = posixpath.normpath(posixpath.join(self.remote_path or self.remote_home, path))
@@ -1323,6 +1568,7 @@ class SftpPage(Page):
             self.transfer_summary.setText(f"{active} active · {done} completed" + (f" · {failed} failed" if failed else ""))
 
     def shutdown(self) -> None:
+        self._stop_search()
         self.edits.clear()
         for j in self.jobs:
             if j.status in ("queued", "running"):

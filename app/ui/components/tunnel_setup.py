@@ -105,7 +105,9 @@ class TunnelSetupPanel(QWidget):
         for title, lines in (("Cloudflare quick tunnel — easiest", ["No account needed", "No notice page for visitors",
                                                                     "New link every time"]),
                              ("ngrok — fixed setup", ["Free account + token", "Visitors tap “Visit Site” once",
-                                                      "One tunnel at a time (free plan)"])):
+                                                      "One tunnel at a time (free plan)"]),
+                             ("LocalXpose", ["Free account + login", "Manual download (loclx.exe)",
+                                             "https link on loclx.io"])):
             c = Card(flat=True, margins=12, spacing=4)
             c.lay.addWidget(_bold(title))
             for ln in lines:
@@ -160,6 +162,33 @@ class TunnelSetupPanel(QWidget):
             self.ng_card.lay.addWidget(s)
         v.addWidget(self.ng_card)
 
+        # LocalXpose (no winget package: download loclx.exe, point Termora at it, log in once)
+        self.lx_card, self.lx_status = self._provider_card("LocalXpose", "loclx", "violet")
+        x1 = _Step(1, "Download LocalXpose and choose loclx.exe",
+                   "LocalXpose has no installer here: download the Windows zip, unzip it, then show Termora "
+                   "where loclx.exe is.")
+        self.lx_path = label("", "subtle", wrap=True, selectable=True)
+        x1.add(hbox(button("Open download page", "download", "primary",
+                           on_click=lambda: QDesktopServices.openUrl(QUrl(pt.LOCLX_DOWNLOAD_URL))),
+                    button("Choose loclx.exe…", "folder", on_click=self.choose_loclx), None))
+        x1.add(self.lx_path)
+        x2 = _Step(2, "Create a free LocalXpose account", "Then copy your access token from the dashboard.")
+        x2.add(hbox(button("Open sign-up", "globe", on_click=lambda: QDesktopServices.openUrl(
+            QUrl(pt.LOCLX_SIGNUP_URL))), button("Open access token page", "key", on_click=lambda: QDesktopServices.openUrl(
+                QUrl(pt.LOCLX_TOKEN_URL))), None))
+        x3 = _Step(3, "Log in once", "Termora opens a terminal running “loclx account login” — paste your access "
+                                     "token there. LocalXpose keeps it; Termora never sees or stores it.")
+        self.lx_login = button("Log in to LocalXpose", "lock", on_click=self.loclx_login)
+        x3.add(hbox(self.lx_login, None))
+        x3.add(_command_box("loclx account login", self._copy))
+        x4 = _Step(4, "Share", "Open LAN Share, choose “LocalXpose” and click “Share over the internet”. Termora runs:")
+        x4.add(_command_box(f"loclx tunnel --raw-mode http --to {LAN_PORT_HINT}", self._copy))
+        x4.add(hbox(button("Open LAN Share", "globe", on_click=lambda: self.ctx.bus.navigate.emit("share")), None))
+        self.lx_steps = [x1, x2, x3, x4]
+        for s in self.lx_steps:
+            self.lx_card.lay.addWidget(s)
+        v.addWidget(self.lx_card)
+
         safety = Card(margins=16, spacing=6)
         safety.lay.addLayout(hbox(IconLabel("shield", "success", 18), _bold("Safe by default"), None, spacing=10))
         for ln in ("Internet sharing is off until you click it on the LAN Share page, and asks every time.",
@@ -203,10 +232,14 @@ class TunnelSetupPanel(QWidget):
 
         def work():
             out = {}
-            for key in ("cloudflared", "ngrok"):
+            for key in ("cloudflared", "ngrok", "loclx"):
                 exe = pt.find_agent(key)
-                out[key] = {"exe": exe, "version": pt.agent_version(exe, key) if exe else "",
-                            "token": pt.ngrok_token_configured() if key == "ngrok" else True}
+                token = True
+                if key == "ngrok":
+                    token = pt.ngrok_token_configured()
+                elif key == "loclx":
+                    token = bool(exe) and pt.loclx_logged_in(exe)
+                out[key] = {"exe": exe, "version": pt.agent_version(exe, key) if exe else "", "token": token}
             return out
 
         run_task(work, on_done=self._apply, on_error=lambda e: self.btn_check.setEnabled(True), context=self)
@@ -238,6 +271,19 @@ class TunnelSetupPanel(QWidget):
         self.btn_token.setEnabled(bool(ng["exe"]))
         self.token.setPlaceholderText("Token saved — paste a new one to replace it" if ng["token"]
                                       else "Paste your ngrok authtoken")
+        lx = status.get("loclx") or {"exe": None, "version": "", "token": False}
+        if lx["exe"] and lx["token"]:
+            self._pill(self.lx_status, f"Ready · v{lx['version']}" if lx["version"] else "Ready", "ok")
+        elif lx["exe"]:
+            self._pill(self.lx_status, "Needs login", "warn")
+        else:
+            self._pill(self.lx_status, "Not set up", "todo")
+        self.lx_path.setText(f"Using {lx['exe']}" if lx["exe"] else "loclx.exe not found yet.")
+        self.lx_steps[0].set_done(bool(lx["exe"]))
+        for s in self.lx_steps[1:]:
+            s.set_done(bool(lx["exe"] and lx["token"]))
+        self.lx_login.setEnabled(bool(lx["exe"]))
+        self.lx_login.setText("Log in again" if lx["token"] else "Log in to LocalXpose")
         for btn, installed in ((self.cf_install, bool(cf["exe"])), (self.ng_install, bool(ng["exe"]))):
             btn.setProperty("variant", None if installed else "primary")
             btn.style().unpolish(btn)
@@ -247,6 +293,42 @@ class TunnelSetupPanel(QWidget):
             share.reload_providers()
 
     # -- actions ------------------------------------------------------------------------------------------
+    def choose_loclx(self) -> None:
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        start = str(Path.home() / "Downloads")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose loclx.exe", start, "LocalXpose (loclx*.exe)")
+        if not path:
+            return
+        if not pt.looks_like_loclx(path):
+            self.ctx.bus.toast.emit("Please choose the loclx.exe file from the LocalXpose download.", "warning")
+            return
+        self.ctx.settings.set("share_loclx_path", path)
+        pt.set_custom_agent_path("loclx", path)
+        self.ctx.log_activity("settings", f"LocalXpose agent set to {path}")
+        self.check()
+
+    def loclx_login(self) -> None:
+        exe = (self._status.get("loclx") or {}).get("exe")
+        if not exe:
+            return
+        pane = self.shell.pages["terminal"].open_local("cmd")
+        if pane is None:
+            return
+        cmd = f'"{exe}" account login'
+        tries = {"n": 0}
+
+        def send() -> None:
+            tries["n"] += 1
+            if getattr(pane, "running", False):
+                pane.term.view.send_input(cmd + "\r")
+                self.ctx.bus.toast.emit("Paste your LocalXpose access token in the terminal, then come back and "
+                                        "click “Check again”.", "info")
+            elif tries["n"] < 50:
+                QTimer.singleShot(200, send)
+
+        QTimer.singleShot(300, send)
+
     def install(self, key: str) -> None:
         if not shutil.which("winget"):
             self.ctx.bus.toast.emit("winget is not available. Install “App Installer” from the Microsoft Store, "

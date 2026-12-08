@@ -171,3 +171,38 @@ def test_settings_tab_shows_status(qtbot, page, monkeypatch):
                   "ngrok": {"exe": r"C:\ngrok.exe", "version": "3.39.11-msix-stable", "token": True}})
     assert panel.cf_status.text() == "Ready · v2026.12.0" and panel.ng_status.text() == "Ready · v3.39.11"
     assert all(s.badge.text() == "✓" for s in panel.ng_steps)
+
+
+def test_localxpose_provider(tmp_path):
+    from app.services import public_tunnel as ptm
+    line = "\x1b[32m✓\x1b[0m Tunneling http://abc123.us.loclx.io --> 127.0.0.1:8765"
+    assert parse_line("loclx", line) == ("https://abc123.us.loclx.io", None)
+    assert parse_line("loclx", "https://Zed-9.loclx.io")[0] == "https://zed-9.loclx.io"
+    _, err = parse_line("loclx", "Error: unauthorized, please login first")
+    assert "log in once" in err
+    assert parse_line("loclx", "Creating HTTP tunnel...") == (None, None)
+
+    exe = tmp_path / "loclx.exe"
+    exe.write_bytes(b"MZ")
+    assert ptm.looks_like_loclx(str(exe)) and not ptm.looks_like_loclx(str(tmp_path / "evil.exe"))
+    ptm.set_custom_agent_path("loclx", str(exe))
+    try:
+        found = {p.key: p for p in available_providers()}
+        assert found["loclx"].exe == str(exe) and found["loclx"].name == "LocalXpose"
+        assert found["loclx"].args(8765) == [str(exe), "tunnel", "--raw-mode", "http", "--to", "127.0.0.1:8765"]
+    finally:
+        ptm.set_custom_agent_path("loclx", None)
+    assert "loclx" not in {p.key for p in available_providers(lambda n: None)}
+
+
+def test_settings_tab_localxpose_states(qtbot, page):
+    panel = page.shell.pages["settings"].tunnel_setup
+    base = {"cloudflared": {"exe": None, "version": "", "token": True},
+            "ngrok": {"exe": None, "version": "", "token": False}}
+    panel._apply({**base, "loclx": {"exe": None, "version": "", "token": False}})
+    assert panel.lx_status.text() == "Not set up" and not panel.lx_login.isEnabled()
+    panel._apply({**base, "loclx": {"exe": r"C:\tools\loclx.exe", "version": "", "token": False}})
+    assert panel.lx_status.text() == "Needs login" and panel.lx_login.isEnabled()
+    assert panel.lx_steps[0].badge.text() == "✓" and panel.lx_steps[2].badge.text() == "3"
+    panel._apply({**base, "loclx": {"exe": r"C:\tools\loclx.exe", "version": "3.1.0", "token": True}})
+    assert panel.lx_status.text() == "Ready · v3.1.0" and all(s.badge.text() == "✓" for s in panel.lx_steps)

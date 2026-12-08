@@ -439,11 +439,13 @@ class SettingsRepository:
         "sftp_show_hidden": False,
         "sftp_quick_access_visible": True,
         "sftp_local_view": "details",            # "details" or "icons" (Large icons, grouped by date)
+        "sftp_remote_visible": True,             # Remote pane shown next to the Local pane
         "sftp_pinned_folders": [],
         "share_files": [],                       # LAN Share: files offered to other devices
         "share_allow_uploads": True,
         "share_receive_dir": "",                 # "" = Downloads\Termora Received
         "share_port": 8765,
+        "share_loclx_path": "",                  # loclx.exe chosen in Settings → Internet Sharing
         "keys_directory": "",
     }
 

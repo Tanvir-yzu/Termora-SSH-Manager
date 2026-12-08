@@ -1,7 +1,8 @@
 """Share over the internet (ngrok-style): run a tunnel agent that gives LAN Share a public https link.
 
-Supported agents (whichever is installed): **ngrok** (``ngrok http``, needs a free account token) and
-**Cloudflare quick tunnels** (``cloudflared tunnel --url``, no account). The agent connects *out* to its
+Supported agents (whichever is installed): **ngrok** (``ngrok http``, needs a free account token),
+**Cloudflare quick tunnels** (``cloudflared tunnel --url``, no account) and **LocalXpose**
+(``loclx tunnel http --to``, free account; the user logs in once with ``loclx account login``). The agent connects *out* to its
 service; nothing is opened in the Windows firewall or on the router. Traffic passes through the provider,
 which the UI states before every start. The agent runs in the terminal cleanup job, so it stops when
 Termora closes, and a timer stops it automatically after the chosen time.
@@ -36,6 +37,8 @@ _NGROK_ERRORS = {
     "ERR_NGROK_8012": "ngrok could not reach Termora on this PC.",
 }
 _CF_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+_LOCLX_URL = re.compile(r"(https?)://((?:[a-z0-9-]+\.)+loclx\.io)", re.I)
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,9 @@ class Provider:
         if self.key == "ngrok":
             # --inspect=false: the local web inspector would otherwise record every request (with the link)
             return [self.exe, "http", target, "--inspect=false", "--log", "stdout", "--log-format", "json"]
+        if self.key == "loclx":
+            # --raw-mode: plain log lines instead of the interactive terminal UI
+            return [self.exe, "tunnel", "--raw-mode", "http", "--to", target]
         return [self.exe, "tunnel", "--no-autoupdate", "--url", f"http://{target}"]
 
 
@@ -64,8 +70,22 @@ def _known_locations(name: str) -> list[str]:
     return out
 
 
+# Agents without an installer (LocalXpose ships a bare loclx.exe): the user points Termora at the file.
+_custom_paths: dict[str, str] = {}
+
+
+def set_custom_agent_path(name: str, path: str | None) -> None:
+    if path:
+        _custom_paths[name] = path
+    else:
+        _custom_paths.pop(name, None)
+
+
 def find_agent(name: str, which: Callable[[str], str | None] = shutil.which) -> str | None:
     import os
+    custom = _custom_paths.get(name)
+    if custom and which is shutil.which and os.path.isfile(custom):
+        return custom
     exe = which(name)
     if exe:
         return exe
@@ -84,6 +104,9 @@ def available_providers(which: Callable[[str], str | None] = shutil.which) -> li
     if exe:
         out.append(Provider("cloudflared", "Cloudflare quick tunnel", exe, "No account needed; the link changes "
                                                                             "every time."))
+    exe = find_agent("loclx", which)
+    if exe:
+        out.append(Provider("loclx", "LocalXpose", exe, "Free account; log in once in Settings → Internet Sharing."))
     return out
 
 
@@ -108,6 +131,18 @@ def parse_line(provider: str, line: str) -> tuple[str | None, str | None]:
                 return None, _NGROK_ERRORS[m.group(0)]
             if rec.get("lvl") in ("eror", "crit"):
                 return None, text.strip().splitlines()[0][:300]
+        return None, None
+    if provider == "loclx":
+        clean = _ANSI.sub("", line)
+        m = _LOCLX_URL.search(clean)
+        if m:
+            return "https://" + m.group(2).lower(), None      # LocalXpose serves every http tunnel on https too
+        low = clean.lower()
+        if any(k in low for k in ("unauthorized", "not logged", "login first", "access token", "authenticate")):
+            return None, ("LocalXpose needs you to log in once: Settings → Internet Sharing → LocalXpose → "
+                          "“Log in”.")
+        if low.startswith(("error", "fatal")) or " error:" in low:
+            return None, clean.strip()[:300]
         return None, None
     m = _CF_URL.search(line)
     if m:
@@ -240,6 +275,9 @@ class PublicTunnel(QObject):
 # -- setup helpers (Settings → Internet Sharing) ------------------------------------------------------------
 NGROK_SIGNUP_URL = "https://dashboard.ngrok.com/signup"
 NGROK_TOKEN_URL = "https://dashboard.ngrok.com/get-started/your-authtoken"
+LOCLX_DOWNLOAD_URL = "https://localxpose.io/download"
+LOCLX_SIGNUP_URL = "https://localxpose.io/signup"
+LOCLX_TOKEN_URL = "https://localxpose.io/dashboard/access"
 CLOUDFLARED_DOCS_URL = "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/"
 WINGET_IDS = {"ngrok": "ngrok.ngrok", "cloudflared": "Cloudflare.cloudflared"}
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
@@ -260,6 +298,25 @@ def agent_version(exe: str, key: str) -> str:
         return ""
     m = re.search(r"version\s+([0-9][\w.\-]*)", (r.stdout or "") + (r.stderr or ""), re.I)
     return m.group(1) if m else ""
+
+
+def loclx_logged_in(exe: str) -> bool:
+    """``loclx account status`` succeeds only when an access token is stored (nothing is printed to the UI)."""
+    try:
+        r = subprocess.run([exe, "account", "status"], capture_output=True, text=True, timeout=20,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    text = _ANSI.sub("", (r.stdout or "") + (r.stderr or "")).lower()
+    if r.returncode != 0:
+        return False
+    return not any(k in text for k in ("not logged", "unauthorized", "no access token", "login first"))
+
+
+def looks_like_loclx(path: str) -> bool:
+    import os
+    name = os.path.basename(path).lower()
+    return name.endswith(".exe") and name.startswith("loclx") and os.path.isfile(path)
 
 
 def ngrok_config_paths() -> list[str]:
