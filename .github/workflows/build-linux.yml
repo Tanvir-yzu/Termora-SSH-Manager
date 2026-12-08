@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -59,8 +59,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -75,7 +75,7 @@ jobs:
       - name: Build, self-test and package
         env:
           PYTHON: python
-          TERMORA_KEYRING_TEST: optional
+          TERMORA_KEYRING_TEST: required
         run: |
           chmod +x scripts/build_linux.sh packaging/linux/AppRun
           dbus-run-session -- bash -c '
@@ -83,7 +83,7 @@ jobs:
             scripts/build_linux.sh --skip-tests
           '
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: termora-linux-x86_64
           path: |

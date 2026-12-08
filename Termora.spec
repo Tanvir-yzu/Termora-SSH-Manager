@@ -14,7 +14,7 @@ excludes = [
     "PySide6.QtQuick", "PySide6.QtQml", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf",
     "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtBluetooth", "PySide6.QtPositioning",
     "PySide6.QtSql", "PySide6.QtTest", "PyQt5", "PyQt6", "paramiko", "pytest", "pytestqt", "matplotlib",
-    "scipy", "IPython",
+    "scipy", "IPython", "pyqtgraph.opengl", "OpenGL",
 ]
 
 if WINDOWS:

@@ -618,8 +618,9 @@ class SftpPage(Page):
 
     # -- search -------------------------------------------------------------------------------------
     def _remote_filter_changed(self, text: str) -> None:
+        self.remote_proxy.beginFilterChange()
         self.remote_proxy.filter_text = text.strip().lower()
-        self.remote_proxy.invalidateFilter()
+        self.remote_proxy.endFilterChange()
 
     def _local_filter_changed(self, _text: str) -> None:
         if self.results_mode() and not self.local_search.text().strip():
@@ -1241,8 +1242,9 @@ class SftpPage(Page):
         m.exec(self.remote_view.viewport().mapToGlobal(pos))
 
     def _toggle_hidden(self, on: bool) -> None:
+        self.remote_proxy.beginFilterChange()
         self.remote_proxy.show_hidden = on
-        self.remote_proxy.invalidateFilter()
+        self.remote_proxy.endFilterChange()
         self.ctx.settings.set("sftp_show_hidden", on)
 
     def _copy(self, text: str) -> None:
