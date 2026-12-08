@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import posixpath
+import shutil
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import (QTimer, QAbstractTableModel, QDir, QMimeData, QModelIndex, QSortFilterProxyModel, Qt,
-                            QUrl, Signal)
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QToolButton, QStackedWidget, QListWidgetItem, QListWidget, QAbstractItemView, QComboBox, QFileSystemModel, QFrame, QHBoxLayout,
-                               QHeaderView, QLineEdit, QMenu, QProgressBar, QScrollArea,
-                               QSplitter, QTableView, QTreeView, QVBoxLayout, QWidget)
+from PySide6.QtCore import (QTimer, QAbstractTableModel, QDir, QFileInfo, QItemSelection, QItemSelectionModel,
+                            QMimeData, QModelIndex, QSortFilterProxyModel, Qt, QUrl, Signal)
+from PySide6.QtGui import QActionGroup, QDesktopServices, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QToolButton, QStackedWidget, QListWidgetItem, QListWidget, QAbstractItemView, QComboBox,
+                               QFileIconProvider, QFileSystemModel, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+                               QMessageBox, QProgressBar, QScrollArea, QSplitter, QTableView, QTreeView, QVBoxLayout,
+                               QWidget)
 
 from app.core.errors import ValidationError
 from app.models.models import RemoteEntry, Server
@@ -19,6 +23,7 @@ from app.services.sftp_service import TransferJob, remote_join
 from app.ui.components.widgets import (Card, IconLabel, PageHeader, Spinner, StatusDot, button, confirm,
                                        error_text, fmt_bytes, label, show_error, tool_button)
 from app.ui.components import icons
+from app.ui.components.explorer import BreadcrumbBar, CommandBar, FolderTabs
 from app.ui.dialogs.misc_dialogs import ChmodDialog, ask_text
 from app.ui.flows import ensure_host_trusted
 from app.ui.pages.base import Page
@@ -27,6 +32,25 @@ from app.workers.tasks import run_task
 
 log = logging.getLogger(__name__)
 REMOTE_MIME = "application/x-openssh-manager-remote"
+# Windows clipboard flag Explorer uses to tell "cut" (2 = move) from "copy" (1)
+DROP_EFFECT = 'application/x-qt-windows-mime;value="Preferred DropEffect"'
+
+
+def unique_name(folder: Path, name: str, copy: bool = False) -> Path:
+    """A free name in ``folder``: "a - Copy.txt" / "a (2).txt" like Explorer. Never an existing path."""
+    p = Path(name)
+    stem, suffix = (p.stem, p.suffix) if not (folder / name).is_dir() else (name, "")
+    base = f"{stem} - Copy" if copy else stem
+    candidate = folder / f"{base}{suffix}"
+    n = 2
+    while candidate.exists():
+        candidate = folder / f"{base} ({n}){suffix}"
+        n += 1
+    return candidate
+
+
+def _same(a: str | Path, b: str | Path) -> bool:
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
 
 
 def _valid_name(name: str) -> None:
@@ -157,48 +181,6 @@ class QuickAccessList(QListWidget):
             m.addSeparator()
             m.addAction("Unpin from Termora", lambda: self.unpin_requested.emit(path))
         m.exec(self.viewport().mapToGlobal(pos))
-
-
-class DriveCombo(QComboBox):
-    """'This PC' + drives with native icons. The list is refreshed every time it opens (USB sticks)."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        from PySide6.QtWidgets import QFileIconProvider
-        self._icons = QFileIconProvider()
-        self.setMinimumWidth(170)
-        self.setToolTip("Switch drive")
-        self.fill()
-
-    def fill(self, current: str = "") -> None:
-        from PySide6.QtCore import QFileInfo
-        from PySide6.QtWidgets import QFileIconProvider
-        self.blockSignals(True)
-        self.clear()
-        self.addItem(self._icons.icon(QFileIconProvider.Computer), THIS_PC, "")
-        for d in list_drives():
-            self.addItem(self._icons.icon(QFileInfo(d["root"])), d["text"], d["root"])
-            tip = (f"{_gb(d['free'])} free of {_gb(d['total'])}" if d["ready"] else "Not ready")
-            self.setItemData(self.count() - 1, tip, Qt.ToolTipRole)
-        self.select_for(current)
-        self.blockSignals(False)
-
-    def select_for(self, path: str) -> None:
-        """Select the drive that contains ``path`` ('' selects This PC)."""
-        best, best_len = 0, -1
-        norm = path.replace("\\", "/").upper()
-        for i in range(1, self.count()):
-            root = (self.itemData(i) or "").upper()
-            if root and norm.startswith(root) and len(root) > best_len:
-                best, best_len = i, len(root)
-        self.blockSignals(True)
-        self.setCurrentIndex(best if path else 0)
-        self.blockSignals(False)
-
-    def showPopup(self) -> None:
-        cur = self.currentData() or ""
-        self.fill(cur)
-        super().showPopup()
 
 
 class RemoteModel(QAbstractTableModel):
@@ -427,7 +409,11 @@ class SftpPage(Page):
         self.edits.changed.connect(self._edit_saved)
         self.edits.files_changed.connect(self._sync_edits_button)
         self._edit_jobs: dict[int, tuple] = {}
+        self._clip: dict | None = None                  # what Cut/Copy put on the clipboard (local paths or remote entries)
+        self._remote_cache: dict[str, list[RemoteEntry]] = {}   # folders listed this session (breadcrumb menus)
+        self._folder_icons = QFileIconProvider()
         self._build()
+        QGuiApplication.clipboard().dataChanged.connect(self._update_commands)
         self.ctx.bus.servers_changed.connect(self._fill_servers)
         self.ctx.bus.open_sftp.connect(self.open_server)
         self._fill_servers()
@@ -442,7 +428,8 @@ class SftpPage(Page):
                                        [self.server_combo, self.btn_connect]))
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
-        split.addWidget(self._build_local())
+        self.local_pane = self._build_local()
+        split.addWidget(self.local_pane)
         self.remote_pane = self._build_remote()
         split.addWidget(self.remote_pane)
         split.setSizes([1, 1])
@@ -456,56 +443,123 @@ class SftpPage(Page):
         vsplit.setStretchFactor(1, 1)
         self.root.addWidget(vsplit, 1)
 
-    def _pane_header(self, icon_name: str, title: str) -> tuple[QFrame, QHBoxLayout]:
-        fr = QFrame()
-        fr.setObjectName("PaneHeader")
-        lay = QHBoxLayout(fr)
-        lay.setContentsMargins(10, 6, 6, 6)
-        lay.setSpacing(4)
-        lay.addWidget(IconLabel(icon_name, "accent", 16))
-        lay.addWidget(label(title, "h2"))
-        lay.addSpacing(6)
-        return fr, lay
+    # -- Explorer-style pane chrome ----------------------------------------------------------------------
+    def _pane_frame(self, icon_name: str, title: str):
+        """A pane like a Windows 11 Explorer window: tab strip, then address row + command bar, then the files."""
+        pane = QFrame()
+        pane.setObjectName("ExplorerPane")
+        v = QVBoxLayout(pane)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        tabrow = QHBoxLayout()
+        tabrow.setContentsMargins(10, 6, 8, 0)
+        tabrow.setSpacing(6)
+        tag = IconLabel(icon_name, "accent", 16)
+        tag.setToolTip(title)
+        tabrow.addWidget(tag, 0, Qt.AlignVCenter)
+        name = label(title)
+        name.setObjectName("PaneTitle")
+        tabrow.addWidget(name, 0, Qt.AlignVCenter)
+        v.addLayout(tabrow)
+        chrome = QFrame()
+        chrome.setObjectName("ExplorerChrome")
+        cv = QVBoxLayout(chrome)
+        cv.setContentsMargins(8, 7, 8, 4)
+        cv.setSpacing(4)
+        v.addWidget(chrome)
+        body = QVBoxLayout()
+        body.setContentsMargins(6, 6, 6, 6)
+        v.addLayout(body, 1)
+        return pane, tabrow, cv, body
+
+    def _nav_row(self, actions, crumbs: BreadcrumbBar, search: QLineEdit) -> tuple[QHBoxLayout, list[QToolButton]]:
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        buttons = []
+        for icon_name, tip, fn in actions:
+            b = QToolButton()
+            b.setObjectName("NavButton")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            from app.ui.components.widgets import set_icon
+            set_icon(b, icon_name, "muted", 16)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            row.addWidget(b)
+            buttons.append(b)
+        row.addSpacing(6)
+        row.addWidget(crumbs, 1)
+        row.addSpacing(6)
+        search.setMinimumWidth(120)
+        search.setMaximumWidth(230)
+        row.addWidget(search, 1)
+        return row, buttons
+
+    def _shortcuts(self, pane: QWidget, table: list[tuple[str, object]]) -> None:
+        for keys, fn in table:
+            for k in keys.split("|"):
+                sc = QShortcut(QKeySequence(k), pane)
+                sc.setContext(Qt.WidgetWithChildrenShortcut)
+                sc.activated.connect(fn)
 
     def _build_local(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(8)
-        head, hl = self._pane_header("disk", "Local")
-        hl.addWidget(tool_button("columns", "Show or hide Quick access", self.toggle_quick_access))
-        self.btn_view = tool_button("grid", "Switch between Large icons and Details", self.toggle_local_view)
-        hl.addWidget(self.btn_view)
-        self.drives = DriveCombo()
-        self.drives.activated.connect(lambda _i: self.local_cd(self.drives.currentData() or THIS_PC))
-        hl.addWidget(self.drives)
-        self.local_path = QLineEdit()
-        self.local_path.returnPressed.connect(lambda: self.local_cd(self.local_path.text()))
-        hl.addWidget(self.local_path, 1)
-        hl.addWidget(tool_button("arrow-up", "Parent folder", self.local_up))
-        hl.addWidget(tool_button("home", "Home folder", lambda: self.local_cd(str(Path.home()))))
-        hl.addWidget(tool_button("refresh", "Refresh", lambda: self.local_cd(self.local_dir)))
-        v.addWidget(head)
-        # second row: search + actions (keeps the header readable when both panes are shown)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self.local_search = self._search_box("Search this folder  ·  Enter = include subfolders")
-        self.local_search.textChanged.connect(self._local_filter_changed)
-        self.local_search.returnPressed.connect(self.deep_search)
-        row.addWidget(self.local_search, 1)
-        row.addWidget(tool_button("folder-plus", "New folder", self.local_mkdir))
-        self.btn_upload = tool_button("upload", "Upload selected to remote folder", self.upload_selected, "accent")
-        row.addWidget(self.btn_upload)
+        pane, tabrow, chrome, body = self._pane_frame("monitor", "Local")
+        self.local_tabs = FolderTabs(self.local_cd, self._local_title, "folder", lambda: str(Path.home()))
+        self.local_tabs.changed.connect(self._local_tabs_changed)
+        tabrow.addWidget(self.local_tabs, 1)
         self.btn_cmd = self._terminal_button()
-        row.addWidget(self.btn_cmd)
+        tabrow.addWidget(self.btn_cmd, 0, Qt.AlignVCenter)
         self.btn_remote = tool_button("server", "Show or hide the Remote pane", self.toggle_remote)
         self.btn_remote.setCheckable(True)
-        row.addWidget(self.btn_remote)
-        v.addLayout(row)
+        tabrow.addWidget(self.btn_remote, 0, Qt.AlignVCenter)
+        # address row: Back / Forward / Up / Refresh, breadcrumb, search
+        self.local_crumbs = BreadcrumbBar("monitor", self._local_children)
+        self.local_crumbs.navigate.connect(self.local_cd)
+        self.local_crumbs.submitted.connect(lambda text: self.local_cd(text or self.local_dir or THIS_PC))
+        self.local_path = self.local_crumbs.edit          # the typed-path box (Ctrl+L)
+        self.local_search = self._search_box("Search")
+        self.local_search.setToolTip("Filter this folder as you type  ·  Enter searches all subfolders too")
+        self.local_search.textChanged.connect(self._local_filter_changed)
+        self.local_search.returnPressed.connect(self.deep_search)
+        row, self.local_nav = self._nav_row([
+            ("arrow-left", "Back (Alt+Left)", self.local_tabs.back),
+            ("arrow-right", "Forward (Alt+Right)", self.local_tabs.forward),
+            ("arrow-up", "Up to the parent folder (Alt+Up)", self.local_up),
+            ("refresh", "Refresh (F5)", self.local_refresh)], self.local_crumbs, self.local_search)
+        chrome.addLayout(row)
+        # command bar
+        cb = CommandBar()
+        new_menu = QMenu(self)
+        new_menu.addAction(icons.icon("folder-plus"), "Folder\tCtrl+Shift+N", self.local_mkdir)
+        new_menu.addAction(icons.icon("file"), "Text document", self.local_new_file)
+        self.lc_new = cb.add("plus", "Create a new item", text="New", menu=new_menu)
+        cb.separator()
+        self.lc_cut = cb.add("cut", "Cut (Ctrl+X)", lambda: self.clip_set("local", "cut"))
+        self.lc_copy = cb.add("copy", "Copy (Ctrl+C)", lambda: self.clip_set("local", "copy"))
+        self.lc_paste = cb.add("paste", "Paste (Ctrl+V)", self.local_paste)
+        self.lc_rename = cb.add("rename", "Rename (F2)", self._local_rename_selected)
+        self.lc_share = cb.add("share", "Share on my network (phone, tablet…)", self._local_share_selected)
+        self.btn_upload = cb.add("upload", "Upload the selected items to the remote folder", self.upload_selected,
+                                 role="accent")
+        self.lc_delete = cb.add("trash", "Delete (Del): move to the Recycle Bin", self._local_delete_selected)
+        cb.separator()
+        self.local_sort_menu = QMenu(self)
+        self.local_sort_menu.aboutToShow.connect(lambda: self._fill_sort_menu(
+            self.local_sort_menu, self.local_view, self.local_view.header(),
+            [(0, "Name"), (1, "Size"), (2, "Type"), (3, "Date modified")]))
+        self.lc_sort = cb.add("sort", "Sort the items", text="Sort", menu=self.local_sort_menu)
+        self.local_view_menu = QMenu(self)
+        self.local_view_menu.aboutToShow.connect(self._fill_local_view_menu)
+        self.btn_view = cb.add("list", "Layout and view options", text="View", menu=self.local_view_menu)
+        self.local_more = QMenu(self)
+        self.local_more.aboutToShow.connect(self._fill_local_more)
+        cb.add("more", "See more", menu=self.local_more)
+        cb.stretch()
+        chrome.addWidget(cb)
+        # files
         self.fs_model = QFileSystemModel(self)
         self.fs_model.setRootPath("")
         self.fs_model.setReadOnly(True)
-        self.fs_model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot | QDir.AllDirs)
+        self._apply_local_hidden(bool(self.ctx.settings.get("sftp_local_show_hidden")))
         self.local_view = LocalView()
         self.local_view.setModel(self.fs_model)
         self.local_view.setRootIsDecorated(False)
@@ -524,6 +578,7 @@ class SftpPage(Page):
         self.local_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.local_view.customContextMenuRequested.connect(self._local_menu)
         self.local_view.remote_dropped.connect(self._download_dropped)
+        self.local_view.selectionModel().selectionChanged.connect(self._update_commands)
         self.quick = QuickAccessList()
         self.quick.navigate.connect(self.local_cd)
         self.quick.unpin_requested.connect(self.unpin_folder)
@@ -534,6 +589,7 @@ class SftpPage(Page):
         self.icon_view.activated.connect(self._activate_path)
         self.icon_view.context_requested.connect(self._show_local_menu)
         self.icon_view.remote_dropped.connect(self._download_dropped)
+        self.icon_view.selection_changed.connect(self._update_commands)
         self.local_stack = QStackedWidget()
         self.local_stack.addWidget(self.local_view)
         self.local_stack.addWidget(self.icon_view)
@@ -551,12 +607,26 @@ class SftpPage(Page):
         self.local_split.setSizes([190, 600])
         self.quick.setMinimumWidth(130)
         self.quick.setVisible(bool(self.ctx.settings.get("sftp_quick_access_visible")))
-        v.addWidget(self.local_split, 1)
+        body.addWidget(self.local_split, 1)
+        self._shortcuts(pane, [
+            ("Ctrl+T", lambda: self.local_tabs.new_tab()), ("Ctrl+W", self.local_tabs.close_current),
+            ("Ctrl+Tab", lambda: self.local_tabs.next_tab(1)), ("Ctrl+Shift+Tab", lambda: self.local_tabs.next_tab(-1)),
+            ("Alt+Left|Backspace", self.local_tabs.back), ("Alt+Right", self.local_tabs.forward),
+            ("Alt+Up", self.local_up), ("F5", self.local_refresh), ("F2", self._local_rename_selected),
+            ("Del", self._local_delete_selected), ("Ctrl+X", lambda: self.clip_set("local", "cut")),
+            ("Ctrl+C", lambda: self.clip_set("local", "copy")), ("Ctrl+V", self.local_paste),
+            ("Ctrl+A", lambda: self.local_select("all")), ("Ctrl+Shift+N", self.local_mkdir),
+            ("Ctrl+Shift+C", self._local_copy_path), ("Ctrl+L|Alt+D|F4", self.local_crumbs.start_edit),
+            ("Ctrl+F|Ctrl+E", lambda: (self.local_search.setFocus(), self.local_search.selectAll()))])
+        # tabs: restore the folders that were open last time
+        saved = self.ctx.settings.get("sftp_local_tabs") or {}
+        paths = [p for p in (saved.get("paths") or []) if isinstance(p, str) and (p == "" or Path(p).is_dir())]
         self.local_dir = str(Path.home())
-        self.local_cd(self.local_dir)
+        self.local_tabs.reset(paths or [str(Path.home())], int(saved.get("current") or 0) if paths else 0)
+        self.local_cd(self.local_tabs.state.path if self.local_tabs.state.path is not None else self.local_dir)
         self.refresh_quick_access()
         self._sync_view_button()
-        return w
+        return pane
 
     # -- helpers: search box, terminal button --------------------------------------------------------
     def _search_box(self, placeholder: str) -> QLineEdit:
@@ -658,6 +728,7 @@ class SftpPage(Page):
         self.results_tree.setRootIsDecorated(False)
         self.results_tree.setUniformRowHeights(True)
         self.results_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.results_tree.itemSelectionChanged.connect(self._update_commands)
         self.results_tree.setSortingEnabled(True)
         self.results_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.results_tree.header().setStretchLastSection(False)
@@ -759,6 +830,7 @@ class SftpPage(Page):
             self.icon_view.load(self.local_dir, list_drives())
         else:
             self._filter_timer.start()
+        self._update_commands()
 
     def _sync_view_button(self) -> None:
         from app.ui.components.widgets import set_icon
@@ -792,39 +864,59 @@ class SftpPage(Page):
         self.refresh_quick_access()
 
     def _build_remote(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(8)
-        head, hl = self._pane_header("server", "Remote")
+        pane, tabrow, chrome, body = self._pane_frame("server", "Remote")
         self.remote_dot = StatusDot("disconnected", 8)
-        hl.insertWidget(2, self.remote_dot)
-        self.remote_edit = QLineEdit()
-        self.remote_edit.setPlaceholderText("Not connected")
-        self.remote_edit.returnPressed.connect(lambda: self.remote_cd(self.remote_edit.text().strip() or "/"))
-        hl.addWidget(self.remote_edit, 1)
+        tabrow.addWidget(self.remote_dot, 0, Qt.AlignVCenter)
+        self.remote_tabs = FolderTabs(self.remote_cd, self._remote_title, "folder",
+                                      lambda: self.remote_home if self.server else None)
+        self.remote_tabs.changed.connect(self._remote_tabs_changed)
+        tabrow.addWidget(self.remote_tabs, 1)
         self.spinner = Spinner(16)
-        hl.addWidget(self.spinner)
-        self.remote_buttons = [
-            tool_button("arrow-up", "Parent folder", self.remote_up),
-            tool_button("home", "Home folder", lambda: self.remote_cd(self.remote_home)),
-            tool_button("refresh", "Refresh", self.remote_refresh),
-            tool_button("folder-plus", "New folder", self.remote_mkdir),
-            tool_button("download", "Download selected to local folder", self.download_selected, "accent"),
-        ]
-        for b in self.remote_buttons[:3]:
-            hl.addWidget(b)
-        hl.addWidget(tool_button("x", "Hide the Remote pane (show it again with the server button on the Local side)",
-                                 lambda: self.set_remote_visible(False)))
-        v.addWidget(head)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self.remote_search = self._search_box("Filter this remote folder")
+        tabrow.addWidget(self.spinner, 0, Qt.AlignVCenter)
+        tabrow.addWidget(tool_button("x", "Hide the Remote pane (show it again with the server button on the Local side)",
+                                     lambda: self.set_remote_visible(False)), 0, Qt.AlignVCenter)
+        self.remote_crumbs = BreadcrumbBar("server", self._remote_children)
+        self.remote_crumbs.navigate.connect(lambda p: self.remote_cd(p) if p else None)
+        self.remote_crumbs.submitted.connect(lambda text: self.remote_cd(text or self.remote_path or "/"))
+        self.remote_edit = self.remote_crumbs.edit
+        self.remote_edit.setPlaceholderText("Not connected")
+        self.remote_search = self._search_box("Filter")
+        self.remote_search.setToolTip("Filter this remote folder as you type")
         self.remote_search.textChanged.connect(self._remote_filter_changed)
-        row.addWidget(self.remote_search, 1)
-        for b in self.remote_buttons[3:]:
-            row.addWidget(b)
-        v.addLayout(row)
+        row, self.remote_nav = self._nav_row([
+            ("arrow-left", "Back (Alt+Left)", self.remote_tabs.back),
+            ("arrow-right", "Forward (Alt+Right)", self.remote_tabs.forward),
+            ("arrow-up", "Up to the parent folder (Alt+Up)", self.remote_up),
+            ("refresh", "Refresh (F5)", self.remote_refresh)], self.remote_crumbs, self.remote_search)
+        chrome.addLayout(row)
+        cb = CommandBar()
+        new_menu = QMenu(self)
+        new_menu.addAction(icons.icon("folder-plus"), "Folder\tCtrl+Shift+N", self.remote_mkdir)
+        self.rc_new = cb.add("plus", "Create a new item", text="New", menu=new_menu)
+        cb.separator()
+        self.rc_cut = cb.add("cut", "Cut (Ctrl+X): paste in another server folder to move", lambda: self.clip_set("remote", "cut"))
+        self.rc_copy = cb.add("copy", "Copy (Ctrl+C): paste on the Local side to download",
+                              lambda: self.clip_set("remote", "copy"))
+        self.rc_paste = cb.add("paste", "Paste (Ctrl+V)", self.remote_paste)
+        self.rc_rename = cb.add("rename", "Rename (F2)", lambda: self._remote_single(self.remote_rename))
+        self.rc_download = cb.add("download", "Download the selected items to the local folder", self.download_selected,
+                                  role="accent")
+        self.rc_chmod = cb.add("lock", "Permissions…", lambda: self._remote_single(self.remote_chmod))
+        self.rc_delete = cb.add("trash", "Delete (Del)", self._remote_delete_selected)
+        cb.separator()
+        self.remote_sort_menu = QMenu(self)
+        self.remote_sort_menu.aboutToShow.connect(lambda: self._fill_sort_menu(
+            self.remote_sort_menu, self.remote_view, self.remote_view.horizontalHeader(),
+            [(0, "Name"), (1, "Size"), (2, "Date modified"), (3, "Permissions"), (4, "Owner")]))
+        self.rc_sort = cb.add("sort", "Sort the items", text="Sort", menu=self.remote_sort_menu)
+        self.remote_view_menu = QMenu(self)
+        self.remote_view_menu.aboutToShow.connect(self._fill_remote_view_menu)
+        self.rc_view = cb.add("list", "View options", text="View", menu=self.remote_view_menu)
+        self.remote_more = QMenu(self)
+        self.remote_more.aboutToShow.connect(self._fill_remote_more)
+        self.rc_more = cb.add("more", "See more", menu=self.remote_more)
+        cb.stretch()
+        chrome.addWidget(cb)
         self.remote_model = RemoteModel(self)
         self.remote_proxy = _SortProxy(self)
         self.remote_proxy.show_hidden = bool(self.ctx.settings.get("sftp_show_hidden"))
@@ -848,8 +940,21 @@ class SftpPage(Page):
         self.remote_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.remote_view.customContextMenuRequested.connect(self._remote_menu)
         self.remote_view.files_dropped.connect(self._upload_dropped)
-        v.addWidget(self.remote_view, 1)
-        return w
+        self.remote_view.selectionModel().selectionChanged.connect(self._update_commands)
+        body.addWidget(self.remote_view, 1)
+        self._shortcuts(pane, [
+            ("Ctrl+T", lambda: self.server and self.remote_tabs.new_tab()), ("Ctrl+W", self.remote_tabs.close_current),
+            ("Ctrl+Tab", lambda: self.remote_tabs.next_tab(1)), ("Ctrl+Shift+Tab", lambda: self.remote_tabs.next_tab(-1)),
+            ("Alt+Left|Backspace", self.remote_tabs.back), ("Alt+Right", self.remote_tabs.forward),
+            ("Alt+Up", self.remote_up), ("F5", self.remote_refresh), ("F2", lambda: self._remote_single(self.remote_rename)),
+            ("Del", self._remote_delete_selected), ("Ctrl+X", lambda: self.clip_set("remote", "cut")),
+            ("Ctrl+C", lambda: self.clip_set("remote", "copy")), ("Ctrl+V", self.remote_paste),
+            ("Ctrl+A", lambda: self.remote_select("all")), ("Ctrl+Shift+N", lambda: self.server and self.remote_mkdir()),
+            ("Ctrl+Shift+C", self._remote_copy_path), ("Ctrl+L|Alt+D|F4", lambda: self.server and self.remote_crumbs.start_edit()),
+            ("Ctrl+F|Ctrl+E", lambda: (self.remote_search.setFocus(), self.remote_search.selectAll()))])
+        self.remote_tabs.reset([None])
+        self._sync_remote_crumbs()
+        return pane
 
     def _build_transfers(self) -> QWidget:
         card = Card(margins=12, spacing=8)
@@ -931,7 +1036,9 @@ class SftpPage(Page):
                 self.ctx.servers.touch_connected(server.id)
                 self.ctx.log_activity("sftp", f"Opened SFTP session to {server.name}", server=server)
                 self.ctx.bus.history_changed.emit()
+                self._remote_cache.clear()
                 self._set_connected(True)
+                self.remote_tabs.reset([None])
                 self.remote_cd(home)
 
             def failed(e: BaseException) -> None:
@@ -957,16 +1064,19 @@ class SftpPage(Page):
         self.server = None
         self.remote_path = ""
         self.remote_model.set_entries([])
+        self._remote_cache.clear()
+        if self._clip and self._clip["side"] == "remote":
+            self._clip = None
+        self.remote_tabs.reset([None])
         self._set_connected(False)
+        self._sync_remote_crumbs()
 
     def _set_connected(self, on: bool) -> None:
         self.remote_dot.set_state("connected" if on else "disconnected")
         self.remote_edit.setEnabled(on)
         if not on:
             self.remote_edit.clear()
-        for b in self.remote_buttons:
-            b.setEnabled(on)
-        self.btn_upload.setEnabled(on)
+        self._update_commands()
         self.btn_connect.setText("Disconnect" if on else "Connect")
         from app.ui.components.widgets import set_icon
         set_icon(self.btn_connect, "power" if on else "plug", "accent_text")
@@ -987,29 +1097,43 @@ class SftpPage(Page):
             self.local_dir = ""
             self.fs_model.setRootPath("")
             self.local_view.setRootIndex(QModelIndex())     # the drives, like Explorer's "This PC"
-            self.local_path.setText(THIS_PC)
-            self.drives.select_for("")
-            self.drives.fill("")
             if hasattr(self, "quick"):
                 self.quick.select_path("")
             if hasattr(self, "icon_view") and self.icons_mode():
                 self.icon_view.load("", list_drives())
+            self._local_visited()
             return
         p = Path(path).expanduser()
         if not p.is_dir():
             self.toast(f"Folder not found: {path}", "error")
-            self.local_path.setText(self.local_dir)
+            self.local_tabs.cancel_pending()
+            self._sync_local_crumbs()
             return
         self.local_dir = str(p.resolve())
         idx = self.fs_model.setRootPath(self.local_dir)
         self.local_view.setRootIndex(idx)
-        self.local_path.setText(self.local_dir)
-        if hasattr(self, "drives"):
-            self.drives.select_for(self.local_dir)
         if hasattr(self, "quick"):
             self.quick.select_path(self.local_dir)
         if hasattr(self, "icon_view") and self.icons_mode():
             self.icon_view.load(self.local_dir)
+        self._local_visited()
+
+    def _local_visited(self) -> None:
+        self.local_view.clearSelection()
+        self.local_tabs.visited(self.local_dir)
+        self._sync_local_crumbs()
+        self._update_commands()
+
+    def local_refresh(self) -> None:
+        if self.results_mode():
+            self.deep_search()
+            return
+        if self.icons_mode():
+            self.icon_view.load(self.local_dir, list_drives() if not self.local_dir else None)
+        elif self.local_dir:
+            self.fs_model.setRootPath("")             # QFileSystemModel watches folders; this forces a re-read
+            self.local_view.setRootIndex(self.fs_model.setRootPath(self.local_dir))
+        self._filter_timer.start()
 
     def _reveal(self, path: str) -> None:
         """Go to the folder that contains ``path`` and select it (from search results)."""
@@ -1078,6 +1202,7 @@ class SftpPage(Page):
             m.addAction("Show in Explorer", lambda: file_open.show_in_explorer(sel[0]))
             m.addSeparator()
         if len(sel) == 1 and Path(sel[0]).is_dir():
+            m.addAction("Open in new tab", lambda: self.local_tabs.new_tab(sel[0]))
             m.addAction("Pin to Quick access", lambda: self.pin_folder(sel[0]))
             m.addSeparator()
         elif not sel and self.local_dir:
@@ -1092,6 +1217,11 @@ class SftpPage(Page):
             m.addAction(text, lambda: self._share_on_lan(shareable))
         a = m.addAction("Upload to remote folder", self.upload_selected)
         a.setEnabled(bool(sel) and self.server is not None)
+        m.addSeparator()
+        for text, fn, ok in (("Cut\tCtrl+X", lambda: self.clip_set("local", "cut"), bool(sel)),
+                             ("Copy\tCtrl+C", lambda: self.clip_set("local", "copy"), bool(sel)),
+                             ("Paste\tCtrl+V", self.local_paste, bool(self.local_dir) and self._can_paste_local())):
+            m.addAction(text, fn).setEnabled(ok)
         m.addSeparator()
         m.addAction("New folder…", self.local_mkdir)
         if len(sel) == 1:
@@ -1158,12 +1288,16 @@ class SftpPage(Page):
             if self.server is not server:
                 return
             self.remote_path = path
-            self.remote_edit.setText(path)
+            self._remote_cache[path] = entries
             self.remote_model.set_entries(entries)
+            self.remote_tabs.visited(path)
+            self._sync_remote_crumbs()
+            self._update_commands()
 
         def failed(e: BaseException) -> None:
             self.spinner.stop()
-            self.remote_edit.setText(self.remote_path)
+            self.remote_tabs.cancel_pending()
+            self._sync_remote_crumbs()
             self.toast(error_text(e), "error")
 
         self._list_handle = run_task(self.ctx.sftp.list_dir, server, path, on_done=done, on_error=failed, context=self)
@@ -1223,8 +1357,16 @@ class SftpPage(Page):
         if len(sel) == 1 and not sel[0].is_dir:
             m.addAction("Open", lambda: self.open_remote_file(sel[0]))
             m.addSeparator()
+        if len(sel) == 1 and (sel[0].is_dir or sel[0].is_link):
+            m.addAction("Open in new tab", lambda: self.remote_tabs.new_tab(sel[0].path))
+            m.addSeparator()
         a = m.addAction("Download to local folder", self.download_selected)
         a.setEnabled(bool(sel))
+        m.addSeparator()
+        for text, fn, ok in (("Cut\tCtrl+X", lambda: self.clip_set("remote", "cut"), bool(sel)),
+                             ("Copy\tCtrl+C", lambda: self.clip_set("remote", "copy"), bool(sel)),
+                             ("Paste\tCtrl+V", self.remote_paste, self._can_paste_remote())):
+            m.addAction(text, fn).setEnabled(ok)
         m.addSeparator()
         m.addAction("New folder…", self.remote_mkdir)
         if len(sel) == 1:
@@ -1325,6 +1467,524 @@ class SftpPage(Page):
 
         self._remote_op(lambda _s, cancel_event=None: work(cancel_event), success=f"Deleted {len(entries)} item(s)",
                         activity=f"Deleted {names} in {self.remote_path} on {server.name}")
+
+    # ------------------------------------------------------------------- Explorer chrome: tabs and address bar
+    def _local_title(self, path: str | None) -> str:
+        if path is None:
+            return "New tab"
+        if not path:
+            return THIS_PC
+        p = Path(path)
+        if p.parent == p:                              # drive root: "Local Disk (C:)"
+            return self._drive_label(path)
+        return p.name
+
+    def _drives(self) -> list[dict]:
+        """list_drives(), cached briefly: the breadcrumb asks on every navigation and network drives can be slow."""
+        import time
+        now = time.monotonic()
+        cached = getattr(self, "_drive_cache", None)
+        if cached is None or now - cached[0] > 10:
+            self._drive_cache = cached = (now, list_drives())
+        return cached[1]
+
+    def _drive_label(self, root: str) -> str:
+        for d in self._drives():
+            if _same(d["root"], root):
+                return d["text"]
+        return root
+
+    def _local_crumbs(self) -> list[tuple[str, str]]:
+        crumbs = [(THIS_PC, "")]
+        if not self.local_dir:
+            return crumbs
+        p = Path(self.local_dir)
+        chain = [p, *p.parents][::-1]                  # drive root … current folder
+        for i, part in enumerate(chain):
+            crumbs.append((self._drive_label(str(part)) if i == 0 else part.name, str(part)))
+        return crumbs
+
+    def _sync_local_crumbs(self) -> None:
+        if hasattr(self, "local_crumbs"):
+            self.local_crumbs.set_crumbs(self._local_crumbs(), self.local_dir or THIS_PC)
+            title = self._local_title(self.local_dir)
+            self.local_search.setPlaceholderText(f"Search {title}")
+
+    def _local_children(self, path: str):
+        if not path:
+            return [(d["text"], d["root"], self._folder_icons.icon(QFileInfo(d["root"]))) for d in self._drives()]
+        show_hidden = bool(self.ctx.settings.get("sftp_local_show_hidden"))
+        out = []
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    try:
+                        if not e.is_dir() or (not show_hidden and e.name.startswith((".", "$"))):
+                            continue
+                    except OSError:
+                        continue
+                    out.append(e)
+        except OSError:
+            return []
+        folder = self._folder_icons.icon(QFileIconProvider.Folder)
+        return [(e.name, e.path, folder) for e in sorted(out, key=lambda e: e.name.lower())]
+
+    def _local_tabs_changed(self) -> None:
+        paths = [p for p in self.local_tabs.paths() if p is not None]
+        self.ctx.settings.set("sftp_local_tabs", {"paths": paths, "current": self.local_tabs.bar.currentIndex()})
+        self._update_commands()
+
+    def _remote_title(self, path: str | None) -> str:
+        if path is None:
+            return "Not connected" if not self.server else "New tab"
+        return posixpath.basename(path.rstrip("/")) or "/"
+
+    def _sync_remote_crumbs(self) -> None:
+        if not self.server or not self.remote_path:
+            self.remote_crumbs.set_crumbs([("Not connected" if not self.server else "", "")], "")
+            self.remote_search.setPlaceholderText("Filter")
+            return
+        crumbs = [(self.server.name, "/")]
+        acc = ""
+        for part in [p for p in self.remote_path.split("/") if p]:
+            acc += "/" + part
+            crumbs.append((part, acc))
+        self.remote_crumbs.set_crumbs(crumbs, self.remote_path)
+        self.remote_search.setPlaceholderText(f"Filter {self._remote_title(self.remote_path)}")
+
+    def _remote_children(self, path: str):
+        """Sub-folders for a breadcrumb menu: from this session's listings, else listed now in the background."""
+        if not self.server or not path:
+            return None
+        cached = self._remote_cache.get(path)
+        if cached is not None:
+            dirs = [e for e in cached if (e.is_dir or e.is_link) and (self.remote_proxy.show_hidden
+                                                                      or not e.name.startswith("."))]
+            folder = icons.icon("folder")
+            return [(e.name, e.path, folder) for e in sorted(dirs, key=lambda e: e.name.lower())]
+        server = self.server
+
+        def done(entries) -> None:
+            if self.server is server:
+                self._remote_cache[path] = entries
+                items = self._remote_children(path)
+                if items is not None:
+                    self.remote_crumbs.show_items(items)
+
+        run_task(self.ctx.sftp.list_dir, server, path, on_done=done,
+                 on_error=lambda e: self.toast(error_text(e), "error"), context=self)
+        return None
+
+    def _remote_tabs_changed(self) -> None:
+        self._update_commands()
+
+    # -- command bar state -------------------------------------------------------------------------------
+    def _update_commands(self, *_args) -> None:
+        if not hasattr(self, "rc_new") or not hasattr(self, "local_nav"):
+            return
+        on = self.server is not None
+        lsel = self._local_selected()
+        rsel = self._remote_selected() if on else []
+        folder = bool(self.local_dir)
+        shareable = bool(lsel) or (folder and Path(self.local_dir).parent != Path(self.local_dir))
+        listing = not self.icons_mode() and not self.results_mode()
+        for b, ok in ((self.lc_new, folder), (self.lc_cut, bool(lsel)), (self.lc_copy, bool(lsel)),
+                      (self.lc_paste, folder and self._can_paste_local()), (self.lc_rename, len(lsel) == 1),
+                      (self.lc_share, shareable), (self.btn_upload, on and bool(lsel)), (self.lc_delete, bool(lsel)),
+                      (self.lc_sort, listing),
+                      (self.rc_new, on), (self.rc_cut, bool(rsel)), (self.rc_copy, bool(rsel)),
+                      (self.rc_paste, self._can_paste_remote()), (self.rc_rename, len(rsel) == 1),
+                      (self.rc_download, bool(rsel)), (self.rc_chmod, len(rsel) == 1), (self.rc_delete, bool(rsel)),
+                      (self.rc_sort, on), (self.rc_view, on), (self.rc_more, on)):
+            b.setEnabled(ok)
+        back, fwd, up, refresh = self.local_nav
+        back.setEnabled(self.local_tabs.can_back())
+        fwd.setEnabled(self.local_tabs.can_forward())
+        up.setEnabled(folder)
+        back, fwd, up, refresh = self.remote_nav
+        back.setEnabled(on and self.remote_tabs.can_back())
+        fwd.setEnabled(on and self.remote_tabs.can_forward())
+        up.setEnabled(on and self.remote_path not in ("", "/"))
+        refresh.setEnabled(on)
+        self.remote_crumbs.setEnabled(on)
+        self.remote_search.setEnabled(on)
+        self.remote_tabs.add_btn.setEnabled(on)
+
+    # -- clipboard: Cut / Copy / Paste ---------------------------------------------------------------------
+    def clip_set(self, side: str, op: str) -> None:
+        """Cut or Copy the selection. Local items also go on the Windows clipboard as files, so they can be
+        pasted in File Explorer; remote items are put there as their paths (text)."""
+        if side == "local":
+            items = self._local_selected()
+            if not items:
+                return
+            md = QMimeData()
+            md.setUrls([QUrl.fromLocalFile(p) for p in items])
+            md.setData(DROP_EFFECT, (2 if op == "cut" else 1).to_bytes(4, "little"))
+            self._clip = {"side": "local", "op": op, "items": items}
+            QGuiApplication.clipboard().setMimeData(md)
+        else:
+            items = self._remote_selected()
+            if not items or not self.server:
+                return
+            text = "\n".join(e.path for e in items)
+            self._clip = {"side": "remote", "op": op, "items": items, "server_id": self.server.id, "text": text}
+            QGuiApplication.clipboard().setText(text)
+        n = len(items)
+        self.toast(f"{'Cut' if op == 'cut' else 'Copied'} {n} item{'s' if n != 1 else ''}. Paste with Ctrl+V.", "info")
+        self._update_commands()
+
+    def current_clip(self) -> dict | None:
+        """What Paste would use: our own Cut/Copy if the clipboard still holds it, else files copied elsewhere
+        (for example in File Explorer)."""
+        md = QGuiApplication.clipboard().mimeData()
+        files = [u.toLocalFile() for u in md.urls() if u.isLocalFile()] if md is not None and md.hasUrls() else []
+        if self._clip:
+            if self._clip["side"] == "local" and sorted(map(os.path.normcase, files)) == \
+                    sorted(map(os.path.normcase, self._clip["items"])):
+                return self._clip
+            if self._clip["side"] == "remote" and md is not None and md.text() == self._clip["text"]:
+                return self._clip
+            self._clip = None
+        if files:
+            effect = bytes(md.data(DROP_EFFECT))[:4]
+            move = bool(effect) and int.from_bytes(effect.ljust(4, b"\0"), "little") & 2
+            return {"side": "local", "op": "cut" if move else "copy", "items": files, "external": True}
+        return None
+
+    def _can_paste_local(self) -> bool:
+        clip = self.current_clip()
+        if not clip:
+            return False
+        return clip["side"] == "local" or (self.server is not None and clip.get("server_id") == self.server.id)
+
+    def _can_paste_remote(self) -> bool:
+        clip = self.current_clip()
+        if not clip or not self.server or not self.remote_path:
+            return False
+        if clip["side"] == "local":
+            return True
+        return clip["op"] == "cut" and clip.get("server_id") == self.server.id
+
+    def local_paste(self) -> None:
+        clip = self.current_clip()
+        if not clip or not self.local_dir:
+            return
+        if clip["side"] == "remote":
+            if not self.server or clip.get("server_id") != self.server.id:
+                self.toast("Connect to the server those items came from first.", "warning")
+                return
+            self._queue_downloads(clip["items"], self.local_dir)
+            if clip["op"] == "cut":
+                self.toast("Downloading a copy: the originals stay on the server.", "info")
+            return
+        self.paste_local_files(clip["items"], self.local_dir, move=clip["op"] == "cut")
+
+    def paste_local_files(self, paths: list[str], dest: str, move: bool = False) -> None:
+        """Copy (or move) files and folders into ``dest`` in the background. Existing items are never
+        replaced without asking; copying into the same folder makes "name - Copy" like Explorer."""
+        dest_p = Path(dest)
+        plan: list[tuple[Path, Path, bool]] = []
+        clashes: list[tuple[Path, Path]] = []
+        for s in paths:
+            src = Path(s)
+            if not src.exists() or (move and _same(src.parent, dest_p)):
+                continue
+            if src.is_dir() and (_same(src, dest_p) or any(_same(src, p) for p in dest_p.parents)):
+                show_error(self, "Cannot paste here", f"{src.name} cannot be pasted into itself.")
+                return
+            target = dest_p / src.name
+            if target.exists():
+                if not move and _same(src.parent, dest_p):
+                    plan.append((src, unique_name(dest_p, src.name, copy=True), False))
+                else:
+                    clashes.append((src, target))
+                continue
+            plan.append((src, target, False))
+        if clashes:
+            choice = self.ask_conflict([t.name for _s, t in clashes], dest)
+            if choice is None:
+                return
+            for src, target in clashes:
+                if choice == "replace":
+                    plan.append((src, target, True))
+                elif choice == "keep":
+                    plan.append((src, unique_name(dest_p, src.name), False))
+        if not plan:
+            return
+
+        def work() -> list[str]:
+            errors = []
+            for src, target, replace in plan:
+                try:
+                    if src.is_dir():
+                        if move and not target.exists():
+                            shutil.move(str(src), str(target))
+                        else:                       # copy, or merge into an existing folder (Replace)
+                            shutil.copytree(src, target, dirs_exist_ok=replace)
+                            if move:
+                                shutil.rmtree(src)
+                    elif move:
+                        os.replace(src, target) if _same(src.anchor, target.anchor) else shutil.move(str(src), str(target))
+                    else:
+                        shutil.copy2(src, target)
+                except OSError as e:
+                    errors.append(f"{src.name}: {e.strerror or e}")
+            return errors
+
+        n = len(plan)
+        verb = "Moving" if move else "Copying"
+
+        def done(errors: list[str]) -> None:
+            if errors:
+                show_error(self, f"Some items could not be {'moved' if move else 'copied'}", "\n".join(errors[:10]))
+            else:
+                self.toast(f"{'Moved' if move else 'Pasted'} {n} item{'s' if n != 1 else ''}", "success")
+            if move:
+                self._clip = None
+                QGuiApplication.clipboard().clear()
+            self.local_refresh()
+
+        self.toast(f"{verb} {n} item{'s' if n != 1 else ''}…", "info")
+        run_task(work, on_done=done, on_error=lambda e: show_error(self, "Paste failed", e), context=self)
+
+    def ask_conflict(self, names: list[str], dest: str) -> str | None:
+        """Explorer's "Replace or skip files": returns "replace", "keep", "skip" or None (cancel)."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Replace or skip files")
+        box.setText(f"The destination already has {len(names)} item{'s' if len(names) != 1 else ''} "
+                    f"with the same name.")
+        box.setInformativeText(", ".join(names[:8]) + (" …" if len(names) > 8 else "") + f"\n\nin {dest}")
+        replace = box.addButton("Replace", QMessageBox.DestructiveRole)
+        keep = box.addButton("Keep both", QMessageBox.AcceptRole)
+        skip = box.addButton("Skip these", QMessageBox.RejectRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(keep)
+        box.exec()
+        return {replace: "replace", keep: "keep", skip: "skip"}.get(box.clickedButton())
+
+    def remote_paste(self) -> None:
+        clip = self.current_clip()
+        if not clip or not self.server or not self.remote_path:
+            return
+        if clip["side"] == "local":
+            self._queue_uploads(clip["items"], self.remote_path)
+            if clip["op"] == "cut":
+                self.toast("Uploading a copy: the originals stay on this PC.", "info")
+            return
+        if clip["op"] != "cut" or clip.get("server_id") != self.server.id:
+            self.toast("SFTP cannot copy files on the server. Use Cut to move them, or Download.", "warning")
+            return
+        here = self.remote_path
+        entries = [e for e in clip["items"] if posixpath.dirname(e.path.rstrip("/")) != here]
+        inside = [e for e in entries if e.is_dir and (here == e.path or here.startswith(e.path.rstrip("/") + "/"))]
+        if inside:
+            show_error(self, "Cannot move here", f"{inside[0].name} cannot be moved into itself.")
+            return
+        existing = {e.name for e in self.remote_model.entries}
+        clashes = [e.name for e in entries if e.name in existing]
+        if clashes:
+            show_error(self, "Already exists", "These names already exist in this folder, so they were not moved:\n"
+                       + ", ".join(clashes[:8]))
+            entries = [e for e in entries if e.name not in existing]
+        if not entries:
+            return
+        server = self.server
+
+        def move(_server) -> None:
+            for e in entries:
+                self.ctx.sftp.rename(server, e.path, remote_join(here, e.name))
+
+        self._clip = None
+        names = ", ".join(e.name for e in entries[:6])
+        self._remote_op(move, success=f"Moved {len(entries)} item(s) here",
+                        activity=f"Moved {names} to {here} on {server.name}")
+
+    # -- commands ------------------------------------------------------------------------------------------
+    def local_new_file(self) -> None:
+        if not self.local_dir:
+            self.toast("Open a drive or folder first.", "warning")
+            return
+        name = ask_text(self, "New text document", f"Create a file in {self.local_dir}", "New Text Document.txt",
+                        validator=_valid_name)
+        if not name:
+            return
+        try:
+            with open(Path(self.local_dir) / name, "x", encoding="utf-8"):      # "x": never replaces a file
+                pass
+        except FileExistsError:
+            show_error(self, "Could not create file", f"{name} already exists.")
+        except OSError as e:
+            show_error(self, "Could not create file", str(e))
+
+    def _local_rename_selected(self) -> None:
+        sel = self._local_selected()
+        if len(sel) == 1:
+            self.local_rename(sel[0])
+
+    def _local_delete_selected(self) -> None:
+        sel = self._local_selected()
+        if sel:
+            self.local_delete(sel)
+
+    def _local_share_selected(self) -> None:
+        sel = self._local_selected() or ([self.local_dir] if self.local_dir else [])
+        if sel:
+            self._share_on_lan(sel)
+
+    def _local_copy_path(self) -> None:
+        sel = self._local_selected() or ([self.local_dir] if self.local_dir else [])
+        if sel:
+            self._copy("\n".join(sel))
+            self.toast("Path copied", "success")
+
+    def _remote_single(self, fn) -> None:
+        sel = self._remote_selected() if self.server else []
+        if len(sel) == 1:
+            fn(sel[0])
+
+    def _remote_delete_selected(self) -> None:
+        sel = self._remote_selected() if self.server else []
+        if sel:
+            self.remote_delete(sel)
+
+    def _remote_copy_path(self) -> None:
+        if not self.server:
+            return
+        sel = [e.path for e in self._remote_selected()] or [self.remote_path]
+        self._copy("\n".join(sel))
+        self.toast("Path copied", "success")
+
+    def local_select(self, mode: str) -> None:
+        """Select all / none / invert in whichever local view is showing."""
+        if self.results_mode():
+            for i in range(self.results_tree.topLevelItemCount()):
+                it = self.results_tree.topLevelItem(i)
+                it.setSelected(mode == "all" or (mode == "invert" and not it.isSelected()))
+        elif self.icons_mode():
+            if mode == "invert":
+                self.icon_view.invert_selection()
+            else:
+                self.icon_view.select_all(mode == "all")
+        else:
+            self._select_in(self.local_view, self.fs_model, self.local_view.rootIndex(), mode)
+
+    def remote_select(self, mode: str) -> None:
+        if self.server:
+            self._select_in(self.remote_view, self.remote_proxy, QModelIndex(), mode)
+
+    @staticmethod
+    def _select_in(view, model, root, mode: str) -> None:
+        sm = view.selectionModel()
+        if mode == "none":
+            sm.clearSelection()
+            return
+        rows = model.rowCount(root)
+        if not rows:
+            return
+        sel = QItemSelection()
+        for r in range(rows):
+            hidden = view.isRowHidden(r, root) if isinstance(view, QTreeView) else view.isRowHidden(r)
+            if not hidden:
+                sel.select(model.index(r, 0, root), model.index(r, model.columnCount(root) - 1, root))
+        flag = QItemSelectionModel.Toggle if mode == "invert" else QItemSelectionModel.ClearAndSelect
+        sm.select(sel, flag | QItemSelectionModel.Rows)
+
+    # -- Sort / View / More menus --------------------------------------------------------------------------
+    def _fill_sort_menu(self, menu: QMenu, view, header, columns) -> None:
+        menu.clear()
+        sec, order = header.sortIndicatorSection(), header.sortIndicatorOrder()
+        group = QActionGroup(menu)
+        for col, name in columns:
+            a = menu.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(col == sec)
+            group.addAction(a)
+            a.triggered.connect(lambda _=False, c=col: view.sortByColumn(c, header.sortIndicatorOrder()))
+        menu.addSeparator()
+        group2 = QActionGroup(menu)
+        for o, name in ((Qt.AscendingOrder, "Ascending"), (Qt.DescendingOrder, "Descending")):
+            a = menu.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(o == order)
+            group2.addAction(a)
+            a.triggered.connect(lambda _=False, o=o: view.sortByColumn(header.sortIndicatorSection(), o))
+
+    def _fill_local_view_menu(self) -> None:
+        m = self.local_view_menu
+        m.clear()
+        group = QActionGroup(m)
+        icons_on = self.icons_mode() or (self.results_mode() and self.ctx.settings.get("sftp_local_view") == "icons")
+        for text, icon_name, want in (("Details", "list", False), ("Large icons", "grid", True)):
+            a = m.addAction(icons.icon(icon_name), text)
+            a.setCheckable(True)
+            a.setChecked(icons_on == want)
+            group.addAction(a)
+            a.triggered.connect(lambda _=False, w=want: (self.icons_mode() != w or self.results_mode())
+                                and self.toggle_local_view())
+        m.addSeparator()
+        a = m.addAction("Navigation pane")
+        a.setCheckable(True)
+        a.setChecked(not self.quick.isHidden())
+        a.triggered.connect(self.toggle_quick_access)
+        a = m.addAction("Hidden items")
+        a.setCheckable(True)
+        a.setChecked(bool(self.ctx.settings.get("sftp_local_show_hidden")))
+        a.toggled.connect(self._set_local_hidden)
+        m.addSeparator()
+        a = m.addAction("Remote pane")
+        a.setCheckable(True)
+        a.setChecked(not self.remote_pane.isHidden())
+        a.triggered.connect(self.toggle_remote)
+
+    def _apply_local_hidden(self, on: bool) -> None:
+        flags = QDir.AllEntries | QDir.NoDotAndDotDot | QDir.AllDirs
+        self.fs_model.setFilter(flags | QDir.Hidden if on else flags)
+
+    def _set_local_hidden(self, on: bool) -> None:
+        self.ctx.settings.set("sftp_local_show_hidden", on)
+        self._apply_local_hidden(on)
+
+    def _fill_remote_view_menu(self) -> None:
+        m = self.remote_view_menu
+        m.clear()
+        a = m.addAction("Hidden items")
+        a.setCheckable(True)
+        a.setChecked(self.remote_proxy.show_hidden)
+        a.toggled.connect(self._toggle_hidden)
+
+    def _fill_local_more(self) -> None:
+        m = self.local_more
+        m.clear()
+        sel = self._local_selected()
+        m.addAction("Select all\tCtrl+A", lambda: self.local_select("all"))
+        m.addAction("Select none", lambda: self.local_select("none"))
+        m.addAction("Invert selection", lambda: self.local_select("invert"))
+        m.addSeparator()
+        m.addAction("Copy path\tCtrl+Shift+C", self._local_copy_path).setEnabled(bool(sel or self.local_dir))
+        one_dir = len(sel) == 1 and Path(sel[0]).is_dir()
+        m.addAction("Open in new tab\tCtrl+T", lambda: self.local_tabs.new_tab(sel[0] if one_dir else None))
+        pin = sel[0] if one_dir else self.local_dir
+        m.addAction("Pin to Quick access", lambda: self.pin_folder(pin)).setEnabled(bool(pin))
+        m.addAction(icons.icon("terminal"), "Open terminal here", lambda: self.open_terminal_here("cmd"))
+        if self.local_dir:
+            name = "File Explorer" if sys.platform == "win32" else "the file manager"
+            m.addAction(f"Open in {name}", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.local_dir)))
+
+    def _fill_remote_more(self) -> None:
+        m = self.remote_more
+        m.clear()
+        sel = self._remote_selected() if self.server else []
+        m.addAction("Select all\tCtrl+A", lambda: self.remote_select("all"))
+        m.addAction("Select none", lambda: self.remote_select("none"))
+        m.addAction("Invert selection", lambda: self.remote_select("invert"))
+        m.addSeparator()
+        m.addAction("Copy path\tCtrl+Shift+C", self._remote_copy_path)
+        one_dir = len(sel) == 1 and (sel[0].is_dir or sel[0].is_link)
+        m.addAction("Open in new tab\tCtrl+T", lambda: self.remote_tabs.new_tab(sel[0].path if one_dir else None))
+        m.addAction(icons.icon("home"), "Home folder", lambda: self.remote_cd(self.remote_home))
+        m.addAction(icons.icon("refresh"), "Refresh\tF5", self.remote_refresh)
 
     # ------------------------------------------------------------------- transfers
     def upload_selected(self) -> None:

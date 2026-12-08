@@ -187,6 +187,7 @@ class GroupedIconView(QScrollArea):
     activated = Signal(str)                 # path double-clicked
     context_requested = Signal(QPoint)      # global position
     remote_dropped = Signal(list, str)      # remote entries, local target folder ("" = current folder)
+    selection_changed = Signal()
 
     def __init__(self, remote_mime: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -275,6 +276,7 @@ class GroupedIconView(QScrollArea):
             grid.itemDoubleClicked.connect(lambda it: self.activated.emit(it.data(PATH_ROLE)))
             grid.customContextMenuRequested.connect(lambda p, g=grid: self._context(g.viewport().mapToGlobal(p), g))
             grid.pressed_plain.connect(self._clear_others)
+            grid.itemSelectionChanged.connect(self.selection_changed.emit)
             header.toggled.connect(lambda on, g=grid, h=header, t=title: self._toggle(on, g, h, t))
             for e, drive in entries:
                 icon = self._icons.icon(QFileInfo(e.path))
@@ -337,6 +339,20 @@ class GroupedIconView(QScrollArea):
         for g in self._grids:
             if g is not keep:
                 g.clearSelection()
+
+    def select_all(self, on: bool = True) -> None:
+        for g in self._grids:
+            if on:
+                g.selectAll()
+            else:
+                g.clearSelection()
+
+    def invert_selection(self) -> None:
+        for g in self._grids:
+            for i in range(g.count()):
+                it = g.item(i)
+                if not it.isHidden():
+                    it.setSelected(not it.isSelected())
 
     def selected_paths(self) -> list[str]:
         return [it.data(PATH_ROLE) for g in self._grids for it in g.selectedItems()]
