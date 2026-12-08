@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from typing import Callable
 
 import pyte
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontInfo, QFontMetricsF, QGuiApplication, QKeyEvent, QMouseEvent,
-                           QPainter, QPaintEvent, QResizeEvent, QWheelEvent)
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontInfo, QFontMetricsF, QGuiApplication, QKeyEvent,
+                           QMouseEvent, QPainter, QPaintEvent, QResizeEvent, QWheelEvent)
 from PySide6.QtWidgets import QMenu, QScrollBar, QWidget, QHBoxLayout, QSizePolicy
 
 from app.terminal.autocomplete import InputTracker, Suggestion, SuggestionPopup, should_record
@@ -121,6 +122,33 @@ def key_to_sequence(key: int, text: str, mods: Qt.KeyboardModifier, app_cursor: 
     return None
 
 
+# Only web links are clickable: a remote server controls what is printed, so schemes such as file:, ms-settings:
+# or custom app handlers are never opened from terminal output.
+_URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_TRAILING = ".,;:!?*"
+_PAIRS = {")": "(", "]": "[", "}": "{"}
+
+
+def find_links(text: str) -> list[tuple[int, int, str]]:
+    """Web links in one line of terminal text, as (start, end, url) with ``end`` exclusive.
+
+    Trailing punctuation and unbalanced closing brackets are not part of the link, so
+    "see http://localhost:5173/." and "(http://example.com)" give the bare URL.
+    """
+    out: list[tuple[int, int, str]] = []
+    for m in _URL_RE.finditer(text):
+        url = m.group(0)
+        while url:
+            last = url[-1]
+            if last in _TRAILING or (last in _PAIRS and url.count(last) > url.count(_PAIRS[last])):
+                url = url[:-1]
+            else:
+                break
+        if "://" in url and not url.endswith("://"):
+            out.append((m.start(), m.start() + len(url), url))
+    return out
+
+
 class TerminalView(QWidget):
     """The painted character grid. Hosted by :class:`TerminalWidget` with a scrollbar."""
 
@@ -138,8 +166,9 @@ class TerminalView(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.setAttribute(Qt.WA_InputMethodEnabled)
-        self.setMouseTracking(False)
+        self.setMouseTracking(True)            # hovering a link underlines it
         self.setCursor(Qt.IBeamCursor)
+        self._hover_link: tuple[int, int, int, str] | None = None   # (line, start col, end col, url)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.screen = TerminalScreen(80, 24, scrollback)
         self.screen.on_write = self.send.emit
@@ -224,6 +253,8 @@ class TerminalView(QWidget):
 
     # -- data ---------------------------------------------------------------------------------
     def feed(self, data: str) -> None:
+        if self._hover_link is not None:      # the text under the mouse may change
+            self._set_hover(None)
         before = len(self.screen.history)
         self.stream.feed(data)
         if self.scroll_offset:
@@ -363,6 +394,15 @@ class TerminalView(QWidget):
                     p.fillRect(QRectF(rect.x(), y + ch - 2, rect.width(), 1), fg)
                 if c.strikethrough:
                     p.fillRect(QRectF(rect.x(), y + ch / 2, rect.width(), 1), fg)
+        # hovered link
+        if self._hover_link is not None:
+            line, s, t, _url = self._hover_link
+            row = line - top
+            if 0 <= row < scr.lines and line < scr.total_lines:
+                cells = scr.line(line)
+                fg = self._color(cells[s].fg, "foreground", cells[s].bold) if s < len(cells) else \
+                    self._colors["foreground"]
+                p.fillRect(QRectF(x0 + s * cw, y0 + row * ch + ch - 2, (t - s) * cw, 1), fg)
         # cursor
         if self.scroll_offset == 0 and not scr.cursor.hidden:
             cx = x0 + scr.cursor.x * cw
@@ -450,9 +490,51 @@ class TerminalView(QWidget):
         self._to_bottom()
         self.send_input(text)
 
+    # -- links ------------------------------------------------------------------------------------------
+    def link_at(self, pos: QPoint) -> tuple[int, int, int, str] | None:
+        """The web link under widget position ``pos``, as (line, start col, end col, url)."""
+        if pos.x() < PAD_X or pos.y() < PAD_Y or pos.x() >= PAD_X + self.screen.columns * self.cell_w \
+                or pos.y() >= PAD_Y + self.screen.lines * self.cell_h:
+            return None
+        line, col = self._cell_at(pos)
+        if line >= self.screen.total_lines:
+            return None
+        # one character per cell, so string positions are column numbers (wide characters included)
+        text = "".join((c.data or " ")[:1] for c in self.screen.line(line))
+        for s, t, url in find_links(text):
+            if s <= col < t:
+                return line, s, t, url
+        return None
+
+    def open_link(self, url: str) -> bool:
+        if not _URL_RE.fullmatch(url):
+            return False
+        return QDesktopServices.openUrl(QUrl(url))
+
+    def _set_hover(self, link: tuple[int, int, int, str] | None, ctrl: bool = False) -> None:
+        if link != self._hover_link:
+            self._hover_link = link
+            self.setToolTip(f"{link[3]}\nCtrl+click to open" if link else "")
+            self.update()
+        self.setCursor(Qt.PointingHandCursor if link and ctrl else Qt.IBeamCursor)
+
+    def leaveEvent(self, e) -> None:
+        self._set_hover(None)
+        super().leaveEvent(e)
+
+    def keyReleaseEvent(self, e: QKeyEvent) -> None:
+        if e.key() == Qt.Key_Control and self._hover_link:
+            self._set_hover(self._hover_link, ctrl=False)
+        super().keyReleaseEvent(e)
+
     def mousePressEvent(self, e: QMouseEvent) -> None:
         self.setFocus()
         self._hide_popup(suppress=True)
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
+            link = self.link_at(e.position().toPoint())
+            if link:
+                self.open_link(link[3])
+                return
         if e.button() == Qt.LeftButton:
             self._sel_anchor = self._sel_end = self._cell_at(e.position().toPoint())
             self._selecting = True
@@ -461,17 +543,19 @@ class TerminalView(QWidget):
             self.paste()
 
     def mouseMoveEvent(self, e: QMouseEvent) -> None:
-        if self._selecting:
-            pos = e.position().toPoint()
-            if pos.y() < 0:
-                self.scroll_by(1)
-            elif pos.y() > self.height():
-                self.scroll_by(-1)
-            line, col = self._cell_at(pos)
-            if pos.x() > self.width() - 6:
-                col = self.screen.columns
-            self._sel_end = (line, col + (1 if self._sel_anchor and (line, col) >= self._sel_anchor else 0))
-            self.update()
+        pos = e.position().toPoint()
+        if not self._selecting:
+            self._set_hover(self.link_at(pos), bool(e.modifiers() & Qt.ControlModifier))
+            return
+        if pos.y() < 0:
+            self.scroll_by(1)
+        elif pos.y() > self.height():
+            self.scroll_by(-1)
+        line, col = self._cell_at(pos)
+        if pos.x() > self.width() - 6:
+            col = self.screen.columns
+        self._sel_end = (line, col + (1 if self._sel_anchor and (line, col) >= self._sel_anchor else 0))
+        self.update()
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:
         if e.button() == Qt.LeftButton:
@@ -498,6 +582,12 @@ class TerminalView(QWidget):
 
     def contextMenuEvent(self, e) -> None:
         menu = QMenu(self)
+        link = self.link_at(e.pos())
+        if link:
+            url = link[3]
+            menu.addAction("Open Link", lambda: self.open_link(url))
+            menu.addAction("Copy Link Address", lambda: QGuiApplication.clipboard().setText(url))
+            menu.addSeparator()
         a_copy = menu.addAction("Copy\tCtrl+Shift+C")
         a_copy.setEnabled(bool(self.selected_text()))
         a_paste = menu.addAction("Paste\tCtrl+Shift+V")
@@ -564,6 +654,8 @@ class TerminalView(QWidget):
 
     def keyPressEvent(self, e: QKeyEvent) -> None:
         key, mods = e.key(), e.modifiers()
+        if key == Qt.Key_Control and self._hover_link:
+            self._set_hover(self._hover_link, ctrl=True)
         if self.popup.isVisible() and not mods & (Qt.ControlModifier | Qt.AltModifier) and self._popup_key(key):
             e.accept()
             return

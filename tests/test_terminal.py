@@ -111,3 +111,47 @@ def test_view_resize_emits_grid(qtbot):
     qtbot.waitUntil(lambda: bool(sizes), timeout=2000)
     c, r = sizes[-1]
     assert (v.screen.columns, v.screen.lines) == (c, r) and c > 40
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("  -> Local:   http://localhost:5173/", ["http://localhost:5173/"]),
+    ("see https://example.com/a?b=1&c=2.", ["https://example.com/a?b=1&c=2"]),
+    ("(docs: https://example.com/x)", ["https://example.com/x"]),
+    ("https://en.wikipedia.org/wiki/Foo_(bar)", ["https://en.wikipedia.org/wiki/Foo_(bar)"]),
+    ("two http://a.test and HTTPS://b.test/p", ["http://a.test", "HTTPS://b.test/p"]),
+    ("no links: file:///etc/passwd ms-settings:x ftp://x http://", []),
+])
+def test_find_links(text, expected):
+    from app.terminal.terminal_widget import find_links
+    links = find_links(text)
+    assert [u for _s, _e, u in links] == expected
+    assert all(text[s:e] == u for s, e, u in links)
+
+
+def test_view_ctrl_click_opens_link(qtbot, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from app.terminal import terminal_widget as tw
+    opened = []
+    monkeypatch.setattr(tw.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    v = TerminalView(font_size=10)
+    qtbot.addWidget(v)
+    v.resize(800, 300)
+    v.show()
+    qtbot.waitExposed(v)
+    v._apply_resize()
+    v.feed("  \x1b[1;32m->\x1b[0m Local:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[0m\r\nplain line")
+    col = "".join(c.data for c in v.screen.line(0)).index("http") + 3
+    pos = QPoint(int(tw.PAD_X + col * v.cell_w + 2), int(tw.PAD_Y + v.cell_h / 2))
+    assert v.link_at(pos)[3] == "http://localhost:5173/"
+    assert v.link_at(QPoint(int(tw.PAD_X + 2), int(tw.PAD_Y + v.cell_h * 1.5))) is None   # "plain line"
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    QApplication.sendEvent(v, QMouseEvent(QEvent.MouseMove, QPointF(pos), v.mapToGlobal(QPointF(pos)),
+                                          Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    assert v._hover_link is not None and "Ctrl+click" in v.toolTip()
+    qtbot.mouseClick(v, Qt.LeftButton, pos=pos)                  # a plain click selects, it does not open
+    assert opened == []
+    qtbot.mouseClick(v, Qt.LeftButton, Qt.ControlModifier, pos=pos)
+    assert opened == ["http://localhost:5173/"]
+    assert not v.open_link("file:///C:/Windows/System32/calc.exe") and len(opened) == 1
