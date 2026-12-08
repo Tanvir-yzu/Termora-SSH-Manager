@@ -56,12 +56,19 @@ def test_main_window_opens_cmd_in_folder(qtbot, tmp_path, memory_keyring):
         pane = w.pages["terminal"].current_tab()
         assert pane.profile.kind == "cmd" and pane.profile.cwd == str(folder)       # default: CMD
         # long temp paths wrap in the terminal, so compare without line breaks
-        qtbot.waitUntil(lambda: pane.running and (str(folder) + ">").lower() in "".join(
-            pane.term.view.screen.line_text(i) for i in range(pane.term.view.screen.total_lines)).lower(),
-            timeout=15000)
-        ctx.settings.set("launcher_shell", "powershell")
-        w.handle_remote_request({"action": "open_terminal", "shell": None, "dir": str(folder)})
-        assert w.pages["terminal"].current_tab().profile.kind == "powershell"
+        def screen() -> str:
+            s = pane.term.view.screen
+            return "".join(s.line_text(i) for i in range(s.total_lines)).lower()
+        if sys.platform == "win32":
+            qtbot.waitUntil(lambda: pane.running and (str(folder) + ">").lower() in screen(), timeout=15000)
+        else:                               # prompts differ between shells: ask the shell where it is
+            qtbot.waitUntil(lambda: pane.running, timeout=15000)
+            pane.session.write("echo TERMORA_CWD=$(pwd)\r")
+            qtbot.waitUntil(lambda: f"termora_cwd={folder}".lower() in screen(), timeout=15000)
+        if sys.platform == "win32":
+            ctx.settings.set("launcher_shell", "powershell")
+            w.handle_remote_request({"action": "open_terminal", "shell": None, "dir": str(folder)})
+            assert w.pages["terminal"].current_tab().profile.kind == "powershell"
         n = w.pages["terminal"].tabs.count()
         for bad in ({"action": "open_terminal", "shell": ["x"], "dir": "C:\\"}, {"action": "open_terminal", "dir": 5},
                     {"action": "rm -rf"}, {}):
@@ -95,7 +102,7 @@ def test_second_instance_hands_request_to_running_one(qtbot, tmp_path):
     script.write_text(SECOND, encoding="utf-8")
     root = str(Path(__file__).resolve().parents[1])
     proc = subprocess.Popen([sys.executable, str(script), root, name, str(tmp_path)],
-                            creationflags=subprocess.CREATE_NO_WINDOW)
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     qtbot.waitUntil(lambda: bool(got) and proc.poll() is not None, timeout=15000)
     assert proc.returncode == 0
     assert got == [{"action": "open_terminal", "shell": "cmd", "dir": str(tmp_path)}]

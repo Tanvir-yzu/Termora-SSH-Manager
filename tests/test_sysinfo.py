@@ -49,7 +49,8 @@ def test_dashboard_shows_this_pc(qtbot, tmp_path, memory_keyring):
                           uptime=3600, gpus=[GpuInfo("NVIDIA GeForce RTX 4050 Laptop GPU", 0, 43, 0, 6141)]))
         assert d.pc_cpu.value.text() == "7%" and "4.64 GHz" in d.pc_cpu.detail.text()
         assert d.pc_mem.value.text() == "87%" and "13.7 / 15.7 GB" in d.pc_mem.detail.text()
-        assert "C: 73 GB free of 501 GB" in d.pc_disk.detail.text()
+        drive = "C:" if sys.platform == "win32" else "/"
+        assert f"{drive} 73 GB free of 501 GB" in d.pc_disk.detail.text()
         assert d.pc_net.value.text() == "↓ 48.0 Kbps" and "↑ 96.0 Kbps" in d.pc_net.detail.text()
         assert d.pc_gpu.badge.text() == "43 °C" and "RTX 4050" in d.pc_gpu.detail.text()
         assert "359 processes" in d.pc_uptime.text() and d.pc_cpu.chart.a == [7]

@@ -55,7 +55,10 @@ def test_sidebar_lists_sections_and_navigates(page):
     page.refresh_quick_access()
     r = rows(page)
     assert r[0] == ("QUICK ACCESS", None) and ("Work", str(page._work)) in r
-    assert ("THIS PC", None) in r and any(text.endswith("(C:)") for text, _p in r)
+    if sys.platform == "win32":
+        assert ("THIS PC", None) in r and any(text.endswith("(C:)") for text, _p in r)
+    else:
+        assert ("THIS PC", None) in r and any(p == "/" for _t, p in r)
     q = page.quick
     work_row = next(i for i in range(q.count()) if q.item(i).text() == "Work")
     q.itemClicked.emit(q.item(work_row))

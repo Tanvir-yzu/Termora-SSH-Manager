@@ -147,18 +147,21 @@ def tree(tmp_path):
     (root / "Day 1" / "Beach" / "sun & sea.jpg").write_bytes(b"\xff\xd8jpg")
     (root / "notes.txt").write_text("hello")
     (root / ".secret").write_text("dotfile")
-    hidden = root / "hidden.txt"
-    hidden.write_text("hidden")
-    if sys.platform == "win32":
+    if sys.platform == "win32":             # Linux has no hidden attribute; ".secret" covers dotfiles there
+        hidden = root / "hidden.txt"
+        hidden.write_text("hidden")
         import ctypes
         ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 0x2)
     outside = tmp_path / "private"
     outside.mkdir()
     (outside / "passwords.txt").write_text("top secret")
+    import os
     if sys.platform == "win32":
         subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "escape"), str(outside)], capture_output=True)
-        import os
         assert os.path.isjunction(root / "escape"), "a real junction pointing outside the shared folder"
+    else:
+        os.symlink(outside, root / "escape")
+        assert os.path.islink(root / "escape"), "a real symlink pointing outside the shared folder"
     return root
 
 

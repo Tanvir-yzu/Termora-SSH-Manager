@@ -11,10 +11,11 @@ from app.workers.tasks import run_task
 
 
 def test_task_result_delivered_and_signals_released(qtbot):
+    before = set(tasks._live)
     results = []
     run_task(lambda: 42, on_done=results.append)
     qtbot.waitUntil(lambda: results == [42], timeout=3000)
-    qtbot.waitUntil(lambda: not tasks._live, timeout=3000)
+    qtbot.waitUntil(lambda: not (tasks._live - before), timeout=3000)
 
 
 def test_task_error_delivered(qtbot):
@@ -71,10 +72,11 @@ def test_progress_and_context_lifetime(qtbot):
 
 def test_many_tasks_no_crash(qtbot):
     """Regression: signal objects used to be destroyed from worker threads."""
+    before = set(tasks._live)
     out = []
     for i in range(200):
         run_task(lambda i=i: (time.sleep(0.001), i)[1], on_done=out.append)
     gc.collect()
     qtbot.waitUntil(lambda: len(out) == 200, timeout=15000)
     gc.collect()
-    qtbot.waitUntil(lambda: not tasks._live, timeout=3000)
+    qtbot.waitUntil(lambda: not (tasks._live - before), timeout=3000)

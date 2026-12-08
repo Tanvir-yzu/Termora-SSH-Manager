@@ -14,9 +14,11 @@ from app.services.ssh_service import classify_error
 
 @pytest.fixture
 def fake_openssh(tmp_path):
-    tools = {t: tmp_path / f"{t}.exe" for t in ("ssh", "sftp", "ssh-keygen", "ssh-add", "ssh-keyscan", "scp")}
+    from app.core.openssh import EXE_SUFFIX
+    tools = {t: tmp_path / f"{t}{EXE_SUFFIX}" for t in ("ssh", "sftp", "ssh-keygen", "ssh-add", "ssh-keyscan", "scp")}
     for p in tools.values():
         p.write_text("")
+        p.chmod(0o755)
     return OpenSSHInstallation(directory=tmp_path, tools=tools, version="OpenSSH_test")
 
 
@@ -136,7 +138,8 @@ def test_openssh_detection_custom_dir(fake_openssh):
 def test_openssh_missing_tool_message():
     inst = OpenSSHInstallation()
     assert not inst.available
-    with pytest.raises(Exception, match="ssh.exe"):
+    from app.core.openssh import EXE_SUFFIX
+    with pytest.raises(Exception, match=f"'ssh{EXE_SUFFIX}'"):
         inst.path("ssh")
 
 

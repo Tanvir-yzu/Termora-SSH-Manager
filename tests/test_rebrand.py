@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 
 import config
 
@@ -11,7 +12,8 @@ def test_product_names():
     assert config.APP_FULL_NAME == "Termora SSH Manager"
     assert config.APP_WINDOW_TITLE == "Termora — Server Management"
     assert config.APP_TAGLINE == "Your Servers. One Terminal."
-    assert config.APP_EXE == "Termora.exe" and config.ASKPASS_EXE == "termora-askpass.exe"
+    ext = ".exe" if sys.platform == "win32" else ""
+    assert config.APP_EXE == f"Termora{ext}" and config.ASKPASS_EXE == f"termora-askpass{ext}"
     # credential identifiers are intentionally unchanged (saved passwords must keep working)
     assert config.KEYRING_SERVICE == "OpenSSHManager"
 

@@ -114,6 +114,7 @@ def test_icon_mode_lists_selects_and_opens(qtbot, page, tmp_path, monkeypatch):
     view.activated.emit(str(folder / "sub"))
     assert page.local_dir == str((folder / "sub").resolve()) and view.directory == page.local_dir
     page.local_cd("This PC")
-    assert any(p.upper().startswith("C:") for p in view._items), "drives shown as tiles"
+    drive = "C:" if sys.platform == "win32" else "/"
+    assert any(p.upper().startswith(drive) for p in view._items), "drives shown as tiles"
     page.toggle_local_view()
     assert not page.icons_mode() and page.ctx.settings.get("sftp_local_view") == "details"
