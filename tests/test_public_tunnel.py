@@ -206,3 +206,34 @@ def test_settings_tab_localxpose_states(qtbot, page):
     assert panel.lx_steps[0].badge.text() == "✓" and panel.lx_steps[2].badge.text() == "3"
     panel._apply({**base, "loclx": {"exe": r"C:\tools\loclx.exe", "version": "3.1.0", "token": True}})
     assert panel.lx_status.text() == "Ready · v3.1.0" and all(s.badge.text() == "✓" for s in panel.lx_steps)
+
+
+def test_localxpose_real_output_line():
+    real = "\x1b[?25l2026/12/08 10:51:02 (http, us) nfgyfsymua.loclx.io => [running]"
+    assert parse_line("loclx", real) == ("https://nfgyfsymua.loclx.io", None)
+    url, err = parse_line("loclx", "2026/12/08 10:51:02 (http, us) x.loclx.io => [error: tunnel limit reached]")
+    assert url is None and "tunnel limit" in err
+
+
+def test_visit_notice_redirect_back_to_secret_link(tmp_path):
+    srv = LanShareServer(tmp_path / "in")
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        def get(path, headers):
+            c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+            c.request("GET", path, headers=headers)
+            r = c.getresponse()
+            body = r.read().decode()
+            c.close()
+            return r, body
+        host = "abc.loclx.io"
+        tunnel = {"Host": host, "X-Forwarded-For": "203.0.113.9"}
+        r, _ = get("/", {**tunnel, "Referer": f"https://{host}/{srv.token}/d/xyz/"})
+        assert r.status == 302 and r.getheader("Location") == f"/{srv.token}/d/xyz/"
+        for bad_ref in (f"https://evil.example/{srv.token}/", f"https://{host}/wrongtoken/", ""):
+            r, body = get("/", {**tunnel, "Referer": bad_ref} if bad_ref else tunnel)
+            assert r.status == 200 and "Almost there" in body and srv.token not in body
+        r, _ = get("/", {"Host": "192.168.0.103:8765"})
+        assert r.status == 404, "LAN visitors without the link still get a bare 404"
+    finally:
+        srv.stop()

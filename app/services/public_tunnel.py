@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 
 STOPPED, STARTING, RUNNING, FAILED = "stopped", "starting", "running", "failed"
 START_TIMEOUT = 40          # until the agent prints a link
-LIVE_TIMEOUT = 120          # until that link actually answers (new trycloudflare names take ~10–60 s)
+LIVE_TIMEOUT = 120
+FRESH_NAME_DELAY = {"loclx": 5.0, "cloudflared": 5.0}   # seconds to wait before the first check          # until that link actually answers (new trycloudflare names take ~10–60 s)
 
 _NGROK_ERRORS = {
     "ERR_NGROK_108": "ngrok is already running somewhere else with your account (the free plan allows one "
@@ -37,7 +38,9 @@ _NGROK_ERRORS = {
     "ERR_NGROK_8012": "ngrok could not reach Termora on this PC.",
 }
 _CF_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
-_LOCLX_URL = re.compile(r"(https?)://((?:[a-z0-9-]+\.)+loclx\.io)", re.I)
+# loclx prints the bare host: "2026/12/08 10:45:38 (http, us) abc.loclx.io => [running]"
+_LOCLX_URL = re.compile(r"(?:(https?)://)?((?:[a-z0-9-]+\.)+loclx\.io)", re.I)
+_LOCLX_STATUS = re.compile(r"=>\s*\[([^\]]*)\]")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
@@ -106,7 +109,8 @@ def available_providers(which: Callable[[str], str | None] = shutil.which) -> li
                                                                             "every time."))
     exe = find_agent("loclx", which)
     if exe:
-        out.append(Provider("loclx", "LocalXpose", exe, "Free account; log in once in Settings → Internet Sharing."))
+        out.append(Provider("loclx", "LocalXpose", exe, "Free plan: visitors see a LocalXpose notice once and tap "
+                                                        "“Visit”."))
     return out
 
 
@@ -134,10 +138,13 @@ def parse_line(provider: str, line: str) -> tuple[str | None, str | None]:
         return None, None
     if provider == "loclx":
         clean = _ANSI.sub("", line)
-        m = _LOCLX_URL.search(clean)
-        if m:
-            return "https://" + m.group(2).lower(), None      # LocalXpose serves every http tunnel on https too
         low = clean.lower()
+        m = _LOCLX_URL.search(clean)
+        status = _LOCLX_STATUS.search(clean)
+        if m and status and status.group(1).strip().lower() != "running":
+            return None, f"LocalXpose: {status.group(1).strip()[:200]}"
+        if m and (status or m.group(1)):
+            return "https://" + m.group(2).lower(), None      # LocalXpose serves every http tunnel on https too
         if any(k in low for k in ("unauthorized", "not logged", "login first", "access token", "authenticate")):
             return None, ("LocalXpose needs you to log in once: Settings → Internet Sharing → LocalXpose → "
                           "“Log in”.")
@@ -243,6 +250,12 @@ class PublicTunnel(QObject):
     def _await_live(self, proc: subprocess.Popen, url: str) -> None:
         end = time.monotonic() + LIVE_TIMEOUT
         live = False
+        # Brand-new subdomains (LocalXpose, trycloudflare) need a moment in DNS. Asking too early makes Windows
+        # cache "name not found" for minutes, so the link looks dead long after it works.
+        settle = FRESH_NAME_DELAY.get(self.provider.key if self.provider else "", 0)
+        deadline = time.monotonic() + settle
+        while time.monotonic() < deadline and proc.poll() is None and not self._stopping:
+            time.sleep(0.2)
         while time.monotonic() < end and proc.poll() is None and proc is self._proc and not self._stopping:
             if self.probe(url):
                 live = True

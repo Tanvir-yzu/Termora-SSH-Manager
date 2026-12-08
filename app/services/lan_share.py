@@ -421,9 +421,41 @@ class _Handler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:
         self.do_GET()
 
+    def _back_to_link(self) -> str | None:
+        """Tunnel services with a "Visit" notice (LocalXpose, ngrok free) send the visitor to "/" afterwards,
+        dropping the secret path. The browser still names the page it came from (Referer); if that page was
+        the current secret link on this same host, send the visitor back there. Nothing is revealed: the
+        Referer already contains the token, and any other value gets the plain page below."""
+        ref = self.headers.get("Referer", "")
+        if not ref:
+            return None
+        parts = urlsplit(ref)
+        host = (self.headers.get("Host") or "").lower()
+        segs = [s for s in parts.path.split("/") if s]
+        if (parts.netloc.lower() == host and segs
+                and secrets.compare_digest(unquote(segs[0]).encode(), self.share.token.encode())):
+            return parts.path + (f"?{parts.query}" if parts.query else "")
+        return None
+
+    def _root_page(self) -> None:
+        target = self._back_to_link()
+        if target:
+            self.send_response(302)
+            self._common_headers()
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if not self._is_public():
+            return self._not_found()
+        body = _PLAIN_PAGE.encode("utf-8")
+        self._send_simple(200, body, "text/html; charset=utf-8")
+
     def do_GET(self) -> None:
         ok, segs, query = self._route()
         if not ok:
+            if urlsplit(self.path).path in ("", "/"):
+                return self._root_page()
             return self._not_found()
         if not segs:
             return self._send_simple(200, self._index_page().encode("utf-8"), "text/html; charset=utf-8")
@@ -1018,3 +1050,14 @@ function next(){if(busy||!queue.length)return;busy=true;const [f,row]=queue.shif
  x.onerror=()=>done(false,'Connection lost');s.textContent='Uploading…';x.send(f)}
 })();
 </script></body></html>"""
+
+# Shown at "/" to internet visitors who arrive without the secret part of the link.
+_PLAIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Termora Share</title>
+<style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;
+font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1020;color:#e7ecf5}
+@media (prefers-color-scheme:light){body{background:#f5f7fb;color:#0f172a}}
+.card{max-width:420px;margin:24px;padding:28px;border-radius:20px;background:rgba(127,127,127,.12);text-align:center}
+h1{font-size:21px;margin:0 0 8px}p{margin:0;opacity:.8}</style></head><body><div class="card">
+<h1>Almost there</h1><p>Please open the link you were sent once more (or scan the QR code again) — it works now.</p>
+</div></body></html>"""
