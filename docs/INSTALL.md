@@ -53,6 +53,23 @@ py -3.12 -m venv venv
 .\venv\Scripts\python.exe main.py
 ```
 
+## 2d. Linux
+
+Linux builds come from GitHub Actions (`.github/workflows/build-linux.yml`): every run uploads them as an
+artifact, and pushing a `v*` tag attaches them to that GitHub Release. They run on x86_64 distributions with
+glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+ …).
+
+* **AppImage**: `chmod +x Termora-<version>-x86_64.AppImage`, then run it.
+* **tar.gz**: unpack it and run `Termora/Termora`.
+
+Needs the OpenSSH client (`sudo apt install openssh-client`) and a desktop keyring (GNOME Keyring or KWallet,
+present on normal desktops) for saved passwords and API keys. Data lives in `~/.local/share/termora`.
+
+Differences from Windows: local terminals open your login shell (`$SHELL`); the File Explorer integration
+options are hidden; "Show in Explorer" opens your file manager.
+
+Build it yourself on Linux with `scripts/build_linux.sh` (see the comments at its top for the system packages).
+
 ## 3. First steps
 
 1. **Server Manager → Add server**: enter the name, host, port and username, then pick an authentication method.

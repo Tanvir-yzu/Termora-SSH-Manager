@@ -66,7 +66,7 @@ def run_with_prompts(args: list[str], answers: list[tuple[str, str]], timeout: f
     Each (pattern, answer) pair may be used repeatedly. Output is returned with
     the answers never echoed (ssh-keygen/ssh-add do not echo passphrases).
     """
-    from winpty import PtyProcess
+    from app.terminal.ptyproc import PtyProcess
 
     proc = PtyProcess.spawn(args, dimensions=(24, 200), env=process.build_env())
     buf = ""
@@ -264,6 +264,11 @@ class KeyService:
     @staticmethod
     def start_agent_elevated() -> None:
         """Ask Windows (UAC) to enable and start the ssh-agent service. Fixed command, no user input."""
+        import sys
+        if sys.platform != "win32":
+            raise AppError("ssh-agent is not running.",
+                           detail="Your desktop session normally starts it. Otherwise run:\n\n"
+                                  "    eval \"$(ssh-agent -s)\"\n\nin your shell profile, then restart Termora.")
         import ctypes
 
         ps = ("Set-Service -Name ssh-agent -StartupType Manual; Start-Service ssh-agent")
@@ -274,7 +279,14 @@ class KeyService:
 
 
 def secure_private_key(path: Path) -> None:
-    """Restrict a private key file to the current user (OpenSSH for Windows requires this)."""
+    """Restrict a private key file to the current user (OpenSSH refuses keys others can read)."""
+    import sys
+    if sys.platform != "win32":
+        try:
+            path.chmod(0o600)
+        except OSError as e:
+            log.warning("Could not restrict permissions on %s: %s", path, e)
+        return
     user = getpass.getuser()
     r = process.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"], timeout=15)
     if not r.ok:

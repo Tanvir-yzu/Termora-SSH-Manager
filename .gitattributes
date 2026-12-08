@@ -1,0 +1,5 @@
+# Linux build files must keep LF line endings: a CRLF in "#!/bin/sh" breaks them on Linux.
+*.sh            text eol=lf
+*.desktop       text eol=lf
+*.yml           text eol=lf
+packaging/linux/AppRun  text eol=lf

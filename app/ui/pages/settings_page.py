@@ -184,6 +184,10 @@ class SettingsPage(Page):
         self._load_explorer_integration()
         self.explorer_cmd.toggled.connect(self._toggle_app_path)
         self.explorer_menu.toggled.connect(self._toggle_context_menu)
+        import sys
+        if sys.platform != "win32":            # File Explorer integration is Windows-only
+            for w in (self.launcher_shell, self.explorer_cmd, self.explorer_menu, self.explorer_note):
+                f.setRowVisible(w, False)
         f.addRow("Font", self.font)
         f.addRow("Font size", self.font_size)
         f.addRow("Scrollback", self.scrollback)

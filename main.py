@@ -131,11 +131,14 @@ def _self_test_pty() -> int:
     import os
     import time
 
-    from winpty import PtyProcess
+    from app.terminal.ptyproc import PtyProcess
 
     marker = "OSM_PTY_SELF_TEST_OK"
-    proc = PtyProcess.spawn([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"),
-                             "/c", "echo", marker], dimensions=(24, 80))
+    if sys.platform == "win32":
+        argv = [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"), "/c", "echo", marker]
+    else:
+        argv = ["/bin/sh", "-c", f"echo {marker}"]
+    proc = PtyProcess.spawn(argv, dimensions=(24, 80))
     out, deadline = "", time.time() + 15
     while time.time() < deadline and marker not in out:
         try:
@@ -184,7 +187,24 @@ def _self_test_keyring() -> int:
     return 0 if ok else 4
 
 
+def _restore_child_environment() -> None:
+    """Frozen Linux build: PyInstaller points ``LD_LIBRARY_PATH`` at the bundled libraries. Programs we
+    start (ssh, sftp, the user's shell) must use the system's own libraries, so put the original back.
+    The running app is unaffected: the dynamic loader only reads the variable at process start."""
+    import os
+
+    if not getattr(sys, "frozen", False) or sys.platform == "win32":
+        return
+    for var in ("LD_LIBRARY_PATH",):
+        orig = os.environ.pop(var + "_ORIG", None)
+        if orig:
+            os.environ[var] = orig
+        else:
+            os.environ.pop(var, None)
+
+
 def main() -> int:
+    _restore_child_environment()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test-pty":
         return _self_test_pty()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test-keyring":

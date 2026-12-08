@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,7 +17,9 @@ log = logging.getLogger(__name__)
 TOOLS = ("ssh", "sftp", "scp", "ssh-keygen", "ssh-add", "ssh-keyscan", "ssh-agent")
 REQUIRED = ("ssh", "sftp", "ssh-keygen")
 
-INSTALL_GUIDANCE = (
+EXE_SUFFIX = ".exe" if sys.platform == "win32" else ""
+
+WINDOWS_INSTALL_GUIDANCE = (
     "The Windows OpenSSH Client was not found.\n\n"
     "Install it from Settings > System > Optional features > Add a feature > \"OpenSSH Client\",\n"
     "or run this in an elevated PowerShell:\n\n"
@@ -24,6 +27,15 @@ INSTALL_GUIDANCE = (
     "Alternatively install Win32-OpenSSH from https://github.com/PowerShell/Win32-OpenSSH/releases\n"
     "and set its folder under Settings > OpenSSH."
 )
+LINUX_INSTALL_GUIDANCE = (
+    "The OpenSSH client was not found.\n\n"
+    "Install it with your package manager, for example:\n\n"
+    "    sudo apt install openssh-client        (Debian, Ubuntu, Mint)\n"
+    "    sudo dnf install openssh-clients       (Fedora, RHEL)\n"
+    "    sudo pacman -S openssh                 (Arch)\n\n"
+    "or set its folder under Settings > OpenSSH."
+)
+INSTALL_GUIDANCE = WINDOWS_INSTALL_GUIDANCE if sys.platform == "win32" else LINUX_INSTALL_GUIDANCE
 
 
 @dataclass
@@ -39,7 +51,7 @@ class OpenSSHInstallation:
     def path(self, tool: str) -> str:
         p = self.tools.get(tool)
         if p is None:
-            raise OpenSSHNotFoundError(f"OpenSSH tool '{tool}.exe' was not found.", detail=INSTALL_GUIDANCE)
+            raise OpenSSHNotFoundError(f"OpenSSH tool '{tool}{EXE_SUFFIX}' was not found.", detail=INSTALL_GUIDANCE)
         return str(p)
 
     @property
@@ -51,6 +63,8 @@ def candidate_dirs(custom_dir: str | None = None) -> list[Path]:
     dirs: list[Path] = []
     if custom_dir:
         dirs.append(Path(custom_dir))
+    if sys.platform != "win32":
+        return dirs + [Path("/usr/bin"), Path("/usr/local/bin"), Path("/opt/homebrew/bin"), Path("/bin")]
     windir = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     # Sysnative lets a 32-bit process reach the real System32 on 64-bit Windows.
     dirs.append(windir / "Sysnative" / "OpenSSH")
@@ -64,7 +78,7 @@ def candidate_dirs(custom_dir: str | None = None) -> list[Path]:
 def _scan_dir(d: Path) -> dict[str, Path]:
     found: dict[str, Path] = {}
     for tool in TOOLS:
-        exe = d / f"{tool}.exe"
+        exe = d / f"{tool}{EXE_SUFFIX}"
         if exe.is_file():
             found[tool] = exe
     return found
@@ -84,7 +98,7 @@ def detect(custom_dir: str | None = None, probe_version: bool = True) -> OpenSSH
         inst = OpenSSHInstallation()
         for tool in TOOLS:
             w = shutil.which(tool)
-            if w and "\\git\\" not in w.lower() and "/git/" not in w.lower():
+            if w and (sys.platform != "win32" or ("\\git\\" not in w.lower() and "/git/" not in w.lower())):
                 inst.tools[tool] = Path(w)
         if "ssh" in inst.tools:
             inst.directory = inst.tools["ssh"].parent

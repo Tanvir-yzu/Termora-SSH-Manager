@@ -268,7 +268,7 @@ class SFTPService:
     def run_transfer(self, server: Server, job: TransferJob,
                      on_progress: Callable[[TransferJob], None] | None = None) -> None:
         """Execute a transfer under a ConPTY to obtain progress. Blocks until done."""
-        from winpty import PtyProcess  # imported lazily (Windows only)
+        from app.terminal.ptyproc import PtyProcess  # imported lazily
 
         batch = self._write_batch(self.transfer_commands(job))
         job.status, job.started = "running", time.monotonic()

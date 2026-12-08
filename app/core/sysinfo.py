@@ -8,6 +8,8 @@ Standard library + Windows APIs only (no psutil):
   ``GetTickCount64``; names from the registry.
 * NVIDIA GPUs additionally through ``nvidia-smi`` (usage, temperature, video memory), if installed.
 
+On Linux the same numbers come from ``/proc`` instead (see :mod:`app.core.sysinfo_linux`).
+
 Everything is read-only. ``SystemSampler.sample()`` blocks briefly; call it from a worker thread.
 """
 from __future__ import annotations
@@ -235,7 +237,11 @@ class SystemSampler:
     def __init__(self, nvidia_smi: str | None = None) -> None:
         self._lock = threading.Lock()
         self.pdh = _Pdh()
-        self.cpu_name = cpu_name()
+        self.linux = None
+        if sys.platform.startswith("linux"):
+            from app.core.sysinfo_linux import ProcStats
+            self.linux = ProcStats()
+        self.cpu_name = self.linux.cpu_name if self.linux else cpu_name()
         self.base_mhz = cpu_base_mhz()
         self.host = socket.gethostname()
         self.gpu_registry_names = gpu_names()
@@ -293,41 +299,46 @@ class SystemSampler:
                 time.sleep(wait)
             self.pdh.collect()
             s = Sample(ts=time.time())
-            cpu = self.pdh.value("cpu")
-            s.cpu = None if cpu is None else max(0.0, min(100.0, cpu))
-            perf = self.pdh.value("perf")
-            if perf and self.base_mhz:
-                s.cpu_ghz = self.base_mhz * perf / 100 / 1000
-            idle = self.pdh.value("disk_idle")
-            s.disk_active = None if idle is None else max(0.0, min(100.0, 100.0 - idle))
-            s.disk_read = self.pdh.value("disk_read")
-            s.disk_write = self.pdh.value("disk_write")
-            procs = self.pdh.value("procs")
-            s.processes = int(procs) if procs is not None else None
+            if self.linux is not None:
+                self.linux.fill(s)
+                s.gpus = self._nvidia()
+                self._primed = time.monotonic()
+            else:
+                cpu = self.pdh.value("cpu")
+                s.cpu = None if cpu is None else max(0.0, min(100.0, cpu))
+                perf = self.pdh.value("perf")
+                if perf and self.base_mhz:
+                    s.cpu_ghz = self.base_mhz * perf / 100 / 1000
+                idle = self.pdh.value("disk_idle")
+                s.disk_active = None if idle is None else max(0.0, min(100.0, 100.0 - idle))
+                s.disk_read = self.pdh.value("disk_read")
+                s.disk_write = self.pdh.value("disk_write")
+                procs = self.pdh.value("procs")
+                s.processes = int(procs) if procs is not None else None
 
-            rx, tx = self.pdh.values("net_rx"), self.pdh.values("net_tx")
-            real = [n for n in set(rx) | set(tx) if not _VIRTUAL_NIC.search(n)]
-            if real:
-                s.net_rx = sum(rx.get(n, 0.0) for n in real)
-                s.net_tx = sum(tx.get(n, 0.0) for n in real)
-                busiest = max(real, key=lambda n: rx.get(n, 0.0) + tx.get(n, 0.0))
-                wifi = [n for n in real if _WIFI_NIC.search(n)]
-                s.net_kind = "Wi-Fi" if wifi else "Ethernet"
-                s.net_name = (wifi[0] if wifi else busiest).replace("[", "(").replace("]", ")")
+                rx, tx = self.pdh.values("net_rx"), self.pdh.values("net_tx")
+                real = [n for n in set(rx) | set(tx) if not _VIRTUAL_NIC.search(n)]
+                if real:
+                    s.net_rx = sum(rx.get(n, 0.0) for n in real)
+                    s.net_tx = sum(tx.get(n, 0.0) for n in real)
+                    busiest = max(real, key=lambda n: rx.get(n, 0.0) + tx.get(n, 0.0))
+                    wifi = [n for n in real if _WIFI_NIC.search(n)]
+                    s.net_kind = "Wi-Fi" if wifi else "Ethernet"
+                    s.net_name = (wifi[0] if wifi else busiest).replace("[", "(").replace("]", ")")
 
-            s.gpus = self._nvidia()
-            if not s.gpus:
-                engines = self.pdh.values("gpu")
-                per_adapter: dict[str, float] = {}
-                for name, v in engines.items():
-                    m = re.search(r"luid_0x[0-9a-f]+_0x[0-9a-f]+_phys_\d+", name, re.I)
-                    key = m.group(0) if m else "gpu"
-                    per_adapter[key] = per_adapter.get(key, 0.0) + v
-                if per_adapter or self.gpu_registry_names:
-                    util = max(per_adapter.values()) if per_adapter else None
-                    s.gpus = [GpuInfo(self.gpu_registry_names[0] if self.gpu_registry_names else "GPU",
-                                      None if util is None else min(100.0, util))]
-            self._primed = time.monotonic()
+                s.gpus = self._nvidia()
+                if not s.gpus:
+                    engines = self.pdh.values("gpu")
+                    per_adapter: dict[str, float] = {}
+                    for name, v in engines.items():
+                        m = re.search(r"luid_0x[0-9a-f]+_0x[0-9a-f]+_phys_\d+", name, re.I)
+                        key = m.group(0) if m else "gpu"
+                        per_adapter[key] = per_adapter.get(key, 0.0) + v
+                    if per_adapter or self.gpu_registry_names:
+                        util = max(per_adapter.values()) if per_adapter else None
+                        s.gpus = [GpuInfo(self.gpu_registry_names[0] if self.gpu_registry_names else "GPU",
+                                          None if util is None else min(100.0, util))]
+                self._primed = time.monotonic()
 
         if sys.platform == "win32":
             m = _MEMSTATUS()
@@ -339,7 +350,8 @@ class SystemSampler:
             k32.GetTickCount64.restype = ctypes.c_ulonglong
             s.uptime = k32.GetTickCount64() / 1000.0
         try:
-            du = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+            root = os.environ.get("SystemDrive", "C:") + "\\" if sys.platform == "win32" else "/"
+            du = shutil.disk_usage(root)
             s.disk_total, s.disk_free = du.total, du.free
         except OSError:
             pass

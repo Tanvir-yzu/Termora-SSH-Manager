@@ -187,9 +187,18 @@ class TerminalPage(Page):
         v.addSpacing(6)
         grid = QHBoxLayout()
         grid.setSpacing(12)
-        cards = [("terminal", "PowerShell", "Windows PowerShell", "Ctrl+Shift+2", lambda: self.open_local("powershell")),
-                 ("terminal", "Command Prompt", "cmd.exe", "Ctrl+Shift+1", lambda: self.open_local("cmd")),
-                 ("server", "SSH to a server", "Pick from your servers", "", self._open_server_menu)]
+        import sys
+        if sys.platform == "win32":
+            cards = [("terminal", "PowerShell", "Windows PowerShell", "Ctrl+Shift+2",
+                      lambda: self.open_local("powershell")),
+                     ("terminal", "Command Prompt", "cmd.exe", "Ctrl+Shift+1", lambda: self.open_local("cmd"))]
+        else:
+            from pathlib import Path
+
+            from app.terminal.profiles import LOCAL_TITLES, local_executable
+            cards = [("terminal", LOCAL_TITLES["cmd"], Path(local_executable("cmd") or "sh").name, "Ctrl+Shift+1",
+                      lambda: self.open_local("cmd"))]
+        cards.append(("server", "SSH to a server", "Pick from your servers", "", self._open_server_menu))
         if any(p.kind == "pwsh" for p in available_local_profiles()):
             cards.insert(1, ("terminal", "PowerShell 7", "pwsh.exe", "Ctrl+Shift+3", lambda: self.open_local("pwsh")))
         self._start_cards = []
@@ -216,8 +225,9 @@ class TerminalPage(Page):
             grid.addWidget(card)
         v.addLayout(grid)
         v.addSpacing(8)
-        tip = label("Tip: type <b>termora</b> in File Explorer's address bar to open a terminal in that folder · "
-                    "Alt+Shift+D splits a pane · Ctrl+Shift+A opens the AI assistant", "subtle")
+        explorer_tip = ("Tip: type <b>termora</b> in File Explorer's address bar to open a terminal in that folder · "
+                        if sys.platform == "win32" else "Tip: ")
+        tip = label(explorer_tip + "Alt+Shift+D splits a pane · Ctrl+Shift+A opens the AI assistant", "subtle")
         tip.setAlignment(Qt.AlignCenter)
         v.addWidget(tip)
         return w

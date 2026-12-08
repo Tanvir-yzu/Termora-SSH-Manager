@@ -1,8 +1,12 @@
 # PyInstaller spec: builds dist/Termora/ with two executables sharing one runtime.
-#   Termora.exe          - the windowed application (Termora SSH Manager)
-#   termora-askpass.exe  - tiny console helper used as SSH_ASKPASS (reads Windows Credential Manager)
-# Build with:  scripts\build.ps1   (or: pyinstaller --noconfirm Termora.spec)
+#   Termora(.exe)          - the windowed application (Termora SSH Manager)
+#   termora-askpass(.exe)  - tiny console helper used as SSH_ASKPASS (reads the system credential store)
+# Build with:  scripts\build.ps1 (Windows) or scripts/build_linux.sh (Linux)
+#              (or: pyinstaller --noconfirm Termora.spec)
+import sys
 from pathlib import Path
+
+WINDOWS = sys.platform == "win32"
 
 root = Path(SPECPATH)
 excludes = [
@@ -13,43 +17,51 @@ excludes = [
     "scipy", "IPython",
 ]
 
-import winpty
+if WINDOWS:
+    import winpty
 
-# pywinpty's ConPTY (conpty.dll) needs its console host OpenConsole.exe next to it, and the
-# legacy backend needs winpty-agent.exe. PyInstaller only collects the DLLs automatically;
-# without these executables every PTY child is killed at start (exit 0xC000013A).
-winpty_dir = Path(winpty.__file__).parent
-winpty_helpers = [(str(winpty_dir / exe), "winpty") for exe in ("OpenConsole.exe", "winpty-agent.exe")
-                  if (winpty_dir / exe).is_file()]
-assert len(winpty_helpers) == 2, f"pywinpty helper executables missing in {winpty_dir}"
+    # pywinpty's ConPTY (conpty.dll) needs its console host OpenConsole.exe next to it, and the
+    # legacy backend needs winpty-agent.exe. PyInstaller only collects the DLLs automatically;
+    # without these executables every PTY child is killed at start (exit 0xC000013A).
+    winpty_dir = Path(winpty.__file__).parent
+    pty_binaries = [(str(winpty_dir / exe), "winpty") for exe in ("OpenConsole.exe", "winpty-agent.exe")
+                    if (winpty_dir / exe).is_file()]
+    assert len(pty_binaries) == 2, f"pywinpty helper executables missing in {winpty_dir}"
+    pty_imports = ["winpty"]
+    keyring_imports = ["keyring.backends.Windows"]
+else:
+    pty_binaries = []
+    pty_imports = ["ptyprocess"]
+    keyring_imports = ["keyring.backends.SecretService", "keyring.backends.kwallet", "keyring.backends.libsecret"]
 
 app_a = Analysis(
     [str(root / "main.py")],
     pathex=[str(root)],
-    binaries=winpty_helpers,
+    binaries=pty_binaries,
     datas=[(str(root / "resources"), "resources")],
-    hiddenimports=["keyring.backends.Windows", "winpty"],
+    hiddenimports=keyring_imports + pty_imports,
     excludes=excludes,
     noarchive=False,
 )
 askpass_a = Analysis(
     [str(root / "askpass_main.py")],
     pathex=[str(root)],
-    hiddenimports=["keyring.backends.Windows"],
-    excludes=excludes + ["PySide6", "shiboken6", "numpy", "pyqtgraph", "pyte", "winpty"],
+    hiddenimports=keyring_imports,
+    excludes=excludes + ["PySide6", "shiboken6", "numpy", "pyqtgraph", "pyte", "winpty", "ptyprocess"],
 )
 
 app_pyz = PYZ(app_a.pure)
 askpass_pyz = PYZ(askpass_a.pure)
 
+windows_only = ({"icon": str(root / "resources" / "icons" / "app.ico"),
+                 "version": str(root / "scripts" / "version_info.txt")} if WINDOWS else {})
 app_exe = EXE(
     app_pyz, app_a.scripts, [], exclude_binaries=True, name="Termora",
-    console=False, icon=str(root / "resources" / "icons" / "app.ico"),
-    version=str(root / "scripts" / "version_info.txt"), upx=False,
+    console=False, upx=False, **windows_only,
 )
 askpass_exe = EXE(
     askpass_pyz, askpass_a.scripts, [], exclude_binaries=True, name="termora-askpass",
-    console=True, icon=str(root / "resources" / "icons" / "app.ico"), upx=False,
+    console=True, upx=False, **({"icon": windows_only["icon"]} if WINDOWS else {}),
 )
 
 coll = COLLECT(

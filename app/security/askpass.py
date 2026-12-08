@@ -65,14 +65,21 @@ def helper_command() -> Path:
         exe = app_base_dir() / ASKPASS_EXE
         if exe.is_file():
             return exe
-    wrapper = runtime_dir() / "termora-askpass.cmd"
     python = Path(sys.executable)
-    if python.name.lower() == "pythonw.exe":
-        python = python.with_name("python.exe")
     script = Path(__file__).resolve()
-    content = f'@"{python}" -I "{script}" %*\r\n'
+    if sys.platform == "win32":
+        wrapper = runtime_dir() / "termora-askpass.cmd"
+        if python.name.lower() == "pythonw.exe":
+            python = python.with_name("python.exe")
+        content = f'@"{python}" -I "{script}" %*\r\n'
+    else:
+        import shlex
+        wrapper = runtime_dir() / "termora-askpass.sh"
+        content = f"#!/bin/sh\nexec {shlex.quote(str(python))} -I {shlex.quote(str(script))} \"$@\"\n"
     if not wrapper.exists() or wrapper.read_text(encoding="utf-8", errors="replace") != content:
         wrapper.write_text(content, encoding="utf-8")
+    if sys.platform != "win32":
+        os.chmod(wrapper, 0o700)    # ssh executes it directly; only this user may read or run it
     return wrapper
 
 

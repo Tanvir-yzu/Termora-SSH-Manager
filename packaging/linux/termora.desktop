@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Termora
+GenericName=SSH Manager
+Comment=Your Servers. One Terminal.
+Exec=Termora %F
+Icon=termora
+Terminal=false
+Categories=Network;RemoteAccess;System;TerminalEmulator;
+Keywords=ssh;sftp;terminal;server;tunnel;
+StartupWMClass=Termora

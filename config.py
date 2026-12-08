@@ -4,7 +4,8 @@ Data directory resolution order:
 1. ``OSM_DATA_DIR`` environment variable (used by tests / advanced users)
 2. Portable mode: a file named ``portable.flag`` next to the executable
    (or next to ``main.py`` when running from source) -> ``<app>/data``
-3. ``%LOCALAPPDATA%\\Termora`` (data from the former ``%LOCALAPPDATA%\\OpenSSHManager`` folder is
+3. Linux: ``$XDG_DATA_HOME/termora`` (normally ``~/.local/share/termora``)
+4. Windows: ``%LOCALAPPDATA%\\Termora`` (data from the former ``%LOCALAPPDATA%\\OpenSSHManager`` folder is
    copied there automatically on first start; the old folder is left untouched as a backup)
 """
 from __future__ import annotations
@@ -18,8 +19,9 @@ APP_FULL_NAME = "Termora SSH Manager"
 APP_WINDOW_TITLE = "Termora — Server Management"
 APP_TAGLINE = "Your Servers. One Terminal."
 APP_ID = "Termora"
-APP_EXE = "Termora.exe"
-ASKPASS_EXE = "termora-askpass.exe"
+IS_WINDOWS = sys.platform == "win32"
+APP_EXE = "Termora.exe" if IS_WINDOWS else "Termora"
+ASKPASS_EXE = "termora-askpass.exe" if IS_WINDOWS else "termora-askpass"
 APP_VERSION = "1.0.0"
 APP_ORG = "Termora"
 APP_DESCRIPTION = ("Termora SSH Manager — SSH terminals, SFTP, keys, monitoring, local CMD/PowerShell and an AI "
@@ -59,6 +61,9 @@ def data_dir() -> Path:
         path = Path(override)
     elif is_portable():
         path = app_base_dir() / "data"
+    elif not IS_WINDOWS:
+        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        path = Path(base) / APP_ID.lower()
     else:
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         path = _migrate_legacy_dir(Path(base) / LEGACY_APP_ID, Path(base) / APP_ID)

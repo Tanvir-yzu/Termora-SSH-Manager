@@ -1,11 +1,15 @@
 # Runtime dependencies (tested with Python 3.12.7 on Windows 11, 2026-12-07)
 PySide6==6.12.1
-pywinpty==3.1.2
 pyte==0.8.2
 wcwidth==0.9.6
 keyring==25.7.0
-pywin32-ctypes==0.2.3
 pyqtgraph==0.14.0
 numpy==2.5.5
+# Terminal engine: ConPTY on Windows, the classic Unix pty everywhere else (same API).
+pywinpty==3.1.2; sys_platform == "win32"
+pywin32-ctypes==0.2.3; sys_platform == "win32"
+ptyprocess==0.7.0; sys_platform != "win32"
+# Linux: keyring stores secrets in the desktop keyring (GNOME Keyring / KWallet) through
+# SecretStorage, which keyring installs automatically on Linux.
 # AI providers use only the standard library (urllib + ssl) for HTTP and the existing keyring
-# package for Windows Credential Manager; no provider SDKs are required.
+# package for the system credential store; no provider SDKs are required.

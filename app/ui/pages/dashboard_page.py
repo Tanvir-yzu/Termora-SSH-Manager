@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import getpass
+import sys
 from datetime import datetime
 
 from PySide6.QtCore import QSize, Qt, QTimer
@@ -175,7 +176,8 @@ class DashboardPage(Page):
         self.v.addLayout(self._section("Quick actions", "Start something in one click"))
         actions = ResponsiveGrid(min_width=170, spacing=14)
         actions.set_widgets([
-            ActionTile("terminal", "Command Prompt", "Local CMD terminal", "accent", lambda: self._open_local("cmd")),
+            ActionTile("terminal", *(("Command Prompt", "Local CMD terminal") if sys.platform == "win32"
+                                     else ("Terminal", "Local shell")), "accent", lambda: self._open_local("cmd")),
             ActionTile("braces", "PowerShell", "Local PowerShell terminal", "sky",
                        lambda: self._open_local("powershell")),
             ActionTile("folder", "SFTP files", "Browse and transfer server files", "warning", lambda: nav("sftp")),
@@ -278,7 +280,8 @@ class DashboardPage(Page):
         self.pc_mem.set("—" if mp is None else f"{mp:.0f}%",
                         f"{s.mem_used / gib:.1f} / {s.mem_total / gib:.1f} GB in use" if s.mem_total else "")
         self.pc_mem.chart.push(mp)
-        free = f"C: {s.disk_free / gib:.0f} GB free of {s.disk_total / gib:.0f} GB" if s.disk_total else ""
+        drive = "C:" if sys.platform == "win32" else "/"
+        free = f"{drive} {s.disk_free / gib:.0f} GB free of {s.disk_total / gib:.0f} GB" if s.disk_total else ""
         self.pc_disk.set("—" if s.disk_active is None else f"{s.disk_active:.0f}%",
                          f"Read {fmt_bytes_rate(s.disk_read)} · Write {fmt_bytes_rate(s.disk_write)}\n{free}",
                          "active")
@@ -358,8 +361,11 @@ class DashboardPage(Page):
                             + ("on internet" if public else "on" if sharing else "off"))
 
         if not self.ctx.openssh.available:
-            self.banner_text.setText("<b>OpenSSH Client not found.</b> Install the Windows optional feature "
-                                     "“OpenSSH Client” or configure a custom OpenSSH folder in Settings.")
+            import sys
+            how = ("Install the Windows optional feature “OpenSSH Client”" if sys.platform == "win32"
+                   else "Install the <code>openssh-client</code> package")
+            self.banner_text.setText(f"<b>OpenSSH Client not found.</b> {how} or configure a custom OpenSSH folder "
+                                     "in Settings.")
             self.banner.show()
         else:
             self.banner.hide()

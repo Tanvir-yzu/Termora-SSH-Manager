@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import queue
 import subprocess
+import sys
 import threading
 import time
 
@@ -43,7 +44,7 @@ class PtySession(QObject):
         return self._proc is not None and self._proc.isalive()
 
     def start(self, args: list[str], env: dict[str, str], cols: int, rows: int, cwd: str | None = None) -> None:
-        from winpty import PtyProcess
+        from app.terminal.ptyproc import PtyProcess
 
         if self.running:
             raise RuntimeError("session already running")
@@ -53,7 +54,7 @@ class PtySession(QObject):
         self._proc = proc
         self.pid = getattr(proc, "pid", None)
         self.in_job = (self._job or session_job()).assign(self.pid)
-        if not self.in_job:
+        if not self.in_job and sys.platform == "win32":   # Linux: the pty hangs up the shell on exit instead
             log.warning("Terminal process %s could not be added to the cleanup job", self.pid)
         self._writes = queue.Queue()
         self._reader_thread = threading.Thread(target=self._reader, args=(proc,), daemon=True, name="pty-reader")

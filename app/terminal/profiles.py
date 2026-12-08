@@ -5,6 +5,9 @@
 * ``pwsh``       – PowerShell 7+, only offered when installed
 * ``ssh``        – a saved server, through native OpenSSH (built by ``SSHCommandBuilder``)
 
+On Linux the ``cmd`` kind is the user's login shell (``$SHELL``, usually bash), so every "new terminal"
+action works unchanged; ``powershell`` does not exist there and ``pwsh`` is offered when installed.
+
 Local shells get a *clean* copy of the user's environment: the variables this application sets for
 its own SSH password helper (``SSH_ASKPASS*``, ``OSM_*``) are removed, so local and remote sessions
 are isolated and a local shell can never read a saved server password through them.
@@ -13,12 +16,15 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 LOCAL_KINDS = ("cmd", "powershell", "pwsh")
 _PRIVATE_ENV_PREFIXES = ("OSM_", "SSH_ASKPASS", "PYINSTALLER_", "_MEIPASS", "_PYI_")
-_PRIVATE_ENV = {"DISPLAY", "PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"}
+_PRIVATE_ENV = {"PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"}
+if sys.platform == "win32":
+    _PRIVATE_ENV.add("DISPLAY")   # on Linux a local shell needs it to start windowed programs
 
 
 @dataclass(frozen=True)
@@ -38,7 +44,24 @@ class TerminalProfile:
         return self.server_id if self.kind == "ssh" and self.server_id else f"local:{self.kind}"
 
 
-LOCAL_TITLES = {"cmd": "CMD", "powershell": "PowerShell", "pwsh": "PowerShell 7"}
+IS_WINDOWS = sys.platform == "win32"
+
+
+def _posix_shell() -> str | None:
+    for cand in (os.environ.get("SHELL", ""), "/bin/bash", "/bin/sh"):
+        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _shell_title() -> str:
+    if IS_WINDOWS:
+        return "CMD"
+    name = Path(_posix_shell() or "sh").name
+    return {"bash": "Bash", "zsh": "Zsh", "fish": "Fish", "sh": "Shell"}.get(name, name.capitalize() or "Terminal")
+
+
+LOCAL_TITLES = {"cmd": _shell_title(), "powershell": "PowerShell", "pwsh": "PowerShell 7"}
 
 
 def _system32() -> Path:
@@ -46,6 +69,14 @@ def _system32() -> Path:
 
 
 def local_executable(kind: str) -> str | None:
+    if not IS_WINDOWS:
+        if kind == "cmd":
+            return _posix_shell()
+        if kind == "pwsh":
+            return shutil.which("pwsh")
+        if kind == "powershell":
+            return None
+        raise ValueError(f"not a local terminal kind: {kind}")
     if kind == "cmd":
         exe = os.environ.get("ComSpec") or str(_system32() / "cmd.exe")
         return exe if Path(exe).is_file() else None
@@ -73,6 +104,8 @@ def local_command(kind: str) -> list[str]:
         raise FileNotFoundError(f"{LOCAL_TITLES.get(kind, kind)} is not installed on this computer.")
     if kind in ("powershell", "pwsh"):
         return [exe, "-NoLogo"]
+    if not IS_WINDOWS:
+        return [exe, "-l"]      # a login shell reads ~/.profile, like a desktop terminal does
     return [exe]
 
 
@@ -82,6 +115,8 @@ def local_environment(base: dict[str, str] | None = None) -> dict[str, str]:
         if key.upper().startswith(_PRIVATE_ENV_PREFIXES) or key.upper() in _PRIVATE_ENV:
             env.pop(key)
     env.setdefault("TERM_PROGRAM", "Termora")
+    if not IS_WINDOWS:
+        env["TERM"] = "xterm-256color"
     return env
 
 

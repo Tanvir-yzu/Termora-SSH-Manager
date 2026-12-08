@@ -568,19 +568,28 @@ class SftpPage(Page):
         return box
 
     def _terminal_button(self) -> QToolButton:
-        from app.terminal.profiles import available_local_profiles
+        from app.terminal.profiles import LOCAL_TITLES, available_local_profiles
         from app.ui.components.widgets import set_icon
+
+        def prof_title(kind: str) -> str:
+            return LOCAL_TITLES.get(kind, kind)
         b = QToolButton()
         b.setText(" CMD")
         b.setProperty("variant", "ghost")
         b.setCursor(Qt.PointingHandCursor)
         b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         set_icon(b, "terminal", "accent")
-        b.setToolTip("Open Command Prompt in this folder (arrow: PowerShell)")
+        import sys
+        if sys.platform == "win32":
+            b.setToolTip("Open Command Prompt in this folder (arrow: PowerShell)")
+        else:
+            b.setText(" Terminal")
+            b.setToolTip("Open a terminal in this folder")
         b.setPopupMode(QToolButton.MenuButtonPopup)
         b.clicked.connect(lambda _=False: self.open_terminal_here("cmd"))
         menu = QMenu(b)
-        names = {"cmd": "Command Prompt here", "powershell": "Windows PowerShell here", "pwsh": "PowerShell 7 here"}
+        names = {"cmd": "Command Prompt here" if sys.platform == "win32" else f"{prof_title('cmd')} here",
+                 "powershell": "Windows PowerShell here", "pwsh": "PowerShell 7 here"}
         for prof in available_local_profiles():
             if prof.kind in names:
                 menu.addAction(names[prof.kind], lambda k=prof.kind: self.open_terminal_here(k))
