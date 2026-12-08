@@ -19,6 +19,18 @@ REQUIRED = ("ssh", "sftp", "ssh-keygen")
 
 EXE_SUFFIX = ".exe" if sys.platform == "win32" else ""
 
+
+def option_path(path: str | os.PathLike) -> str:
+    """A file path for an ``-o Name=value`` option, quoted for ssh's option parser.
+
+    ssh splits unquoted option values on whitespace (``UserKnownHostsFile`` even accepts a list), so
+    ``C:\\Users\\John Smith\\known_hosts`` would become two files and host-key checks would fail.
+    """
+    s = str(path)
+    if '"' in s or "\n" in s or "\r" in s:
+        raise ValueError(f"Unsupported character in file path: {s!r}")
+    return f'"{s}"'
+
 WINDOWS_INSTALL_GUIDANCE = (
     "The Windows OpenSSH Client was not found.\n\n"
     "Install it from Settings > System > Optional features > Add a feature > \"OpenSSH Client\",\n"

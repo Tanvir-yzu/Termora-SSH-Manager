@@ -1,115 +1,208 @@
+<div align="center">
+
+<img src="resources/brand/termora_logo.png" alt="Termora logo" width="128">
+
 # Termora SSH Manager
 
-**Your Servers. One Terminal.**
+### Your Servers. One Terminal.
 
-> Termora was formerly called “OpenSSH Manager”. Installing Termora upgrades it in place: servers, snippets, history, settings and AI providers are copied from `%LOCALAPPDATA%\OpenSSHManager` to `%LOCALAPPDATA%\Termora` on first start (the old folder is kept as a backup), and saved passwords and API keys keep working.
+A fast, secure desktop SSH manager built on the **native OpenSSH client**.<br>
+Terminals, SFTP, port forwarding, monitoring, LAN sharing and an optional AI assistant, all in one window.
 
-A Windows 10/11 desktop application for managing SSH servers. It uses the **native Windows OpenSSH
-client** (`ssh.exe`, `sftp.exe`, `ssh-keygen.exe`, `ssh-add.exe`, `ssh-keyscan.exe`) as its SSH engine
-and is built with Python 3.12 and PySide6.
+[![Build Linux](https://github.com/Tanvir-yzu/Termora-SSH-Manager/actions/workflows/build-linux.yml/badge.svg)](https://github.com/Tanvir-yzu/Termora-SSH-Manager/actions/workflows/build-linux.yml)
+[![Latest release](https://img.shields.io/github/v/release/Tanvir-yzu/Termora-SSH-Manager?color=6366f1&label=release)](https://github.com/Tanvir-yzu/Termora-SSH-Manager/releases/latest)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?logo=qt&logoColor=white)
 
+[**Download**](#-download) · [**Features**](#-features) · [**Screenshots**](#-screenshots) · [**Security**](#-security) · [**Build from source**](#-build-from-source)
 
-| Module                | What it does                                                                                                                                                                                                                                                        |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Dashboard**         | Saved / online / offline server counts, active sessions, per-server status with latency and CPU/RAM/disk, quick connect, recent connections and activity                                                                                                            |
-| **Server Manager**    | Add, edit, duplicate and delete server profiles. Supports groups, favourites, search, connection tests and host-key verification. Authentication by key, agent or password; per-server timeout, keep-alive and custom OpenSSH options **Set up key login** (one click): creates an Ed25519 key, adds the public key to the server's `authorized_keys` using the current login, checks that key login works, then switches the server to it and can delete the saved password |
-| **AI Assistant**      | Optional AI Chat, Debugger (Python/Django/Node.js/Rust/systemd/Nginx/database errors) and Agent (plan → approve → verify) through one provider-independent service. Providers: OpenAI, Anthropic Claude, Google Gemini, DeepSeek, OpenRouter, Ollama and custom OpenAI-compatible endpoints, managed in **Settings → AI Providers** (several configurations, default + optional announced fallback, model discovery, real connection tests, usage and cost statistics). API keys live only in Windows Credential Manager. AI-suggested commands never run without per-command approval. See [docs/AI_PROVIDER_GUIDE.md](docs/AI_PROVIDER_GUIDE.md) |
-| **Terminal**          | One built-in terminal for **CMD**, **Windows PowerShell**, **PowerShell 7** (if installed) and **SSH** to your servers. Every session runs in Windows ConPTY and is drawn by the same VT renderer: tabs, **split panes**, 256-colour and true colour, UTF-8, scrollback, alternate screen (vim/htop/less), copy/paste, bracketed paste, resizing, restart and stop. Shells and the console programs they run are put in a Windows Job Object, so none survive the app, even after a crash. Windowed apps you start from a terminal (`code .`, `start chrome`, an image viewer …) are left outside it and keep running after Termora closes. Also includes a **Snippets** panel (Ctrl+Shift+S) and **command suggestions** while you type, kept per server and per local shell. **Themes** (palette button): 15 terminal colour schemes — OpenSSH Dark/Light, Flexoki, Kanagawa Wave/Dragon/Lotus, Hacker Blue/Green/Red, Everforest, Night Owl, Light Owl, Aura — or Auto to follow the app theme |
-| **SFTP File Manager** | Two panes (this PC and the remote server). Browse, upload, download, drag & drop, rename, delete (recursive), mkdir and chmod. The transfer queue shows progress and can cancel transfers **Edit and save back**: a server file opened by double-click is watched, and every save is uploaded to the same path. If the file changed on the server meanwhile, you are asked first; the *Editing* button lists synced files and stops syncing |
-| **Port Forwarding**   | SSH tunnels (`ssh -N -L`): *local port → server → remote host:port*, with Start/Stop buttons, presets (PostgreSQL, MySQL, Redis, MongoDB, web/admin panels), auto-start, and an option to let other devices on your network use the tunnel. Tunnels use the server's normal login and host-key checks and stop when Termora closes |
-| **LAN Share**         | Share files **and whole folders** with phones, tablets and other PCs on the same Wi-Fi (folders open like a file browser with photo thumbnails, and any folder can be downloaded as one ZIP): they scan a QR code (or open the link) and stream or download in the browser — videos play with seeking, no app needed. Devices can also **send files to this PC** (saved in `Downloads\Termora Received`, never overwriting). Secret link per session, only the files you add are reachable, and nothing is served until you click *Start sharing*. Also available from the SFTP local pane (right-click → *Share on my network*). **Share over the internet** (ngrok-style): with ngrok, cloudflared or LocalXpose set up (Settings → Internet Sharing has a step-by-step guide), one click gives an https link + QR that works from anywhere; confirmation before every start, auto-stop timer (1 h default), and internet visitors can't send files unless you allow it |
-| **SSH Key Manager**   | Generate Ed25519 / RSA-4096 keys, import, export, copy and view public keys, show fingerprints, add/remove keys in ssh-agent, assign keys to servers                                                                                                                |
-| **Monitoring**        | Read-only collection of CPU, RAM, swap, disk, network rate, load, uptime, SSH availability and latency at 5/10/30/60 s intervals. History is stored and charted                                                                                                     |
-| **History**           | Connection history and an audit log of actions, with filters and CSV export                                                                                                                                                                                         |
-| **Settings**          | Theme (dark/light), OpenSSH location, host-key policy, known_hosts, defaults, retention, terminal font, and database backup/restore                                                                                                                                 |
+<br>
 
+<img src="docs/screenshots/dashboard.png" alt="Termora dashboard" width="900">
 
-### Open Termora from File Explorer
+</div>
 
-* Type **`termora`** in File Explorer's address bar (or in Run, Win+R) — a **CMD terminal opens in that folder**.
-  If Termora is already running it opens as a new tab there.
-* Right-click a folder (or empty space in a folder) → **Open in Termora** (Windows 11: *Show more options*).
-* Command line: `Termora.exe [--cmd | --powershell | --pwsh] [--dir <folder> | <folder>]`, `--no-terminal`.
-* Settings → General → Terminal: choose the shell (default CMD) and turn both Explorer features on or off.
-  The installer enables them (per user, no administrator rights).
+---
 
-### Terminal shortcuts
+## ✨ Why Termora?
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🔐 Secure by default
+Strict host-key checking, passwords only in the OS credential store, no `shell=True`, and AI commands that never run without your approval.
+
+</td>
+<td width="33%" valign="top">
+
+### ⚡ Native OpenSSH
+No bundled SSH library. Termora drives the real `ssh`, `sftp`, `ssh-keygen` and `ssh-add` already on your system, so your config, keys and agent just work.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧭 Everything in one place
+Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phone-friendly file sharing, without juggling five tools.
+
+</td>
+</tr>
+</table>
+
+## 🚀 Features
+
+| | Module | Highlights |
+|:-:|---|---|
+| 📊 | **Dashboard** | Online/offline servers at a glance, open sessions, live CPU / memory / disk / network / GPU of this PC, quick actions |
+| 🖥️ | **Server Manager** | Groups, favourites, search, connection tests, host-key verification. Key, agent or password login. **One-click key login setup**: creates an Ed25519 key, installs it, verifies it and switches the server over |
+| 💻 | **Terminal** | Tabs and **split panes** for SSH, CMD, PowerShell, PowerShell 7 or your Linux login shell. True colour, UTF-8, vim/htop, bracketed paste, snippets, command suggestions and 15 colour themes |
+| 📁 | **SFTP File Manager** | This PC and the server side by side. Drag & drop, transfer queue with cancel, chmod, recursive delete, and **edit-and-save-back** for remote files |
+| 🔗 | **Port Forwarding** | `ssh -L` tunnels with presets for PostgreSQL, MySQL, Redis, MongoDB and admin panels. Auto-start, and they stop when Termora closes |
+| 📱 | **LAN Share** | Share files and folders with any phone on your Wi-Fi via QR code. No app needed. Optional **internet sharing** via ngrok, cloudflared or LocalXpose |
+| 🔑 | **SSH Keys** | Generate Ed25519 / RSA-4096, import, export, fingerprints, ssh-agent add/remove |
+| 📈 | **Monitoring** | Read-only CPU, RAM, swap, disk, network, load, uptime and latency at 5–60 s intervals, stored and charted |
+| ✨ | **AI Assistant** | Optional chat, error debugger and plan → approve → verify agent. OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama or any OpenAI-compatible endpoint |
+| 🕘 | **History** | Connection history and audit log with filters and CSV export |
+
+## 📸 Screenshots
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/terminal.png" alt="Split-pane terminal"><p align="center"><b>Terminal</b>: tabs and split panes</p></td>
+<td width="50%"><img src="docs/screenshots/sftp.png" alt="SFTP file manager"><p align="center"><b>SFTP</b>: local and remote side by side</p></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/servers.png" alt="Server manager"><p align="center"><b>Server Manager</b>: groups, favourites, status</p></td>
+<td width="50%"><img src="docs/screenshots/monitoring.png" alt="Server monitoring"><p align="center"><b>Monitoring</b>: live read-only metrics</p></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/lan_share.png" alt="LAN Share"><p align="center"><b>LAN Share</b>: send files to your phone by QR</p></td>
+<td width="50%"><img src="docs/screenshots/dashboard_light.png" alt="Light theme"><p align="center"><b>Light theme</b>: or follow your system</p></td>
+</tr>
+</table>
+
+<details>
+<summary><b>🌗 Dark vs light terminal</b></summary>
+<br>
+
+| Dark | Light |
+|:-:|:-:|
+| <img src="docs/screenshots/terminal.png" alt="Dark terminal"> | <img src="docs/screenshots/terminal_light.png" alt="Light terminal"> |
+
+</details>
+
+## 📦 Download
+
+Get the latest build from **[Releases](https://github.com/Tanvir-yzu/Termora-SSH-Manager/releases/latest)**.
+
+| Platform | File | How to run |
+|---|---|---|
+| **Windows 10 / 11** (64-bit) | `Termora-Setup-<version>.exe` | Run the installer. No admin rights needed, and it upgrades in place |
+| **Linux** x86_64 (glibc 2.35+) | `Termora-<version>-x86_64.AppImage` | `chmod +x Termora-*.AppImage && ./Termora-*.AppImage` |
+| **Linux** (plain folder) | `Termora-<version>-linux-x86_64.tar.gz` | Unpack, then run `Termora/Termora` |
+
+**Requirements:** the OpenSSH client (built into Windows 10 1809+ and 11, or `sudo apt install openssh-client` on Linux). On Linux, saved passwords need a desktop keyring such as GNOME Keyring or KWallet.
+Step-by-step setup is in [docs/INSTALL.md](docs/INSTALL.md).
+
+> [!NOTE]
+> Termora was formerly called **OpenSSH Manager**. Installing Termora upgrades it in place: servers, snippets, history, settings and AI providers are copied over on first start, and saved passwords and API keys keep working.
+
+## 🛡️ Security
+
+- **Secrets stay in the OS vault.** Passwords and API keys live only in Windows Credential Manager or the Linux Secret Service. OpenSSH receives passwords through `SSH_ASKPASS`, never via the command line, environment, files or logs.
+- **Strict host-key checking** is the default. Unknown keys are shown as SHA-256 fingerprints and trusted only after you confirm. A changed key always blocks the connection.
+- **No shell injection.** Every process is started with an argument list, and nothing uses `shell=True`. Hosts, usernames and custom options are validated, and options that run local commands (`ProxyCommand`, `LocalCommand`, …) or disable host-key checks are rejected.
+- **Safe SFTP paths.** File names are quoted for sftp's own parser, so they can't inject commands or expand as globs.
+- **Redacted logs.** Passwords, passphrases and private-key blocks are filtered out of logs, and private-key contents are never shown in the UI.
+- **AI never acts alone.** AI-suggested commands require per-command approval, and the AI never silently switches providers.
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/AI_SECURITY.md](docs/AI_SECURITY.md)
+
+## ⌨️ Terminal shortcuts
+
+<details>
+<summary>Show all shortcuts</summary>
+<br>
 
 | Keys | Action |
 |---|---|
-| Ctrl+Shift+T | New tab with the same shell/server as the current tab |
-| Ctrl+Shift+1 / 2 / 3 | New CMD / Windows PowerShell / PowerShell 7 tab |
-| Alt+Shift+D | Split the current pane (along its longer side) |
-| Alt+Shift+= / Alt+Shift+- | Split right / split down |
-| Alt+Arrow keys | Move focus to the neighbouring pane |
-| Ctrl+Shift+W | Close the current pane |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
-| Ctrl+Shift+R | Restart (local) or reconnect (SSH) the current pane |
-| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
-| Ctrl+Shift+S | Show or hide snippets |
-| Ctrl+Wheel, Ctrl+Shift+= / - | Bigger / smaller text |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | New tab with the same shell/server |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> | New CMD / Windows PowerShell / PowerShell 7 tab |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Split the current pane (along its longer side) |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Split right / split down |
+| <kbd>Alt</kbd>+<kbd>Arrow</kbd> | Move focus to the neighbouring pane |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> | Close the current pane |
+| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous tab |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Restart (local) or reconnect (SSH) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>V</kbd> | Copy / paste |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Show or hide snippets |
+| <kbd>Ctrl</kbd>+<kbd>Wheel</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Bigger / smaller text |
 
-## Quick start (from source)
+</details>
+
+<details>
+<summary><b>🪟 Open Termora from File Explorer (Windows)</b></summary>
+<br>
+
+- Type **`termora`** in File Explorer's address bar (or Win+R) to open a terminal in that folder. If Termora is already running, it opens as a new tab.
+- Right-click a folder → **Open in Termora** (Windows 11: *Show more options*).
+- Command line: `Termora.exe [--cmd | --powershell | --pwsh] [--dir <folder> | <folder>]`, `--no-terminal`.
+- Choose the shell and turn both features on or off in **Settings → General → Terminal**.
+
+</details>
+
+## 🛠️ Build from source
 
 ```powershell
-cd "D:\Programming\OpenSSH Manager"
+# Windows
 py -3.12 -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\venv\Scripts\python.exe main.py
+.\venv\Scripts\python.exe main.py                                          # run
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Zip            # tests → exe → smoke test
 ```
 
-Requirements: Windows 10 1809+ or Windows 11 (64-bit), Python 3.12, and the Windows
-**OpenSSH Client** optional feature, which is installed by default on current Windows builds.
-For setup details see [docs/INSTALL.md](docs/INSTALL.md).
+```bash
+# Linux
+python3.12 -m venv venv && venv/bin/pip install -r requirements-dev.txt
+venv/bin/python main.py                                                    # run
+scripts/build_linux.sh                                                     # tests → AppImage + tar.gz
+```
 
-## Build the Windows executable
+Linux builds are also produced automatically by [GitHub Actions](.github/workflows/build-linux.yml) on every push. Pushing a `v*` tag attaches them to the release.
+
+### 🧪 Tests
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build.ps1          # tests -> build -> smoke test
-powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Zip     # also creates a .zip
+.\venv\Scripts\python.exe -m pytest tests                  # unit + integration
+.\venv\Scripts\python.exe scripts\dev_e2e.py out_dir       # drives the real GUI end-to-end
+.\venv\Scripts\python.exe scripts\make_screenshots.py      # regenerates docs/screenshots
 ```
 
-Output: `dist\Termora\Termora.exe` (plus `termora-askpass.exe`, runtime files and `_internal\resources`).
+The integration tests run the **real OpenSSH binaries** against an in-process SSH server (`tests/integration/fake_sshd.py`), so no VPS is required.
 
-## Tests
+## 🗂️ Data locations
 
-```powershell
-.\venv\Scripts\python.exe -m pytest tests                 # unit + integration (~20 s)
-.\venv\Scripts\python.exe scripts\dev_e2e.py out_dir      # drives the real GUI end-to-end
-```
+| Mode | Location |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Termora\` (`termora.db`, `logs\`, `backups\`, `runtime\`) |
+| Linux | `~/.local/share/termora/` (or `$XDG_DATA_HOME/termora`) |
+| Portable | An empty `portable.flag` next to the executable stores data in `./data/` |
+| Override | Set the `OSM_DATA_DIR` environment variable |
 
-The integration tests run the **real OpenSSH binaries** against a local in-process SSH server
-(`tests/integration/fake_sshd.py`, built on paramiko and used only for tests). No VPS is required.
+## 📚 Documentation
 
-## Security model (summary)
+| Guide | |
+|---|---|
+| [INSTALL.md](docs/INSTALL.md) | Installing on Windows and Linux, first steps |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design and security model |
+| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems and fixes |
+| [AI_PROVIDER_GUIDE.md](docs/AI_PROVIDER_GUIDE.md) | Setting up AI providers |
+| [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Status and known limitations |
 
-- Passwords are stored only in **Windows Credential Manager** (`keyring`). OpenSSH gets them through
-  `SSH_ASKPASS`; the helper answers only client-generated *password* prompts, so the secret never
-  appears in a command line, environment variable, file or log.
-- **Strict host-key checking** is the default. Unknown keys are shown as SHA-256 fingerprints and are
-  trusted only after you confirm. A changed key always blocks the connection.
-- All processes are started with argument lists. Nothing uses `shell=True`. Hostnames, usernames and custom
-  options are validated. Options that run local commands (`ProxyCommand`, `LocalCommand`, …) or turn off
-  host-key verification are rejected.
-- SFTP paths are quoted for sftp's own parser, which matches quoted strings literally, so a file name
-  cannot inject commands or expand as a glob.
-- Logs pass through a redaction filter that removes passwords, passphrases and private-key blocks.
-  Private-key contents are never read into the UI. Destructive actions ask for confirmation.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and
-[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for common problems.
-
-## Data locations
-
-
-| Mode     | Location                                                                                 |
-| ---------- | ------------------------------------------------------------------------------------------ |
-| Default  | `%LOCALAPPDATA%\Termora\` (`termora.db`, `logs\`, `backups\`, `runtime\`) |
-| Portable | Put an empty `portable.flag` file next to `Termora.exe`; data goes to `.\data\`   |
-| Override | Set the `OSM_DATA_DIR` environment variable                                              |
-
-Host keys go to your normal `%USERPROFILE%\.ssh\known_hosts` unless you set a different file in Settings.
-
-## Known limitations
-
-See the "Known limitations" section in [docs/DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md).
+<div align="center">
+<br>
+<img src="resources/brand/termora_logo.png" alt="" width="40"><br>
+<sub>Built with Python, PySide6 and OpenSSH · Made by <a href="https://github.com/Tanvir-yzu">Tanvir-yzu</a></sub>
+</div>

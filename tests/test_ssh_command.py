@@ -89,7 +89,14 @@ def test_strict_mode_setting_and_known_hosts(builder, settings, make_server):
     settings.set("known_hosts_file", "C:/kh/known_hosts")
     a = builder.ssh_exec(make_server(), "x").args
     assert _opt(a, "StrictHostKeyChecking") == ["accept-new"]
-    assert _opt(a, "UserKnownHostsFile") == ["C:/kh/known_hosts"]
+    assert _opt(a, "UserKnownHostsFile") == ['"C:/kh/known_hosts"']
+    # quoted, so a path with spaces stays one file instead of ssh's space-separated list
+    settings.set("known_hosts_file", "C:/Users/John Smith/.ssh/known_hosts")
+    a = builder.ssh_exec(make_server(), "x").args
+    assert _opt(a, "UserKnownHostsFile") == ['"C:/Users/John Smith/.ssh/known_hosts"']
+    settings.set("known_hosts_file", 'C:/bad"name/known_hosts')
+    with pytest.raises(ValidationError):
+        builder.ssh_exec(make_server(), "x")
 
 
 def test_interactive_and_sftp(builder, make_server):

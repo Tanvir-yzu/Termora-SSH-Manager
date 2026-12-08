@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app.core import process
 from app.core.errors import SSHError
-from app.core.openssh import OpenSSHInstallation
+from app.core.openssh import OpenSSHInstallation, option_path
 from app.repositories.repositories import SettingsRepository
 from app.security.validation import validate_host, validate_port
 from config import default_ssh_dir, runtime_dir
@@ -89,7 +89,7 @@ class HostKeyService:
             r = process.run([
                 self.openssh.path("ssh"), "-T", "-p", str(int(port)),
                 "-o", "BatchMode=yes", "-o", f"ConnectTimeout={int(timeout)}",
-                "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={kh}",
+                "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={option_path(kh)}",
                 "-o", "GlobalKnownHostsFile=NUL", "-o", "HashKnownHosts=no", "-o", "UpdateHostKeys=no",
                 "-o", "PreferredAuthentications=keyboard-interactive", "-o", "PubkeyAuthentication=no",
                 "-o", "PasswordAuthentication=no", "-o", "IdentityAgent=none",

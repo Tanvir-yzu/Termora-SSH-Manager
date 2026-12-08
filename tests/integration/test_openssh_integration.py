@@ -121,6 +121,19 @@ def test_key_auth(env, server, make_server, client_key):
     assert res.ok, res.message
 
 
+def test_known_hosts_path_with_spaces(openssh, settings, creds, tmp_path, server, make_server, client_key):
+    """Regression: an unquoted path was split by ssh into two files, so every host-key check failed."""
+    kh = tmp_path / "John Smith" / ".ssh" / "known_hosts"
+    kh.parent.mkdir(parents=True)
+    settings.set("known_hosts_file", str(kh))
+    hostkeys = HostKeyService(openssh, settings)
+    hostkeys.trust(hostkeys.scan("127.0.0.1", server.port))
+    assert hostkeys.is_known("127.0.0.1", server.port)
+    s = _server(make_server, server, auth_method=AuthMethod.KEY, private_key_path=str(client_key))
+    res = SSHService(SSHCommandBuilder(openssh, settings, creds)).test_connection(s)
+    assert res.ok, res.message
+
+
 def test_connection_timeout(env, make_server):
     # A TCP listener that never speaks SSH -> handshake must time out.
     lsock = socket.socket()

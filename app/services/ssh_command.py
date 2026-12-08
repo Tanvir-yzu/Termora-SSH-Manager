@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.errors import CredentialError, ValidationError
-from app.core.openssh import OpenSSHInstallation
+from app.core.openssh import OpenSSHInstallation, option_path
 from app.models.models import AuthMethod, Server
 from app.repositories.repositories import SettingsRepository
 from app.security import askpass
@@ -70,7 +70,10 @@ class SSHCommandBuilder:
         o("StrictHostKeyChecking", self.strict_mode())
         kh = self.known_hosts_file()
         if kh:
-            o("UserKnownHostsFile", kh)
+            try:
+                o("UserKnownHostsFile", option_path(kh))
+            except ValueError as e:
+                raise ValidationError(f"Invalid known_hosts file setting: {e}") from None
         o("UpdateHostKeys", "no")
 
         method = AuthMethod(server.auth_method)
