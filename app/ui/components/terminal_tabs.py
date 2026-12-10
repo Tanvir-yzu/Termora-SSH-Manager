@@ -19,7 +19,7 @@ TAB_COLORS: list[tuple[str, str]] = [
 ]
 COLOR_ROLE = Qt.UserRole + 41
 
-_TYPE_ICON = {"cmd": "terminal", "powershell": "terminal", "pwsh": "terminal", "ssh": "server"}
+_TYPE_ICON = {"cmd": "terminal", "powershell": "terminal", "pwsh": "terminal", "ssh": "server", "adb": "smartphone"}
 _STATE_ROLE = {"connected": "success", "connecting": "warning", "error": "danger",
                "online": "success", "offline": "danger"}
 

@@ -95,10 +95,12 @@ def test_missing_folder_keeps_history(page, folders, tmp_path):
     a, b = folders
     page.local_cd(str(a))
     page.local_cd(str(b))
-    b.joinpath("notes.txt").unlink()
-    b.rmdir()
     page.local_tabs.back()
     assert Path(page.local_dir) == a
+    # Delete b only after leaving it: deleting the folder QFileSystemModel is watching and then
+    # navigating away intermittently hung inside Qt's Windows file watcher (suite-wide hang).
+    b.joinpath("notes.txt").unlink()
+    b.rmdir()
     page.local_tabs.forward()                     # b is gone: stay on a, nothing recorded
     assert Path(page.local_dir) == a
 

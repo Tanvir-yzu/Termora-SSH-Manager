@@ -4,6 +4,7 @@
 * ``powershell`` – Windows PowerShell 5.1 (always present on Windows 10/11)
 * ``pwsh``       – PowerShell 7+, only offered when installed
 * ``ssh``        – a saved server, through native OpenSSH (built by ``SSHCommandBuilder``)
+* ``adb``        – an Android device shell (``adb -s <serial> shell``); commands run on the phone
 
 On Linux the ``cmd`` kind is the user's login shell (``$SHELL``, usually bash), so every "new terminal"
 action works unchanged; ``powershell`` does not exist there and ``pwsh`` is offered when installed.
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 LOCAL_KINDS = ("cmd", "powershell", "pwsh")
+ADB_KIND = "adb"
 _PRIVATE_ENV_PREFIXES = ("OSM_", "SSH_ASKPASS", "PYINSTALLER_", "_MEIPASS", "_PYI_")
 _PRIVATE_ENV = {"PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"}
 if sys.platform == "win32":
@@ -29,10 +31,11 @@ if sys.platform == "win32":
 
 @dataclass(frozen=True)
 class TerminalProfile:
-    kind: str                     # cmd | powershell | pwsh | ssh
+    kind: str                     # cmd | powershell | pwsh | ssh | adb
     server_id: int | None = None
     title: str = ""
     cwd: str = ""                 # local shells: starting folder ("" = the user's home)
+    serial: str = ""              # adb: the Android device serial
 
     @property
     def is_local(self) -> bool:
@@ -41,6 +44,8 @@ class TerminalProfile:
     @property
     def history_scope(self) -> str | int:
         """Key for command history: the server id, or ``local:<kind>`` for local shells."""
+        if self.kind == ADB_KIND:
+            return f"adb:{self.serial}"
         return self.server_id if self.kind == "ssh" and self.server_id else f"local:{self.kind}"
 
 

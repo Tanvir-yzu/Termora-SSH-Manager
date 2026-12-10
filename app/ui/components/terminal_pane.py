@@ -28,6 +28,7 @@ from app.core import process
 from app.models.models import Server
 from app.terminal.autocomplete import MAX_ITEMS, Suggestion
 from app.terminal.profiles import (
+    ADB_KIND,
     LOCAL_TITLES,
     TerminalProfile,
     format_exit_code,
@@ -230,15 +231,23 @@ class TerminalSession(QWidget):
         return self.profile.kind == "ssh"
 
     @property
+    def is_adb(self) -> bool:
+        return self.profile.kind == ADB_KIND
+
+    @property
     def title(self) -> str:
         if self.is_ssh and self.server:
             return f"SSH: {self.server.name}"
+        if self.is_adb:
+            return f"Android: {self.profile.title or self.profile.serial}"
         return LOCAL_TITLES.get(self.profile.kind, self.profile.kind)
 
     def _subtitle(self) -> str:
         if self.is_ssh and self.server:
             s = self.server
             return f"{s.username}@{s.host}" + (f":{s.port}" if s.port != 22 else "")
+        if self.is_adb:
+            return f"adb shell · {self.profile.serial}"
         return f"{self.title} · {self.profile.cwd}" if self.profile.cwd else self.title
 
     def eventFilter(self, obj: QObject, e: QEvent) -> bool:
@@ -318,6 +327,9 @@ class TerminalSession(QWidget):
             return
         self._tail = ""
         self._user_closed = False
+        if self.is_adb:
+            self._spawn_adb()
+            return
         if not self.is_ssh:
             self._spawn_local()
             return
@@ -354,6 +366,31 @@ class TerminalSession(QWidget):
             return
         self._set_state("connected")
         self.ctx.log_activity("terminal", f"Opened local {self.title} terminal")
+        self._after_start()
+
+    def _spawn_adb(self) -> None:
+        """Interactive Android shell. Clearly labelled: these commands run on the phone, not on Windows."""
+        self._set_state("connecting")
+        try:
+            argv = self.ctx.android.adb.argv(["shell"], self.profile.serial)
+        except Exception as e:  # noqa: BLE001 - adb missing / invalid serial
+            self._abort(error_text(e))
+            return
+        cols, rows = self._grid()
+        env = process.build_env()
+        env.setdefault("TERM", "xterm-256color")
+        self.term.view.write_local(
+            f"\x1b[36m▌ Android shell on {self.profile.title or self.profile.serial} "
+            f"(adb -s {self.profile.serial} shell).\x1b[0m\n"
+            "\x1b[90m▌ Commands typed here run on the Android device, not on this PC.\x1b[0m\n")
+        try:
+            self.session.start(argv, env, cols, rows)
+        except Exception as e:
+            log.exception("adb shell spawn failed")
+            self._abort(f"Could not start adb: {e}")
+            return
+        self._set_state("connected")
+        self.ctx.log_activity("android", f"Opened Android shell on {self.profile.title or self.profile.serial}")
         self._after_start()
 
     def _spawn_ssh(self) -> None:

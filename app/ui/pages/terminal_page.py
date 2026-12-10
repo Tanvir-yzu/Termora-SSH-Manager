@@ -390,6 +390,10 @@ class TerminalPage(Page):
             return None
         return self.open_profile(TerminalProfile(kind, title=LOCAL_TITLES[kind], cwd=cwd))
 
+    def open_android(self, serial: str, name: str = "") -> TerminalSession:
+        """An ``adb shell`` tab for an Android device (labelled "Android: …", phone icon)."""
+        return self.open_profile(TerminalProfile("adb", title=name or serial, serial=serial))
+
     def open_profile(self, profile: TerminalProfile) -> TerminalSession:
         self.ctx.bus.navigate.emit(self.key)
         session = TerminalSession(self, profile)
@@ -555,7 +559,12 @@ class TerminalPage(Page):
         name = getattr(area, "custom_title", "") or tab.title
         self.tabs.setTabText(i, name + (f"  ⧉{n}" if n > 1 else ""))
         screen_title = tab.term.view.screen.title.strip() if hasattr(tab.term.view.screen, "title") else ""
-        detail = tab.server.target if tab.is_ssh and tab.server else "Local terminal"
+        if tab.is_ssh and tab.server:
+            detail = tab.server.target
+        elif tab.profile.kind == "adb":
+            detail = f"Android device {tab.profile.serial} (adb shell)"
+        else:
+            detail = "Local terminal"
         tip = f"{detail}\n{screen_title}" if screen_title else detail
         self.tabs.setTabToolTip(i, tip + "\nDouble-click to rename · right-click for colour")
         self._update_status_bar()

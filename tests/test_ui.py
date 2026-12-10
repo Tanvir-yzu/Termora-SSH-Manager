@@ -40,6 +40,7 @@ def test_main_window_builds_all_pages(qtbot, ctx):
     w = MainWindow(ctx)
     qtbot.addWidget(w)
     assert set(w.pages) == {"dashboard", "servers", "terminal", "sftp", "tunnels", "share", "keys", "monitoring", "ai", "history",
+                            "devices", "devmonitor", "transfers", "media", "automation", "notifications",
                             "settings", "about"}
     for key in w.pages:
         w.navigate(key)

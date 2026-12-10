@@ -322,6 +322,47 @@ QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 
 #TerminalFindBar QToolButton {{ background: transparent; border: none; padding: 2px 4px; }}
 #TerminalSearch {{ background: {p.surface2}; }}
 #TerminalTopBar QLineEdit#TerminalSearch {{ min-width: 160px; max-width: 260px; }}
+
+/* ---------- Remote Devices (glass cards: translucent surface + soft top highlight) ---------- */
+#NavScroll, #NavScroll > QWidget > QWidget {{ background: transparent; }}
+#NavSubButton {{ text-align: left; padding: 6px 12px 6px 40px; border: none; background: transparent; border-radius: 8px;
+    color: {p.subtle}; font-size: 9pt; }}
+#NavSubButton:hover {{ background: {p.hover}; color: {p.text}; }}
+#NavSubButton:checked {{ color: {p.accent}; font-weight: 600; }}
+#GlassCard {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {_soft(p.surface2, 0.92)}, stop:1 {_soft(p.surface, 0.78)});
+    border: 1px solid {_soft(p.border_strong, 0.7)}; border-radius: 16px; }}
+#GlassCard[hover="true"] {{ border-color: {_soft(p.accent, 0.55)}; }}
+#GlassCard[active="true"] {{ border-color: {_soft(p.cyan, 0.6)}; }}
+#GlassCard[dim="true"] {{ background: {_soft(p.surface, 0.55)}; }}
+#DeviceIconTile {{ border-radius: 12px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {_soft(p.purple, 0.28)}, stop:1 {_soft(p.cyan, 0.20)}); }}
+#DeviceName {{ font-size: 11.5pt; font-weight: 650; }}
+#DeviceMeta {{ color: {p.muted}; font-size: 9pt; }}
+#DeviceSerial {{ color: {p.subtle}; font-family: "Cascadia Mono", Consolas, monospace; font-size: 8.5pt; }}
+#DeviceFact {{ color: {p.muted}; font-size: 8.8pt; }}
+#Segment {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}
+#Segment QPushButton {{ background: transparent; border: none; border-radius: 8px; padding: 6px 14px; color: {p.muted}; font-weight: 500; }}
+#Segment QPushButton:hover {{ color: {p.text}; }}
+#Segment QPushButton:checked {{ background: {p.accent_soft}; color: {p.accent}; font-weight: 600; }}
+#SetupBanner {{ background: {_soft(p.warning, 0.10)}; border: 1px solid {_soft(p.warning, 0.35)}; border-radius: 12px; }}
+#ScreenToolbar {{ background: {p.sidebar}; border: 1px solid {p.border_strong}; border-radius: 10px; }}
+#ToolbarButton {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 8px; padding: 0; }}
+#ToolbarButton:hover {{ background: {p.hover}; border-color: {_soft(p.accent, 0.6)}; }}
+#ToolbarButton:pressed {{ background: {p.accent_soft}; }}
+#ToolbarSep {{ background: {p.border}; margin: 2px 4px; }}
+#BellButton {{ background: transparent; border: none; border-radius: 8px; padding: 4px 6px; color: {p.accent};
+    font-weight: 700; }}
+#BellButton:hover {{ background: {p.hover}; }}
+#GroupHeader {{ color: {p.muted}; font-size: 8.5pt; font-weight: 700; letter-spacing: 0.6px; padding: 6px 2px 0 2px; }}
+#BatchBar {{ background: {_soft(p.accent, 0.10)}; border: 1px solid {_soft(p.accent, 0.40)}; border-radius: 12px; }}
+#SessionsBar {{ background: {_soft(p.cyan, 0.07)}; border: 1px solid {_soft(p.cyan, 0.30)}; border-radius: 12px; }}
+#SessionChip {{ background: {_soft(p.surface2, 0.9)}; border: 1px solid {p.border}; border-radius: 10px; }}
+#PaneHeader {{ background: transparent; }}
+#PaneTitle {{ font-weight: 650; }}
+#DropHint {{ border: 2px dashed {_soft(p.accent, 0.6)}; border-radius: 12px; background: {_soft(p.accent, 0.06)}; }}
+QLabel[role="success"] {{ color: {p.success}; }}
+QLabel[role="danger"] {{ color: {p.danger}; }}
+QLabel[role="warning"] {{ color: {p.warning}; }}
+#LogcatView {{ font-family: "Cascadia Mono", Consolas, monospace; font-size: 9pt; background: {p.surface}; }}
 """
 
 

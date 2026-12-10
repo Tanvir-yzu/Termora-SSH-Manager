@@ -41,6 +41,13 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $Dist = $target
 Copy-Item README.md, docs\INSTALL.md, docs\TROUBLESHOOTING.md -Destination $Dist -Force -ErrorAction SilentlyContinue
+# Remote Devices: setup scripts (adb / scrcpy) and their documentation ship next to Termora.exe.
+$toolsOut = Join-Path $Dist "tools"
+New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
+Copy-Item scripts\setup_remote_devices.ps1, scripts\install_dependencies.bat, scripts\check_environment.bat -Destination $toolsOut -Force
+$rdDocs = Join-Path $Dist "docs\remote_devices"
+New-Item -ItemType Directory -Force -Path $rdDocs | Out-Null
+Copy-Item docs\remote_devices\*.md -Destination $rdDocs -Force
 
 Write-Host "Smoke-testing the packaged application..." -ForegroundColor Cyan
 $env:OSM_DATA_DIR = Join-Path $env:TEMP "osm_build_smoke"

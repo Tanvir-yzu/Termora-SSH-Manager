@@ -41,6 +41,21 @@ class AppContext:
         self.openssh = openssh or detect(self.settings.get("openssh_dir") or None)
         self._build_services()
         self._build_ai(ai_credentials)
+        self._build_android()
+
+    def _build_android(self) -> None:
+        from app.android.manager import AndroidManager
+        from app.android.repository import AndroidDeviceRepository
+        from app.android.automation import AutomationRepository
+        from app.android.notifications import NotificationCenter
+        self.android_repo = AndroidDeviceRepository(self.db)
+        self.android = AndroidManager(self.settings, self.android_repo)
+        self.automation_repo = AutomationRepository(self.db)
+        self.notifications = NotificationCenter(self.db, self.settings, self.bus)
+        try:
+            self.automation_repo.mark_interrupted()
+        except Exception as e:  # noqa: BLE001 - never block start-up on history bookkeeping
+            log.warning("Could not close interrupted automation runs: %s", e)
 
     def _build_services(self) -> None:
         self.builder = SSHCommandBuilder(self.openssh, self.settings, self.credentials)
@@ -87,6 +102,7 @@ class AppContext:
             self.activity_repo.prune(int(self.settings.get("history_retention_days")))
             self.monitoring_repo.prune(int(self.settings.get("monitoring_retention_days")))
             self.ai_repo.prune(int(self.settings.get("history_retention_days")))
+            self.android_repo.prune(int(self.settings.get("adb_transfer_retention_days")))
         except Exception as e:
             log.warning("Retention cleanup failed: %s", e)
 

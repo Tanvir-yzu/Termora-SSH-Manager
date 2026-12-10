@@ -65,6 +65,8 @@ Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phon
 | 📈 | **Monitoring** | Read-only CPU, RAM, swap, disk, network, load, uptime and latency at 5–60 s intervals, stored and charted |
 | ✨ | **AI Assistant** | Optional chat, error debugger and plan → approve → verify agent. OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama or any OpenAI-compatible endpoint |
 | 🕘 | **History** | Connection history and audit log with filters and CSV export |
+| 🤖 | **Remote Devices (Android)** | USB and Wi-Fi (Wireless debugging) devices via ADB: dashboard with search, groups, tags and favourites, live **screen control** (scrcpy), dual-pane **file manager** with transfer queue, **APK manager**, Android shell tabs, logcat, device monitor, screenshots and **screen recording**, notifications |
+| ⚙️ | **Automation Center** | Reusable multi-device tasks (device info, screenshots, logcat export, APK install, file copy, shell commands) — run only on click, with confirmation and history |
 
 ## 📸 Screenshots
 
@@ -182,6 +184,10 @@ Linux builds are also produced automatically by [GitHub Actions](.github/workflo
 
 The integration tests run the **real OpenSSH binaries** against an in-process SSH server (`tests/integration/fake_sshd.py`), so no VPS is required.
 
+Remote Devices tests use a fake `adb` / ADB server / scrcpy (`tests/android/`). With a real phone connected, the
+non-destructive hardware checks run with `set TERMORA_REAL_DEVICE=<serial>` and
+`pytest tests/android/test_real_device.py`.
+
 ## 🗂️ Data locations
 
 | Mode | Location |
@@ -199,6 +205,9 @@ The integration tests run the **real OpenSSH binaries** against an in-process SS
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design and security model |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems and fixes |
 | [AI_PROVIDER_GUIDE.md](docs/AI_PROVIDER_GUIDE.md) | Setting up AI providers |
+| [REMOTE_DEVICES_README.md](docs/remote_devices/REMOTE_DEVICES_README.md) | Android devices: USB, Wi-Fi, screen, files, apps, media |
+| [AUTOMATION_GUIDE.md](docs/remote_devices/AUTOMATION_GUIDE.md) | Automation Center tasks and steps |
+| [Remote Devices installation](docs/remote_devices/INSTALLATION.md) · [architecture](docs/remote_devices/ARCHITECTURE.md) · [troubleshooting](docs/remote_devices/TROUBLESHOOTING.md) | ADB / scrcpy setup, design, fixes |
 | [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Status and known limitations |
 
 <div align="center">

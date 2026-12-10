@@ -54,6 +54,9 @@ class SettingsPage(Page):
         from app.ui.components.tunnel_setup import TunnelSetupPanel
         self.tunnel_setup = TunnelSetupPanel(self.ctx, self.shell)
         self.tabs.addTab(self.tunnel_setup, "Internet Sharing")
+        from app.ui.components.android.settings_panel import RemoteDevicesSettingsPanel
+        self.remote_devices = RemoteDevicesSettingsPanel(self.ctx, self.shell)
+        self.tabs.addTab(self.remote_devices, "Remote Devices")
         self.root.addWidget(self.tabs, 1)
         s = self.ctx.settings
 
@@ -286,6 +289,10 @@ class SettingsPage(Page):
                 self.term_scheme.blockSignals(True)
                 self.term_scheme.setCurrentIndex(i)
                 self.term_scheme.blockSignals(False)
+
+    def show_remote_devices(self) -> None:
+        self.tabs.setCurrentWidget(self.remote_devices)
+        self.remote_devices.check()
 
     def _set(self, key: str, value, terminal: bool = False) -> None:
         self.ctx.settings.set(key, value)

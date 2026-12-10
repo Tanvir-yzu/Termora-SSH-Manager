@@ -447,6 +447,43 @@ class SettingsRepository:
         "share_port": 8765,
         "share_loclx_path": "",                  # loclx.exe chosen in Settings → Internet Sharing
         "keys_directory": "",
+        # Remote Devices (Android / ADB)
+        "adb_path": "",                          # "" = auto-detect
+        "scrcpy_path": "",
+        "adb_auto_detect": True,                 # watch for USB / Wi-Fi devices while Termora runs
+        "adb_use_server_socket": True,           # list devices via the ADB server socket (no adb.exe per scan)
+        "adb_transfer_concurrency": 2,           # simultaneous transfers per device
+        "adb_dashboard_sort": "status",          # status | name | recent | battery
+        "adb_dashboard_group": True,             # group cards by connection
+        "adb_keep_awake": True,                  # raise the phone's screen timeout while its screen is shown
+        "adb_saved_screen_timeouts": {},         # originals to restore (serial -> ms), survives a crash
+        "adb_media_dir": "",                     # "" = Pictures\Termora (screenshots, recordings)
+        "adb_record_bitrate_mbps": 8,
+        "adb_record_seconds": 180,               # Android's screenrecord maximum
+        "notify_toasts": True,                   # pop-up toast for device notifications
+        "notify_muted_categories": [],           # notification categories without a toast
+        "scrcpy_side_toolbar": True,             # dock a control toolbar to the right of the screen window
+        "scrcpy_tile_windows": True,             # place several screen windows side by side
+        "scrcpy_auto_recover": True,             # reopen the screen when a device comes back
+        "adb_poll_seconds": 2,
+        "adb_info_refresh_seconds": 30,          # battery / storage refresh for connected devices
+        "adb_auto_reconnect": True,              # reconnect remembered Wi-Fi devices
+        "adb_default_connection": "usb",         # preferred device when several are connected: usb | wifi
+        "adb_remote_start_dir": "/sdcard",
+        "adb_download_dir": "",                  # "" = Downloads\Termora Devices
+        "adb_confirm_overwrite": True,
+        "adb_transfer_retention_days": 90,
+        "adb_logcat_max_lines": 20000,
+        "adb_logcat_tail": 500,
+        "adb_card_view": "grid",
+        "scrcpy_audio": True,
+        "scrcpy_stay_awake": True,
+        "scrcpy_turn_screen_off": False,
+        "scrcpy_show_touches": False,
+        "scrcpy_always_on_top": False,
+        "scrcpy_max_size": 0,
+        "scrcpy_bitrate_mbps": 8,
+        "scrcpy_max_fps": 0,
     }
 
     def __init__(self, db: Database):

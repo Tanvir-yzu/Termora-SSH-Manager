@@ -46,7 +46,7 @@ def test_repository_and_cascade(ctx):
 
 def test_downgrade_removes_table(ctx):
     from app.database.db import SCHEMA_VERSION
-    assert SCHEMA_VERSION == 6
+    assert SCHEMA_VERSION >= 6
     ctx.db.downgrade(5)
     assert not ctx.db.query("SELECT name FROM sqlite_master WHERE name = 'tunnels'")
 

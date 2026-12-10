@@ -9,7 +9,7 @@ import logging
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                               QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+                               QMainWindow, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 import config
 from app.core.context import AppContext
@@ -19,6 +19,12 @@ from app.ui.pages.about_page import AboutPage
 from app.ui.pages.ai_page import AIPage
 from app.ui.pages.base import Page
 from app.ui.pages.dashboard_page import DashboardPage
+from app.ui.pages.automation_page import AutomationPage
+from app.ui.pages.device_monitor_page import DeviceMonitorPage
+from app.ui.pages.devices_page import DevicesPage
+from app.ui.pages.media_page import MediaPage
+from app.ui.pages.notifications_page import NotificationsPage
+from app.ui.pages.transfers_page import TransfersPage
 from app.ui.pages.history_page import HistoryPage
 from app.ui.pages.keys_page import KeysPage
 from app.ui.pages.monitoring_page import MonitoringPage
@@ -45,6 +51,15 @@ NAV = [
     ("keys", "SSH Keys", "key"),
     ("monitoring", "Monitoring", "activity"),
     ("ai", "AI Assistant", "sparkles"),
+    ("DEVICES", None, None),
+    ("devices", "Remote Devices", "smartphone"),
+    ("devices:all", "All Devices", ""),          # sub-items: "" icon = indented filter shortcut
+    ("devices:usb", "USB Devices", ""),
+    ("devices:wifi", "Wi-Fi Devices", ""),
+    ("devmonitor", "Device Monitor", "activity"),
+    ("transfers", "Transfers", "upload"),
+    ("media", "Media Studio", "camera"),
+    ("automation", "Automation", "wand"),
     ("SYSTEM", None, None),
     ("history", "History", "history"),
     ("settings", "Settings", "settings"),
@@ -92,7 +107,10 @@ class MainWindow(QMainWindow):
         ctx.bus.navigate.connect(self.navigate)
         ctx.bus.sessions_changed.connect(self._sessions_changed)
         ctx.bus.monitoring_changed.connect(self.update_status_bar)
+        ctx.notifications.added.connect(lambda _n: self.update_bell())
+        ctx.notifications.changed.connect(self.update_bell)
         self._agent_timer = QTimer(self, interval=60000, timeout=self._check_agent)
+        self.update_bell()
         self.navigate("dashboard")
         self._apply_titlebar()
 
@@ -158,12 +176,14 @@ class MainWindow(QMainWindow):
 
         # Construction order matters: the dashboard reads other pages.
         for cls in (ServersPage, TerminalPage, SftpPage, TunnelsPage, SharePage, KeysPage, MonitoringPage, AIPage, HistoryPage,
+                    DevicesPage, DeviceMonitorPage, TransfersPage, MediaPage, AutomationPage, NotificationsPage,
                     SettingsPage, AboutPage, DashboardPage):
             page = cls(self)
             self.pages[page.key] = page
         for key, text, _ in NAV:
-            if text:
+            if text and ":" not in key:
                 self.stack.addWidget(self.pages[key])
+        self.stack.addWidget(self.pages["notifications"])     # opened from the sidebar bell
 
     def _build_sidebar(self) -> QWidget:
         side = QFrame()
@@ -189,14 +209,40 @@ class MainWindow(QMainWindow):
         brand.addLayout(col, 1)
         v.addLayout(brand)
         v.addSpacing(14)
+        # The navigation scrolls when the window is shorter than the list (small screens, high DPI).
+        nav_scroll = QScrollArea()
+        nav_scroll.setObjectName("NavScroll")
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        nav_host = QWidget()
+        nav = QVBoxLayout(nav_host)
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(3)
+        nav_scroll.setWidget(nav_host)
+        v.addWidget(nav_scroll, 1)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
+        self.nav_sub_buttons: dict[str, QPushButton] = {}
+        sub_group = QButtonGroup(self)
+        sub_group.setExclusive(True)
+        self._nav_sub_group = sub_group
         for key, text, icon_name in NAV:
             if text is None:
                 sec = QLabel(key)
                 sec.setObjectName("NavSection")
-                v.addWidget(sec)
+                nav.addWidget(sec)
+                continue
+            if icon_name == "":
+                sb = QPushButton(text)
+                sb.setObjectName("NavSubButton")
+                sb.setCheckable(True)
+                sb.setCursor(Qt.PointingHandCursor)
+                sb.clicked.connect(lambda _=False, k=key: self.navigate(k))
+                sub_group.addButton(sb)
+                self.nav_sub_buttons[key] = sb
+                nav.addWidget(sb)
                 continue
             b = QPushButton(text)
             b.setObjectName("NavButton")
@@ -206,8 +252,8 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, k=key: self.navigate(k))
             self.nav_group.addButton(b)
             self.nav_buttons[key] = b
-            v.addWidget(b)
-        v.addStretch(1)
+            nav.addWidget(b)
+        nav.addStretch(1)
         foot = QFrame()
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(6, 8, 0, 0)
@@ -216,6 +262,13 @@ class MainWindow(QMainWindow):
         self.ssh_label.setObjectName("SidebarFooter")
         fl.addWidget(self.ssh_dot)
         fl.addWidget(self.ssh_label, 1)
+        self.bell = QPushButton("")
+        self.bell.setObjectName("BellButton")
+        self.bell.setCursor(Qt.PointingHandCursor)
+        self.bell.setToolTip("Notifications")
+        set_icon(self.bell, "bell", "muted", 16)
+        self.bell.clicked.connect(lambda: self.navigate("notifications"))
+        fl.addWidget(self.bell)
         self.theme_btn = tool_button("sun", "Toggle light/dark theme", self.toggle_theme)
         fl.addWidget(self.theme_btn)
         v.addWidget(foot)
@@ -282,11 +335,16 @@ class MainWindow(QMainWindow):
         self._check_agent()
         self._agent_timer.start()
         QTimer.singleShot(2000, self.ctx.apply_retention)
+        QTimer.singleShot(800, self.pages["devices"].start)
         if not self.ctx.openssh.available:
             QTimer.singleShot(600, lambda: self.ctx.bus.toast.emit(
                 "OpenSSH Client not found. See Settings for installation guidance.", "error"))
 
     def navigate(self, key: str) -> None:
+        if key.startswith("devices:"):
+            self.navigate("devices")
+            self.pages["devices"].set_filter(key.split(":", 1)[1])
+            return
         page = self.pages.get(key)
         if not page:
             return
@@ -299,7 +357,36 @@ class MainWindow(QMainWindow):
             set_icon(b, b.property("osmIconName"), "accent" if k == key else "muted", 17)
         if previous is not page and previous is not None and key != "terminal":
             self._fade_in(page)
+        if key != "devices":
+            self.highlight_device_filter(None)
         page.on_show()
+
+    def highlight_device_filter(self, key: str | None) -> None:
+        """Check the sidebar sub-item for the Remote Devices filter (None = clear)."""
+        grp = self._nav_sub_group
+        grp.setExclusive(False)
+        for k, b in self.nav_sub_buttons.items():
+            b.setChecked(key is not None and k == f"devices:{key}")
+        grp.setExclusive(True)
+
+    def update_bell(self) -> None:
+        n = self.ctx.notifications.unread_count()
+        self.bell.setText(f" {n}" if n else "")
+        set_icon(self.bell, "bell", "accent" if n else "muted", 16)
+        self.bell.setToolTip(f"Notifications ({n} unread)" if n else "Notifications")
+
+    def devices_count_changed(self, n: int) -> None:
+        btn = self.nav_buttons.get("devices")
+        if btn:
+            btn.setText(f"Remote Devices   ({n})" if n else "Remote Devices")
+
+    def device_filter_counts(self, known: int, usb: int, wifi: int) -> None:
+        """Counts next to the All / USB / Wi-Fi sidebar shortcuts (connected devices for USB / Wi-Fi)."""
+        for key, base, n in (("devices:all", "All Devices", known), ("devices:usb", "USB Devices", usb),
+                             ("devices:wifi", "Wi-Fi Devices", wifi)):
+            b = self.nav_sub_buttons.get(key)
+            if b:
+                b.setText(f"{base}   {n}" if n else base)
 
     def _fade_in(self, page: QWidget) -> None:
         """Short opacity fade when switching pages; the effect is removed afterwards."""
@@ -396,6 +483,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e) -> None:
         active = self.pages["terminal"].active_count()
         transfers = sum(1 for j in self.pages["sftp"].jobs if j.status in ("queued", "running"))
+        transfers += self.pages["devices"].active_transfers()
         if (active or transfers) and self.ctx.settings.get("confirm_on_close_sessions"):
             parts = []
             if active:

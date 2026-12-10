@@ -222,10 +222,129 @@ MIGRATIONS: list[tuple[int, str]] = [
     );
     CREATE INDEX IF NOT EXISTS ix_tunnels_server ON tunnels(server_id);
     """),
+    (7, """
+    CREATE TABLE IF NOT EXISTS android_devices (
+        serial TEXT PRIMARY KEY,
+        nickname TEXT NOT NULL DEFAULT '',
+        manufacturer TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        android_version TEXT NOT NULL DEFAULT '',
+        connection TEXT NOT NULL DEFAULT 'usb',
+        last_address TEXT NOT NULL DEFAULT '',
+        auto_reconnect INTEGER NOT NULL DEFAULT 1,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS android_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        serial TEXT NOT NULL,
+        device_name TEXT NOT NULL DEFAULT '',
+        direction TEXT NOT NULL CHECK (direction IN ('upload', 'download')),
+        local_path TEXT NOT NULL,
+        remote_path TEXT NOT NULL,
+        size INTEGER,
+        status TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_android_transfers_created ON android_transfers(created_at);
+    """),
+    (8, """
+    CREATE TABLE IF NOT EXISTS android_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        serial TEXT NOT NULL,
+        device_name TEXT NOT NULL DEFAULT '',
+        connection TEXT NOT NULL DEFAULT '',
+        event TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_android_events_created ON android_events(created_at);
+    CREATE INDEX IF NOT EXISTS ix_android_events_serial ON android_events(serial, created_at);
+    """),
+    (9, """
+    ALTER TABLE android_devices ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE android_devices ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE android_devices ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+    ALTER TABLE android_devices ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';
+    CREATE TABLE IF NOT EXISTS android_device_groups (
+        name TEXT PRIMARY KEY,
+        color TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS android_installs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        serial TEXT NOT NULL,
+        device_name TEXT NOT NULL DEFAULT '',
+        apk_path TEXT NOT NULL DEFAULT '',
+        package TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL CHECK (action IN ('install', 'uninstall')),
+        status TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_android_installs_created ON android_installs(created_at);
+    CREATE TABLE IF NOT EXISTS android_media (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        serial TEXT NOT NULL,
+        device_name TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL CHECK (kind IN ('screenshot', 'recording')),
+        path TEXT NOT NULL,
+        size INTEGER,
+        duration REAL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_android_media_serial ON android_media(serial, created_at);
+    CREATE TABLE IF NOT EXISTS automation_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        steps TEXT NOT NULL DEFAULT '[]',
+        targets TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS automation_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER REFERENCES automation_tasks(id) ON DELETE SET NULL,
+        task_name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        summary TEXT NOT NULL DEFAULT '',
+        log TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS ix_automation_runs_started ON automation_runs(started_at);
+    CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        level TEXT NOT NULL DEFAULT 'info',
+        serial TEXT NOT NULL DEFAULT '',
+        read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_notifications_created ON notifications(created_at);
+    """),
 ]
 
 # Reverse migrations, where practical: version -> SQL that undoes it (see Database.downgrade).
 DOWNGRADES: dict[int, str] = {
+    9: """
+    DROP TABLE IF EXISTS notifications;
+    DROP TABLE IF EXISTS automation_runs;
+    DROP TABLE IF EXISTS automation_tasks;
+    DROP TABLE IF EXISTS android_media;
+    DROP TABLE IF EXISTS android_installs;
+    DROP TABLE IF EXISTS android_device_groups;
+    ALTER TABLE android_devices DROP COLUMN settings;
+    ALTER TABLE android_devices DROP COLUMN group_name;
+    ALTER TABLE android_devices DROP COLUMN tags;
+    ALTER TABLE android_devices DROP COLUMN favorite;
+    """,
+    8: "DROP TABLE IF EXISTS android_events;",
+    7: "DROP TABLE IF EXISTS android_transfers; DROP TABLE IF EXISTS android_devices;",
     6: "DROP TABLE IF EXISTS tunnels;",
     5: """
     DROP TABLE IF EXISTS ai_request_log;
@@ -333,14 +452,27 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Iterator["Database"]:
+        """Atomic block. Re-entrant: nested blocks join the outermost transaction (only it commits;
+        an exception anywhere rolls back everything)."""
         with self._lock:
+            depth = getattr(self, "_tx_depth", 0)
+            if depth:
+                self._tx_depth = depth + 1
+                try:
+                    yield self
+                finally:
+                    self._tx_depth = depth
+                return
             self._conn.execute("BEGIN IMMEDIATE")
+            self._tx_depth = 1
             try:
                 yield self
             except BaseException:
+                self._tx_depth = 0
                 self._conn.execute("ROLLBACK")
                 raise
             else:
+                self._tx_depth = 0
                 self._conn.execute("COMMIT")
 
     # -- backup / restore ----------------------------------------------------------
