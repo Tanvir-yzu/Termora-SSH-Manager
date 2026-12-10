@@ -159,6 +159,7 @@ class TerminalSession(QWidget):
 
         btn_copy = tool_button("copy", "Copy selection (Ctrl+Shift+C)", lambda: self.term.view.copy_selection())
         btn_paste = tool_button("clipboard", "Paste (Ctrl+Shift+V)", lambda: self.term.view.paste())
+        btn_clear = tool_button("eraser", "Clear terminal buffer", lambda: self.term.view.clear_scrollback())
         btn_smaller = zoom_button("A−", "Smaller text (Ctrl+Shift+- or Ctrl+Wheel)", -1)
         btn_larger = zoom_button("A+", "Larger text (Ctrl+Shift++ or Ctrl+Wheel)", 1)
         btn_right = tool_button("columns", "Split right (Alt+Shift+=)",
@@ -166,10 +167,10 @@ class TerminalSession(QWidget):
         btn_down = tool_button("rows", "Split down (Alt+Shift+-)", lambda: self.split_requested.emit(self, Qt.Vertical))
         # Display order, and the order in which buttons move into the "More" menu when space runs out
         # (first entry = first to go).
-        order = [btn_copy, btn_paste, btn_smaller, btn_larger, btn_right, btn_down, self.btn_restart, self.btn_stop,
-                 self.btn_close]
-        self._overflow_order = [btn_smaller, btn_larger, btn_paste, btn_copy, btn_down, btn_right, self.btn_restart,
-                                self.btn_stop, self.btn_close]
+        order = [btn_copy, btn_paste, btn_clear, btn_smaller, btn_larger, btn_right, btn_down, self.btn_restart,
+                 self.btn_stop, self.btn_close]
+        self._overflow_order = [btn_smaller, btn_larger, btn_paste, btn_copy, btn_clear, btn_down, btn_right,
+                                self.btn_restart, self.btn_stop, self.btn_close]
         for b in order:
             hl.addWidget(b)
         self.btn_more = tool_button("more", "More actions")
@@ -181,6 +182,7 @@ class TerminalSession(QWidget):
         self._menu_actions = [
             (btn_copy, "Copy selection", lambda: self.term.view.copy_selection()),
             (btn_paste, "Paste", lambda: self.term.view.paste()),
+            (btn_clear, "Clear buffer", lambda: self.term.view.clear_scrollback()),
             (btn_smaller, "Smaller text", lambda: self.term.view.zoom(-1)),
             (btn_larger, "Larger text", lambda: self.term.view.zoom(1)),
             (btn_right, "Split right", lambda: self.split_requested.emit(self, Qt.Horizontal)),
@@ -207,6 +209,7 @@ class TerminalSession(QWidget):
         view.installEventFilter(self)
         view.context_actions = [
             ("-", lambda: None),
+            ("Find…\tCtrl+Shift+F", lambda: self.term.view.find_requested.emit()),
             ("Save selection as snippet…", lambda: self.page.new_snippet(view.selected_text())),
             ("Ask AI to explain selection / recent output", self._ask_ai),
             ("-", lambda: None),

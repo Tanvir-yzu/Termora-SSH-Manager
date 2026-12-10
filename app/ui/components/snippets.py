@@ -6,6 +6,7 @@ as if they had pasted it — so no command is ever executed behind the user's ba
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QModelIndex, QPoint, QRect, QSize, Qt, Signal
@@ -20,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -44,6 +46,7 @@ from app.ui.components.widgets import (
     confirm,
     hbox,
     label,
+    tool_button,
 )
 from app.ui.themes import theme
 
@@ -295,6 +298,8 @@ class SnippetPanel(QFrame):
         head.addStretch(1)
         self.count_label = label("", "badge")
         head.addWidget(self.count_label)
+        head.addWidget(tool_button("upload", "Import snippets from a JSON file", self.import_json))
+        head.addWidget(tool_button("download", "Export all snippets to a JSON file", self.export_json))
         lay.addLayout(head)
         self.btn_new = button("New Snippet", "plus", "primary", on_click=self.new_snippet)
         lay.addWidget(self.btn_new)
@@ -392,3 +397,51 @@ class SnippetPanel(QFrame):
 
     def on_theme_changed(self) -> None:
         self.list.viewport().update()
+
+    # -- import / export ----------------------------------------------------------------------------
+    def export_json(self) -> None:
+        snippets = self.ctx.snippets.list()
+        if not snippets:
+            self.ctx.bus.toast.emit("No snippets to export.", "info")
+            return
+        path, _ = QFileDialog.getSaveFileName(self.window(), "Export snippets", "snippets.json",
+                                              "JSON files (*.json)")
+        if not path:
+            return
+        data = [{"name": s.name, "command": s.command} for s in snippets]
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+        except OSError as e:
+            self.ctx.bus.toast.emit(f"Export failed: {e}", "error")
+            return
+        self.ctx.bus.toast.emit(f"Exported {len(snippets)} snippet(s).", "success")
+
+    def import_json(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self.window(), "Import snippets", "", "JSON files (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            self.ctx.bus.toast.emit(f"Import failed: {e}", "error")
+            return
+        if not isinstance(data, list):
+            self.ctx.bus.toast.emit("Import failed: expected a JSON list of snippets.", "error")
+            return
+        imported = 0
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "")).strip()
+            command = str(item.get("command", ""))
+            if not name or not command.strip():
+                continue
+            try:
+                self.ctx.snippets.create(Snippet(name=name[:MAX_NAME], command=command[:MAX_COMMAND]))
+                imported += 1
+            except Exception:  # noqa: BLE001 - skip malformed entries, keep importing the rest
+                continue
+        self.ctx.bus.snippets_changed.emit()
+        self.ctx.bus.toast.emit(f"Imported {imported} snippet(s).", "success")

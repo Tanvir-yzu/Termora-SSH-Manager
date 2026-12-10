@@ -6,15 +6,42 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QColorDialog, QLineEdit, QMenu, QTabBar
+
+from app.ui.components import icons
+from app.ui.themes import theme
 
 TAB_COLORS: list[tuple[str, str]] = [
     ("Red", "#e5484d"), ("Orange", "#f76b15"), ("Yellow", "#e2b714"), ("Green", "#30a46c"),
     ("Teal", "#12a594"), ("Blue", "#3b82f6"), ("Purple", "#8e4ec6"), ("Pink", "#d6409f"),
 ]
 COLOR_ROLE = Qt.UserRole + 41
+
+_TYPE_ICON = {"cmd": "terminal", "powershell": "terminal", "pwsh": "terminal", "ssh": "server"}
+_STATE_ROLE = {"connected": "success", "connecting": "warning", "error": "danger",
+               "online": "success", "offline": "danger"}
+
+
+def session_icon(kind: str, state: str, size: int = 16) -> QIcon:
+    """A tab icon combining the shell-type glyph with a small status dot (type + running state)."""
+    pal = theme.current()
+    type_name = _TYPE_ICON.get(kind, "terminal")
+    dot = QColor(getattr(pal, _STATE_ROLE.get(state, "muted"), pal.muted))
+    phys = size * 2
+    px = QPixmap(phys, phys)
+    px.setDevicePixelRatio(2.0)
+    px.fill(Qt.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.drawPixmap(0, 0, icons.pixmap(type_name, pal.muted, size))
+    p.setPen(Qt.NoPen)
+    p.setBrush(dot)
+    r = max(2.5, size * 0.2)
+    p.drawEllipse(QPointF(size - r, size - r), r, r)
+    p.end()
+    return QIcon(px)
 
 
 def _swatch(color: str):

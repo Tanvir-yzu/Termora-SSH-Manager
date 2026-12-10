@@ -32,10 +32,10 @@ from app.terminal.session_manager import TerminalSessionManager
 from app.ui.components import icons
 from app.ui.components.ai_assistant import AIAssistant
 from app.ui.components.snippets import SnippetPanel
-from app.ui.components.terminal_tabs import TerminalTabBar
+from app.ui.components.terminal_tabs import TerminalTabBar, session_icon
 from app.ui.components.theme_picker import ThemePicker
 from app.ui.components.terminal_pane import PaneArea, TerminalSession
-from app.ui.components.widgets import button, confirm, label, tool_button
+from app.ui.components.widgets import SearchEdit, StatusDot, button, confirm, fmt_pct, label, tool_button
 from app.ui.pages.base import Page
 from app.ui.themes import theme
 
@@ -101,6 +101,11 @@ class TerminalPage(Page):
         self.session_badge.hide()
         tl.addWidget(title)
         tl.addWidget(self.session_badge)
+        self.search = SearchEdit("Search sessions…")
+        self.search.setObjectName("TerminalSearch")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._search_sessions)
+        tl.addWidget(self.search)
         tl.addStretch(1)
         for b in (self.btn_themes, self.btn_ai, self.btn_snippets, self.btn_new):
             tl.addWidget(b)
@@ -157,6 +162,7 @@ class TerminalPage(Page):
         self.splitter.setStretchFactor(1, 0)
         self.splitter.setSizes([1000, 380])
         self.root.addWidget(self.splitter, 1)
+        self._build_status_bar()
         visible = bool(self.ctx.settings.get("terminal_snippets_visible"))
         self.side.setCurrentWidget({"ai": self.assistant, "themes": self.themes}.get(
             self.ctx.settings.get("terminal_side_tab"), self.snippets))
@@ -167,6 +173,8 @@ class TerminalPage(Page):
         self.btn_themes.clicked.connect(lambda: self._toggle_side(self.themes))
         self.side.currentChanged.connect(lambda _i: self._side_changed())
         self.ctx.bus.open_terminal.connect(self.open_server)
+        self.ctx.bus.snapshot.connect(lambda *_a: self._update_status_bar())
+        self.ctx.bus.monitoring_changed.connect(lambda *_a: self._update_status_bar())
         self._install_shortcuts()
 
     # -- start screen -----------------------------------------------------------------------------------
@@ -540,10 +548,9 @@ class TerminalPage(Page):
         i = self.tabs.indexOf(area)
         if i < 0:
             return
-        from app.ui.pages.base import dot_icon
         tab = area.active
         state = {"connected": "online", "connecting": "connecting", "error": "offline"}.get(tab.state, "unknown")
-        self.tabs.setTabIcon(i, dot_icon(state))
+        self.tabs.setTabIcon(i, session_icon(tab.profile.kind, state))
         n = len(area.sessions())
         name = getattr(area, "custom_title", "") or tab.title
         self.tabs.setTabText(i, name + (f"  ⧉{n}" if n > 1 else ""))
@@ -551,6 +558,7 @@ class TerminalPage(Page):
         detail = tab.server.target if tab.is_ssh and tab.server else "Local terminal"
         tip = f"{detail}\n{screen_title}" if screen_title else detail
         self.tabs.setTabToolTip(i, tip + "\nDouble-click to rename · right-click for colour")
+        self._update_status_bar()
 
     # -- queries ------------------------------------------------------------------------------------------
     def current_area(self) -> PaneArea | None:
@@ -585,6 +593,78 @@ class TerminalPage(Page):
         self.session_badge.setText(f"{n} running" if n else "")
         self.session_badge.setVisible(bool(n))
         self.ctx.bus.sessions_changed.emit(n)
+        self._update_status_bar()
+
+    def _search_sessions(self, text: str) -> None:
+        """Jump to the first tab whose title or target matches the header search text."""
+        text = text.strip().casefold()
+        if not text:
+            return
+        for i in range(self.tabs.count()):
+            area = self.tabs.widget(i)
+            if not isinstance(area, PaneArea):
+                continue
+            tab = area.active
+            target = tab.server.target if tab.is_ssh and tab.server else ""
+            if text in f"{tab.title} {target}".casefold():
+                self.tabs.setCurrentIndex(i)
+                return
+
+    def _build_status_bar(self) -> None:
+        bar = QWidget()
+        bar.setObjectName("TerminalStatusBar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(14, 4, 14, 4)
+        lay.setSpacing(14)
+        self.sb_dot = StatusDot("unknown", 9)
+        self.sb_server = label("", "mono")
+        self.sb_state = label("", "muted")
+        self.sb_cpu = label("", "muted")
+        self.sb_mem = label("", "muted")
+        self.sb_disk = label("", "muted")
+        self.sb_count = label("", "muted")
+        lay.addWidget(self.sb_dot)
+        lay.addWidget(self.sb_server)
+        lay.addWidget(self.sb_state)
+        lay.addStretch(1)
+        lay.addWidget(self.sb_cpu)
+        lay.addWidget(self.sb_mem)
+        lay.addWidget(self.sb_disk)
+        lay.addWidget(self.sb_count)
+        self.root.addWidget(bar)
+        self._update_status_bar()
+
+    def _update_status_bar(self) -> None:
+        """Live metrics come from the existing monitoring API; they show real data when the server
+        is monitored (or has a recent persisted snapshot) and "—" otherwise — never fake values."""
+        cur = self.current_tab()
+        if cur is not None and cur.is_ssh and cur.server:
+            s = cur.server
+            state = {"connected": "online", "connecting": "connecting",
+                     "error": "offline"}.get(cur.state, "unknown")
+            self.sb_dot.set_state(state)
+            self.sb_server.setText(f"{s.name} · {s.username}@{s.host}")
+            self.sb_state.setText({"connecting": "Connecting…", "connected": "Connected",
+                                   "disconnected": "Disconnected", "error": "Error",
+                                   "idle": ""}.get(cur.state, cur.state))
+            snap = self.shell.monitors.last.get(s.id) or self.ctx.monitoring_repo.latest(s.id)
+            if snap and snap.ssh_ok:
+                self.sb_cpu.setText(f"CPU {fmt_pct(snap.cpu_percent)}")
+                self.sb_mem.setText(f"RAM {fmt_pct(snap.mem_percent)}")
+                self.sb_disk.setText(f"Disk {fmt_pct(snap.disk_percent)}")
+            else:
+                self.sb_cpu.setText("CPU —")
+                self.sb_mem.setText("RAM —")
+                self.sb_disk.setText("Disk —")
+        else:
+            self.sb_dot.set_state("unknown")
+            self.sb_server.setText("")
+            self.sb_state.setText("No active SSH session")
+            self.sb_cpu.setText("")
+            self.sb_mem.setText("")
+            self.sb_disk.setText("")
+        n = self.active_count()
+        self.sb_count.setText(f"{n} active session{'s' if n != 1 else ''}")
 
     # -- page hooks -------------------------------------------------------------------------------------
     def on_show(self) -> None:

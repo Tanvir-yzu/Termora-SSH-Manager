@@ -24,6 +24,8 @@ class Palette:
     accent_hover: str
     accent_text: str
     accent_soft: str
+    cyan: str
+    purple: str
     success: str
     warning: str
     danger: str
@@ -32,18 +34,20 @@ class Palette:
 
 
 DARK = Palette(
-    name="dark", window="#0b0f17", sidebar="#080b11", surface="#121826", surface2="#1a2233",
-    hover="#212b40", border="#232d42", border_strong="#344159", text="#e8eef7", muted="#93a0b4",
-    subtle="#5f6b80", accent="#4f8cff", accent_hover="#6b9eff", accent_text="#ffffff",
-    accent_soft="rgba(79,140,255,0.16)", success="#3dd68c", warning="#e8b04b", danger="#f4655f",
-    danger_soft="rgba(244,101,95,0.14)", selection="rgba(79,140,255,0.30)",
+    name="dark", window="#080D18", sidebar="#0B1120", surface="#111A2B", surface2="#172238",
+    hover="#1E293B", border="#263449", border_strong="#334155", text="#F1F5F9", muted="#94A3B8",
+    subtle="#64748B", accent="#3B82F6", accent_hover="#60A5FA", accent_text="#FFFFFF",
+    accent_soft="rgba(59,130,246,0.16)", cyan="#22D3EE", purple="#8B5CF6",
+    success="#22C55E", warning="#F59E0B", danger="#EF4444",
+    danger_soft="rgba(239,68,68,0.14)", selection="rgba(59,130,246,0.30)",
 )
 
 LIGHT = Palette(
     name="light", window="#f3f5f9", sidebar="#e9edf4", surface="#ffffff", surface2="#f5f7fb",
     hover="#e6ebf4", border="#dfe4ee", border_strong="#c6cfdf", text="#17202e", muted="#5a6678",
     subtle="#8b96a8", accent="#2f6bff", accent_hover="#1f5af0", accent_text="#ffffff",
-    accent_soft="rgba(47,107,255,0.10)", success="#16a34a", warning="#b7791f", danger="#dc2626",
+    accent_soft="rgba(47,107,255,0.10)", cyan="#0891b2", purple="#7c3aed",
+    success="#16a34a", warning="#b7791f", danger="#dc2626",
     danger_soft="rgba(220,38,38,0.10)", selection="rgba(47,107,255,0.16)",
 )
 
@@ -306,6 +310,18 @@ QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 
 #CmdSep {{ background: {p.border}; margin: 0 4px; }}
 #ExplorerPane QTreeView, #ExplorerPane QTableView, #ExplorerPane #IconView, #ExplorerPane QListWidget#QuickAccess,
 #ExplorerPane QTreeWidget#SearchResults {{ background: {p.surface}; }}
+
+/* ---------- terminal page status bar, find bar & header search ---------- */
+#TerminalStatusBar {{ background: {p.surface}; border-top: 1px solid {p.border}; }}
+#TerminalStatusBar QLabel {{ color: {p.muted}; font-size: 8.5pt; }}
+#TerminalStatusBar QLabel[role="mono"] {{ font-family: "Cascadia Mono", Consolas, monospace; }}
+#TerminalStatusBar QLabel[role="badge"] {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 9px;
+    padding: 1px 8px; color: {p.muted}; font-size: 8.5pt; }}
+#TerminalFindBar {{ background: {p.surface2}; border: 1px solid {p.border_strong}; border-radius: 8px; }}
+#TerminalFindBar QLineEdit {{ background: {p.surface}; border: none; padding: 3px 6px; }}
+#TerminalFindBar QToolButton {{ background: transparent; border: none; padding: 2px 4px; }}
+#TerminalSearch {{ background: {p.surface2}; }}
+#TerminalTopBar QLineEdit#TerminalSearch {{ min-width: 160px; max-width: 260px; }}
 """
 
 

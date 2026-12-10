@@ -11,10 +11,11 @@ import re
 from typing import Callable
 
 import pyte
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontInfo, QFontMetricsF, QGuiApplication, QKeyEvent,
                            QMouseEvent, QPainter, QPaintEvent, QResizeEvent, QWheelEvent)
-from PySide6.QtWidgets import QMenu, QScrollBar, QWidget, QHBoxLayout, QSizePolicy
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QScrollBar, QSizePolicy, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from app.terminal.autocomplete import InputTracker, Suggestion, SuggestionPopup, should_record
 from app.terminal.screen import BRACKETED_PASTE, DECCKM, TerminalScreen
@@ -158,6 +159,7 @@ class TerminalView(QWidget):
     scroll_changed = Signal()
     scheme_changed = Signal(str)      # background colour
     command_entered = Signal(str)   # a command the user ran at the shell prompt (for suggestions)
+    find_requested = Signal()        # the user asked to open the in-terminal search bar
 
     def __init__(self, parent: QWidget | None = None, *, font_family: str = "Cascadia Mono",
                  font_size: int = 11, scrollback: int = 5000, scheme: str = "dark",
@@ -181,6 +183,12 @@ class TerminalView(QWidget):
         self._selecting = False
         self._cursor_on = True
         self._colors: dict[str, QColor] = {}
+        self._search_query = ""
+        self._search_matches: list[tuple[int, int, int]] = []   # (line, start col, end col)
+        self._search_by_line: dict[int, list[tuple[int, int]]] = {}
+        self._search_index = -1
+        self._search_match = QColor("#F59E0B")
+        self._search_current = QColor("#F59E0B")
         self.context_actions: list[tuple[str, Callable[[], None]]] = []
         # autocomplete
         self.suggestion_provider: Callable[[str], list[Suggestion]] | None = None
@@ -205,6 +213,11 @@ class TerminalView(QWidget):
         self._colors = {k: QColor(v) for k, v in scheme.items()}
         self._hex_cache: dict[str, QColor] = {}
         self._scheme_name = name if name in SCHEMES else "openssh-dark"
+        yellow = self._colors.get("brown", QColor("#F59E0B"))
+        self._search_match = QColor(yellow)
+        self._search_match.setAlpha(70)
+        self._search_current = QColor(yellow)
+        self._search_current.setAlpha(150)
         self.scheme_changed.emit(scheme["background"])
         self._configure_popup()
         self.update()
@@ -353,19 +366,22 @@ class TerminalView(QWidget):
             y = y0 + row * ch
             x = 0
             n = len(cells)
+            has_search = bool(self._search_by_line)
             while x < n:
                 c = cells[x]
                 fg_name, bg_name = c.fg, c.bg
                 reverse = c.reverse
                 selected = sel is not None and self._in_selection(sel, abs_line, x)
-                key = (fg_name, bg_name, c.bold, c.italics, c.underscore, c.strikethrough, reverse, selected)
+                sk = self._match_kind(abs_line, x) if has_search else 0
+                key = (fg_name, bg_name, c.bold, c.italics, c.underscore, c.strikethrough, reverse, selected, sk)
                 start = x
                 chars = [c.data or " "]
                 x += 1
                 while x < n:
                     d = cells[x]
                     sel2 = sel is not None and self._in_selection(sel, abs_line, x)
-                    if (d.fg, d.bg, d.bold, d.italics, d.underscore, d.strikethrough, d.reverse, sel2) != key:
+                    sk2 = self._match_kind(abs_line, x) if has_search else 0
+                    if (d.fg, d.bg, d.bold, d.italics, d.underscore, d.strikethrough, d.reverse, sel2, sk2) != key:
                         break
                     chars.append(d.data if d.data else "")
                     x += 1
@@ -375,6 +391,10 @@ class TerminalView(QWidget):
                     fg, bg = bg, fg
                 if selected:
                     bg = sel_color
+                elif sk == 2:
+                    bg = self._search_current
+                elif sk == 1:
+                    bg = self._search_match
                 rect = QRectF(x0 + start * cw, y, (x - start) * cw, ch)
                 if bg != bg_default:
                     p.fillRect(rect, bg)
@@ -606,10 +626,82 @@ class TerminalView(QWidget):
             self.paste()
 
     def _clear_scrollback(self) -> None:
+        self.clear_scrollback()
+
+    def clear_scrollback(self) -> None:
         self.screen.clear_history()
         self.scroll_offset = 0
         self.clear_selection()
         self.scroll_changed.emit()
+
+    # -- in-terminal search -------------------------------------------------------------------------
+    def search(self, text: str) -> int:
+        """Run a case-insensitive search over scrollback; returns the match count."""
+        self._search_query = text
+        self._search_matches = []
+        self._search_by_line = {}
+        if text:
+            needle = text.casefold()
+            for line in range(self.screen.total_lines):
+                hay = self.screen.line_text(line).casefold()
+                pos = 0
+                while True:
+                    hit = hay.find(needle, pos)
+                    if hit < 0:
+                        break
+                    self._search_matches.append((line, hit, hit + len(text)))
+                    pos = hit + 1
+            for m in self._search_matches:
+                self._search_by_line.setdefault(m[0], []).append((m[1], m[2]))
+        self._search_index = 0 if self._search_matches else -1
+        if self._search_matches:
+            self._reveal_match()
+        else:
+            self.update()
+        return len(self._search_matches)
+
+    def next_match(self, step: int = 1) -> bool:
+        if not self._search_matches:
+            return False
+        self._search_index = (self._search_index + step) % len(self._search_matches)
+        self._reveal_match()
+        return True
+
+    def prev_match(self) -> bool:
+        return self.next_match(-1)
+
+    def clear_search(self) -> None:
+        self._search_query = ""
+        self._search_matches = []
+        self._search_by_line = {}
+        self._search_index = -1
+        self.update()
+
+    def match_position(self) -> int:
+        """1-based index of the current match, or 0 when there are none."""
+        return (self._search_index + 1) if self._search_matches else 0
+
+    def _match_kind(self, line: int, col: int) -> int:
+        segs = self._search_by_line.get(line)
+        if not segs:
+            return 0
+        current = None
+        if 0 <= self._search_index < len(self._search_matches):
+            current = self._search_matches[self._search_index]
+        for s, e in segs:
+            if s <= col < e:
+                return 2 if current is not None and current[0] == line and current[1] == s else 1
+        return 0
+
+    def _reveal_match(self) -> None:
+        if not (0 <= self._search_index < len(self._search_matches)):
+            return
+        line, _s, _e = self._search_matches[self._search_index]
+        top = max(0, line - self.screen.lines // 2)
+        top = min(top, len(self.screen.history))
+        self.scroll_offset = max(0, len(self.screen.history) - top)
+        self.scroll_changed.emit()
+        self.update()
 
     # -- scrolling --------------------------------------------------------------------------------------
     def scroll_by(self, lines: int) -> None:
@@ -677,6 +769,12 @@ class TerminalView(QWidget):
             return
         if ctrl_shift and key == Qt.Key_Minus:
             self.zoom(-1)
+            return
+        if ctrl_shift and key == Qt.Key_F:
+            self.find_requested.emit()
+            return
+        if key == Qt.Key_F3 and not (mods & Qt.ControlModifier) and self._search_matches:
+            self.next_match(-1 if (mods & Qt.ShiftModifier) else 1)
             return
         seq = key_to_sequence(key, e.text(), mods, DECCKM in self.screen.mode)
         if seq:
@@ -793,18 +891,100 @@ class TerminalWidget(QWidget):
         self.view = TerminalView(self, **kwargs)
         self.bar = QScrollBar(Qt.Vertical, self)
         self.bar.setObjectName("terminalScrollBar")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        lay.addWidget(self.view, 1)
-        lay.addWidget(self.bar)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._build_find_bar())
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addWidget(self.view, 1)
+        row.addWidget(self.bar)
+        outer.addLayout(row, 1)
         self._sync = False
         self.view.scroll_changed.connect(self._update_bar)
         self.view.scheme_changed.connect(self._bar_background)
+        self.view.find_requested.connect(self._toggle_find)
         self._bar_background(self.view._colors["background"].name())
         self.bar.valueChanged.connect(self._bar_moved)
         self.setFocusProxy(self.view)
         self._update_bar()
+
+    def _build_find_bar(self) -> QFrame:
+        bar = QFrame()
+        self.find_bar = bar
+        bar.setObjectName("TerminalFindBar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setSpacing(4)
+        self.find_input = QLineEdit()
+        self.find_input.setPlaceholderText("Find in terminal")
+        self.find_input.setClearButtonEnabled(True)
+        self.find_input.returnPressed.connect(self._find_next)
+        self.find_input.textChanged.connect(self._on_find_text)
+        self.find_input.installEventFilter(self)
+        lay.addWidget(self.find_input, 1)
+        self.find_count = QLabel("")
+        self.find_count.setObjectName("muted")
+        lay.addWidget(self.find_count)
+        prev = QToolButton()
+        prev.setText("↑")
+        prev.setToolTip("Previous match (Shift+F3)")
+        prev.setAutoRaise(True)
+        prev.clicked.connect(self._find_prev)
+        nxt = QToolButton()
+        nxt.setText("↓")
+        nxt.setToolTip("Next match (F3 / Enter)")
+        nxt.setAutoRaise(True)
+        nxt.clicked.connect(self._find_next)
+        close = QToolButton()
+        close.setText("✕")
+        close.setToolTip("Close search (Esc)")
+        close.setAutoRaise(True)
+        close.clicked.connect(self.hide_find)
+        for b in (prev, nxt, close):
+            lay.addWidget(b)
+        bar.hide()
+        return bar
+
+    def eventFilter(self, obj, ev) -> bool:
+        if obj is self.find_input and ev.type() == QEvent.KeyPress and ev.key() == Qt.Key_Escape:
+            self.hide_find()
+            return True
+        return super().eventFilter(obj, ev)
+
+    def _toggle_find(self) -> None:
+        if self.find_bar.isHidden():
+            self.find_bar.show()
+            self.find_input.setFocus()
+            self.find_input.selectAll()
+            self._on_find_text(self.find_input.text())
+        else:
+            self.hide_find()
+
+    def hide_find(self) -> None:
+        self.view.clear_search()
+        self.find_bar.hide()
+        self.view.setFocus()
+
+    def _on_find_text(self, text: str) -> None:
+        self.view.search(text)
+        self._update_find_count()
+
+    def _find_next(self) -> None:
+        if self.view.next_match(1):
+            self._update_find_count()
+
+    def _find_prev(self) -> None:
+        if self.view.prev_match():
+            self._update_find_count()
+
+    def _update_find_count(self) -> None:
+        total = len(self.view._search_matches)
+        if total:
+            self.find_count.setText(f"{self.view.match_position()}/{total}")
+        else:
+            self.find_count.setText("no matches" if self.find_input.text() else "")
 
     def _bar_background(self, color: str) -> None:
         fg = QColor(self.view._colors["foreground"])

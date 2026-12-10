@@ -12,8 +12,12 @@ from app.security.credentials import CredentialStore
 
 
 @pytest.fixture
-def page(qtbot, tmp_path, memory_keyring):
-    ctx = AppContext(tmp_path / "t.db", credentials=CredentialStore("TabTest"), openssh=detect(probe_version=False))
+def page(qtbot, tmp_path, memory_keyring, monkeypatch):
+    # Splits and duplicates call connect_session(); without this they ran a real ssh-keyscan against
+    # example.com, slowing teardown and risking a modal host-key dialog that hangs the suite.
+    from app.ui.components.terminal_pane import TerminalSession
+    monkeypatch.setattr(TerminalSession, "connect_session", lambda self: None)
+    ctx =AppContext(tmp_path / "t.db", credentials=CredentialStore("TabTest"), openssh=detect(probe_version=False))
     ctx.settings.set("confirm_on_close_sessions", False)
     from app.ui.main_window import MainWindow
     w = MainWindow(ctx)
