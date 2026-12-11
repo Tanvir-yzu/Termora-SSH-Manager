@@ -64,6 +64,9 @@ secrets to plugins and checks every action they request through it. **Only insta
 | `read_servers` | list saved servers (allow-listed fields); server events (`on_server_connect`, `on_server_disconnect`, `on_server_select`) |
 | `execute_command` | run commands on servers through Termora — **each run is approved by you** |
 | `read_terminal_output` | terminal events: `on_terminal_open`, `on_command_run` (typed commands, with obvious secrets masked — best effort) |
+| `read_terminal_screen` | watch an open terminal live: the current screen plus everything it prints (prompts, file contents, anything typed that echoes). A pane being watched shows **● Shared with <plugin>** in its header, and the start is written to the activity log |
+| `send_terminal_input` | type into a watched terminal — **you approve each terminal first** (Termora dialog); the pane header then says *can type*. Taken back when the plugin calls `revoke_input`, stops watching, is stopped or the pane closes |
+| `open_public_tunnel` | put something the plugin serves on `127.0.0.1` on the internet through your tunnel program (ngrok, Cloudflare quick tunnel or LocalXpose, the same ones LAN Share uses) — **you confirm every start** in a Termora dialog that names the provider. One tunnel per plugin; it stops at the time limit you approved, when the plugin stops and when Termora closes |
 | `access_sftp` | list directories on servers through Termora's SFTP |
 | `access_network` | let the plugin process open network connections |
 | `show_notifications` | show notifications in Termora |
@@ -162,6 +165,14 @@ def activate(ctx: tp.PluginContext):
 | `ctx.panel(id).render(spec)` / `.update(element, **props)` / `@panel.on(element, event)` | register_sidebar | declarative UI |
 | `ctx.add_menu_item`, `ctx.add_context_menu`, `ctx.register_command`, `ctx.add_sidebar_panel` | register_menu / register_sidebar | runtime contributions (validated like the manifest) |
 | `@ctx.on(hook)` | see hooks | `on_server_connect`, `on_server_disconnect`, `on_terminal_open`, `on_command_run`, `on_server_select` — only delivered when declared in `hooks` and permitted |
+| `ctx.terminals.list()` | read_terminal_screen | open terminals: `[{id, title, kind ("local" or "ssh"), cols, rows, running, server?}]` (`server` only with read_servers) |
+| `ctx.terminals.watch(id, on_output, on_closed=None)` | read_terminal_screen | returns the info plus `snapshot` (the screen and recent scrollback as ANSI text) and `seq`; then `on_output(data, {cols, rows, seq})` for every later chunk (batched ~30 ms, chunks with `seq` above the snapshot's came after it) and `on_closed()` when the pane closes. Calling it again gives a fresh snapshot |
+| `ctx.terminals.unwatch(id)` | read_terminal_screen | stop watching (also drops typing) |
+| `ctx.terminals.request_input(id, reason)` / `.revoke_input(id)` | send_terminal_input | ask the user to allow typing (raises `tp.UserDenied` on no) / give it back |
+| `ctx.terminals.write(id, text)` | send_terminal_input | type text (≤ 8000 characters, `\r` for Enter); ignored and logged unless the user allowed typing for that pane |
+| `ctx.tunnel.providers()` | open_public_tunnel | installed tunnel programs: `[{key, name, note}]` (empty when none is installed) |
+| `ctx.tunnel.start(port, provider, minutes=60, reason, on_state=None)` | open_public_tunnel | asks the user, then starts (raises `tp.UserDenied` on no). `port` 1024–65535 on 127.0.0.1, `minutes` 30, 60, 240 or 0 (until stopped). `on_state(state, url, message)` runs for `starting`, `running` (url = the public https link), `failed` and `stopped`. Blocks while the user decides, so call it from a thread |
+| `ctx.tunnel.stop()` | open_public_tunnel | stop the plugin's tunnel (returns whether one was running) |
 | `@ctx.command(id)` | — | handler for a declared command |
 | `ctx.settings.get(key, default)` / `.set(key, value)`, `@ctx.on_settings_changed` | — | the plugin's own settings |
 | `ctx.log.debug/info/warning/error(msg)` | — | shown in Settings → Plugins → Plugin log (`print` output is captured too) |
@@ -175,6 +186,13 @@ Errors: `tp.PermissionDenied`, `tp.UserDenied`, `tp.PluginError`.
 `value`, `label`, `checked`, `detail`), `select(id, options, value)`, `status(id, text, level)`,
 `outputs(id, tabs)` (tabs: `id`, `title`, `text`, `status`), `divider()`. Events: `click` (buttons), `submit`
 (Enter in an input), `change` (checklist, select).
+
+Layout: a long panel scrolls; inputs, selects and checklists take their height from the font, so text is never cut
+off at 125%/150% display scaling or with a larger font. In a `row` that holds fields, the fields share the width and
+a button beside them keeps its own size. `input(..., size="short")` keeps a field for a few characters (a port, a
+count) narrow. `input(..., readonly=True, copy=True)` makes a field the user can select but not edit, with a
+**Copy** button (Termora copies it). Older Termora ignores these options; to stay compatible with it, add them to
+the node (`{**ui.input("port", "Port"), "size": "short"}`) instead of passing them as arguments.
 
 **Available modules.** Plugins run on Python 3.12. In the packaged Termora the plugin host bundles these standard
 library modules: json, re, time, datetime, threading, textwrap, collections, dataclasses, typing, itertools,
@@ -212,6 +230,14 @@ app/ui/components/plugins/   approval dialog, declarative renderer, Settings →
 app/ui/pages/plugin_panel_page.py
 resources/plugins/broadcast_command/
 ```
+
+Terminal sharing: `app/terminal/share_registry.py` (TerminalRegistry on `ctx.terminals`: ids for open panes, output
+signal, ANSI snapshot of the pyte screen); `PluginAPI` keeps per-plugin watches, batches output into
+`terminal.output` notifications, and takes `terminal.write` notifications only after the input approval.
+
+Internet sharing for plugins: `tunnel.*` in `app/plugins/api.py` reuses `app/services/public_tunnel.py` (the LAN Share
+tunnel runner). The confirmation is `TunnelApprovalDialog`; the host keeps the timer and stops the tunnel itself, so a
+plugin cannot keep it running past the limit or after it stops.
 
 Hook sources (EventBus): `server_connected` / `server_disconnected` (terminal SSH session start / end),
 `terminal_opened`, `command_run` (terminal Enter), `server_selected` (Server Manager).

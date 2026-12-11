@@ -70,5 +70,74 @@ class CommandApprovalDialog(QDialog):
             self.ack.toggled.connect(self.btn_run.setEnabled)
 
 
+class TerminalInputApprovalDialog(QDialog):
+    """A plugin asks to type into one terminal (for example to let a remote viewer type)."""
+
+    def __init__(self, plugin_name: str, terminal_title: str, reason: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Allow plugin to type")
+        self.setMinimumWidth(520)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(22, 20, 22, 16)
+        v.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(IconLabel("shield", "warning", 22))
+        head.addWidget(label(f"The plugin <b>{_html(plugin_name)}</b> wants to type into the terminal "
+                             f"<b>{_html(terminal_title)}</b>", "h2", wrap=True), 1)
+        v.addLayout(head)
+        if reason:
+            v.addWidget(label(_html(reason), "muted", wrap=True))
+        box = QLabel("⚠ Anything typed there runs as <b>you</b>, with your access on that machine or server. "
+                     "Only allow this for someone you trust.")
+        box.setWordWrap(True)
+        box.setObjectName("SetupBanner")
+        box.setContentsMargins(12, 10, 12, 10)
+        v.addWidget(box)
+        v.addWidget(label("You can take typing back in the plugin at any time; stopping the plugin or closing "
+                          "the terminal ends it too.", "subtle", wrap=True))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(button("Deny", on_click=self.reject))
+        row.addWidget(button("Allow typing", "terminal", "danger", on_click=self.accept))
+        v.addLayout(row)
+
+
+class TunnelApprovalDialog(QDialog):
+    """A plugin asks to put one of its local ports on the internet through the user's tunnel program."""
+
+    def __init__(self, plugin_name: str, provider_name: str, provider_note: str, port: int, limit: str,
+                 reason: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Share over the internet")
+        self.setMinimumWidth(540)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(22, 20, 22, 16)
+        v.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(IconLabel("globe", "warning", 22))
+        head.addWidget(label(f"The plugin <b>{_html(plugin_name)}</b> wants to share over the internet with "
+                             f"<b>{_html(provider_name)}</b>", "h2", wrap=True), 1)
+        v.addLayout(head)
+        if reason:
+            v.addWidget(label(_html(reason), "muted", wrap=True))
+        box = QLabel(f"⚠ Anyone in the world who gets the link can reach what the plugin serves on this PC "
+                     f"(port {int(port)}) until it stops. The traffic passes through {_html(provider_name)}'s "
+                     "servers (encrypted with https on the way).")
+        box.setWordWrap(True)
+        box.setObjectName("SetupBanner")
+        box.setContentsMargins(12, 10, 12, 10)
+        v.addWidget(box)
+        when = "It has no time limit. It stops" if limit == "no time limit" else f"It stops after {_html(limit)}, or"
+        v.addWidget(label(f"{_html(provider_note)} {when} when the plugin stops it, the plugin is turned off or "
+                          "Termora closes.", "subtle", wrap=True))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(button("Cancel", on_click=self.reject))
+        row.addWidget(button("Share over the internet", "globe", "danger", on_click=self.accept))
+        v.addLayout(row)
+
+
 def _html(text: str) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

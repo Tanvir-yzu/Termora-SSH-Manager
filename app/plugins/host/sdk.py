@@ -73,8 +73,13 @@ class ui:
         return ui._node("button", id=id, label=label, style=style, enabled=enabled)
 
     @staticmethod
-    def input(id: str, label: str = "", value: str = "", placeholder: str = "") -> dict:
-        return ui._node("input", id=id, label=label, value=value, placeholder=placeholder)
+    def input(id: str, label: str = "", value: str = "", placeholder: str = "", readonly: bool = False,
+              copy: bool = False, size: str | None = None) -> dict:
+        """A text field. ``readonly`` keeps the user from editing it (they can still select the text);
+        ``copy`` adds a Copy button beside it that copies the text in Termora (no event is sent);
+        ``size="short"`` keeps a field for a few characters (a port, a count) narrow in a row."""
+        return ui._node("input", id=id, label=label, value=value, placeholder=placeholder,
+                        readonly=readonly or None, copy=copy or None, size=size)
 
     @staticmethod
     def textarea(id: str, label: str = "", value: str = "", placeholder: str = "", rows: int = 4,
@@ -199,6 +204,80 @@ class _Sftp:
         return self._ctx._request("sftp.list", {"server": int(server_id), "path": path}, timeout=120)
 
 
+class _Terminals:
+    """Open terminal panes: watch their output and, after the user allows it per terminal, type into them.
+
+    Needs ``read_terminal_screen`` (list / watch) and ``send_terminal_input`` (request_input / write)."""
+
+    def __init__(self, ctx: PluginContext):
+        self._ctx = ctx
+
+    def list(self) -> list[dict]:
+        """[{"id", "title", "kind", "server" (only with read_servers), "cols", "rows", "running", "watching"}]."""
+        return self._ctx._request("terminal.list", {})
+
+    def watch(self, terminal_id: str, on_output: Callable[[str, dict], None],
+              on_closed: Callable[[], None] | None = None) -> dict:
+        """Start streaming ``terminal_id``. Returns its info plus ``snapshot`` (the current screen as ANSI text)
+        and ``seq``. ``on_output(data, info)`` then receives every later chunk (info = {"cols", "rows", "seq"};
+        chunks with seq above the returned seq came after the snapshot). ``on_closed()`` runs when the pane is
+        closed. Calling watch() again returns a fresh snapshot (for a viewer that joins later). Termora marks
+        the pane as shared while you watch it."""
+        with self._ctx._lock:
+            self._ctx._terminal_handlers[terminal_id] = (on_output, on_closed)
+        try:
+            return self._ctx._request("terminal.subscribe", {"terminal": terminal_id})
+        except Exception:
+            with self._ctx._lock:
+                self._ctx._terminal_handlers.pop(terminal_id, None)
+            raise
+
+    def unwatch(self, terminal_id: str) -> None:
+        with self._ctx._lock:
+            self._ctx._terminal_handlers.pop(terminal_id, None)
+        self._ctx._request("terminal.unsubscribe", {"terminal": terminal_id})
+
+    def request_input(self, terminal_id: str, reason: str = "") -> bool:
+        """Ask the user (Termora dialog) to allow typing into a watched terminal. UserDenied if they say no."""
+        return bool(self._ctx._request("terminal.request_input", {"terminal": terminal_id, "reason": reason},
+                                       timeout=600))
+
+    def revoke_input(self, terminal_id: str) -> None:
+        self._ctx._request("terminal.revoke_input", {"terminal": terminal_id})
+
+    def write(self, terminal_id: str, data: str) -> None:
+        """Send keystrokes (fire and forget; ignored and logged unless typing was allowed for this terminal)."""
+        self._ctx._notify("terminal.write", {"terminal": terminal_id, "data": data})
+
+
+class _Tunnel:
+    """Share something the plugin serves on 127.0.0.1 over the internet, through the user's tunnel program
+    (ngrok, Cloudflare quick tunnel or LocalXpose — see Settings → Internet Sharing). Needs open_public_tunnel.
+    The user confirms every start in a Termora dialog that names the provider; Termora stops the tunnel after
+    the time limit, when the plugin stops and when Termora closes."""
+
+    MINUTES = (0, 30, 60, 240)          # allowed time limits (0 = until stopped)
+
+    def __init__(self, ctx: PluginContext):
+        self._ctx = ctx
+
+    def providers(self) -> list[dict]:
+        """Installed tunnel programs: [{key, name, note}] (empty when none is installed)."""
+        return list(self._ctx._request("tunnel.providers", {}))
+
+    def start(self, port: int, provider: str = "", minutes: int = 60, reason: str = "",
+              on_state: Callable[[str, str, str], None] | None = None) -> dict:
+        """Ask the user, then start. Blocks until the user decides (UserDenied on no). ``on_state(state, url,
+        message)`` then runs for "starting", "running" (url = the public https link), "failed" and "stopped"."""
+        with self._ctx._lock:
+            self._ctx._tunnel_handler = on_state
+        return self._ctx._request("tunnel.start", {"port": int(port), "provider": provider, "minutes": int(minutes),
+                                                   "reason": reason}, timeout=600)
+
+    def stop(self) -> bool:
+        return bool(self._ctx._request("tunnel.stop", {}))
+
+
 class _Settings:
     def __init__(self, ctx: PluginContext):
         self._ctx = ctx
@@ -223,6 +302,10 @@ class PluginContext:
         self.ssh = _Ssh(self)
         self.sftp = _Sftp(self)
         self.settings = _Settings(self)
+        self.terminals = _Terminals(self)
+        self._terminal_handlers: dict[str, tuple] = {}
+        self.tunnel = _Tunnel(self)
+        self._tunnel_handler: Callable | None = None
         self._hooks: dict[str, list[Callable]] = {}
         self._commands: dict[str, Callable] = {}
         self._ui_handlers: dict[tuple, Callable] = {}

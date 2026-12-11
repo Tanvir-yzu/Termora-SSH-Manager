@@ -22,7 +22,7 @@ _ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
 # props each element type may carry (beyond type/id/children) and how to clean them
 _PROPS = {
     "heading": {"text"}, "text": {"text", "style"}, "button": {"label", "style", "enabled"},
-    "input": {"label", "value", "placeholder", "enabled"},
+    "input": {"label", "value", "placeholder", "enabled", "readonly", "copy", "size"},
     "textarea": {"label", "value", "placeholder", "rows", "monospace", "enabled"},
     "checklist": {"label", "items"}, "select": {"label", "options", "value"}, "status": {"text", "level"},
     "outputs": {"tabs"}, "divider": set(), "column": set(), "row": set(),
@@ -46,7 +46,9 @@ def clean_props(kind: str, props: dict) -> dict:
             out[k] = v if v in ("primary", "danger", "ghost", "muted", "mono", "subtle", "warning") else None
         elif k == "level":
             out[k] = v if v in LEVELS else "info"
-        elif k in ("enabled", "monospace"):
+        elif k == "size":
+            out[k] = v if v == "short" else None      # "short": a field for a few characters, like a port
+        elif k in ("enabled", "monospace", "readonly", "copy"):
             out[k] = bool(v)
         elif k == "rows":
             out[k] = max(1, min(30, int(v))) if isinstance(v, (int, float)) else 4

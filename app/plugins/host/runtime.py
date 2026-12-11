@@ -175,6 +175,25 @@ class Host:
                     ctx._job_backlog.setdefault(job, []).append(params.get("update") or {})
                     return
             self._submit(fn, params.get("update") or {})
+        elif method in ("terminal.output", "terminal.closed"):
+            tid = params.get("terminal")
+            with ctx._lock:
+                handlers = ctx._terminal_handlers.get(tid)
+                if handlers is not None and method == "terminal.closed":
+                    ctx._terminal_handlers.pop(tid, None)
+            if handlers is None:
+                return
+            on_output, on_closed = handlers
+            if method == "terminal.output":
+                self._submit(on_output, str(params.get("data") or ""),
+                             {"cols": params.get("cols"), "rows": params.get("rows"), "seq": params.get("seq")})
+            elif on_closed is not None:
+                self._submit(on_closed)
+        elif method == "tunnel.state":
+            handler = ctx._tunnel_handler
+            if handler is not None:
+                self._submit(handler, str(params.get("state") or ""), str(params.get("url") or ""),
+                             str(params.get("message") or ""))
         elif method == "settings.changed":
             ctx.settings.values = dict(params.get("values") or {})
             for fn in list(ctx._settings_handlers):

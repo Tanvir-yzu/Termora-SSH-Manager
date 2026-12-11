@@ -38,6 +38,8 @@ from app.ui.components.widgets import (
     label,
 )
 
+SENSITIVE = ("execute_command", "read_terminal_output", "read_terminal_screen", "send_terminal_input",
+             "open_public_tunnel", "access_network")
 STATE_ROLE = {"running": "badge-success", "starting": "badge-accent", "stopping": "badge-accent",
               "stopped": "badge", "crashed": "badge-warning", "failed": "badge-danger"}
 SECURITY_NOTE = ("Each plugin runs in its own process and can only reach Termora through the permissions you grant. "
@@ -235,7 +237,7 @@ class PluginsSettingsPanel(QWidget):
         for perm in p.manifest.permissions:
             c = QCheckBox(f"{perm} — {mf.PERMISSIONS[perm]}")
             c.setChecked(states.get(perm, False))
-            if perm in ("execute_command", "read_terminal_output", "access_network"):
+            if perm in SENSITIVE:
                 c.setToolTip("Sensitive permission")
             self.perm_checks[perm] = c
             v.addWidget(c)
@@ -247,8 +249,7 @@ class PluginsSettingsPanel(QWidget):
 
     def _save_permissions(self, plugin_id: str) -> None:
         decisions = {k: c.isChecked() for k, c in self.perm_checks.items()}
-        risky = [k for k, g in decisions.items() if g and k in ("execute_command", "read_terminal_output",
-                                                                 "access_network")]
+        risky = [k for k, g in decisions.items() if g and k in SENSITIVE]
         if risky and not confirm(self, "Grant sensitive permissions",
                                  "Grant <b>" + ", ".join(risky) + "</b>? The plugin can then "
                                  + "; ".join(mf.PERMISSIONS[r].lower() for r in risky) + ".", "Grant"):

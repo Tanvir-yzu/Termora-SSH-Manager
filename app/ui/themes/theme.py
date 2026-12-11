@@ -183,6 +183,10 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {p.ac
 QRadioButton::indicator {{ border-radius: 9px; }}
 QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; image: url({icons}/check-on.svg); }}
 QRadioButton::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; image: url({icons}/radio-dot.svg); }}
+QListWidget#PluginChecklist::indicator {{ width: 17px; height: 17px; border: 1px solid {p.border_strong}; background: {p.surface2}; border-radius: 5px; }}
+QListWidget#PluginChecklist::indicator:hover {{ border-color: {p.accent}; }}
+QListWidget#PluginChecklist::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; image: url({icons}/check-on.svg); }}
+QListWidget#PluginChecklist::item {{ padding: 6px 4px; }}
 
 /* ---------- item views ---------- */
 QTableView, QTreeView, QListView, QListWidget, QTreeWidget, QTableWidget {{

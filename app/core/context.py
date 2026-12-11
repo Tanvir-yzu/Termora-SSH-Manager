@@ -63,6 +63,8 @@ class AppContext:
         self.ssh = SSHService(self.builder)
         self.sftp = SFTPService(self.builder)
         self.monitoring = MonitoringService(self.ssh)
+        from app.terminal.share_registry import TerminalRegistry
+        self.terminals = TerminalRegistry()         # open terminal panes (watched/typed into by plugins)
         keys_dir = self.settings.get("keys_directory")
         self.key_service = KeyService(self.openssh, Path(keys_dir) if keys_dir else None)
 

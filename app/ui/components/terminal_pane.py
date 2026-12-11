@@ -117,6 +117,7 @@ class TerminalSession(QWidget):
         self.session = page.manager.create(self)
         self.session.data_received.connect(self._on_data)
         self.session.exited.connect(self._on_exit)
+        self.share_id = self.ctx.terminals.register(self)    # plugins find the pane by this id (watch / type)
         s = self.ctx.settings
 
         lay = QVBoxLayout(self)
@@ -133,6 +134,11 @@ class TerminalSession(QWidget):
         self.title_label = ElidedLabel(self._subtitle(), "mono")
         self.status_label = ElidedLabel("", "muted")
         hl.addWidget(self.dot)
+        self.share_label = QLabel("")                         # "Shared" marker while a plugin watches the pane
+        self.share_label.setObjectName("TerminalShareMarker")
+        self.share_label.setStyleSheet("color: #e5a50a; font-weight: 600;")
+        self.share_label.hide()
+        hl.addWidget(self.share_label)
         hl.addWidget(self.title_label, 2)
         hl.addWidget(self.status_label, 1)
         self.btn_ai_hint = button("Explain error", "sparkles", "primary",
@@ -430,6 +436,7 @@ class TerminalSession(QWidget):
 
     def _on_data(self, data: str) -> None:
         self.term.view.feed(data)
+        self.ctx.terminals.output.emit(self.share_id, data)
         self._tail = (self._tail + data)[-4000:]
         self._output_since_enter = (self._output_since_enter + data)[-20000:]
         if self.ctx.settings.get("ai_error_hints"):
@@ -601,8 +608,31 @@ class TerminalSession(QWidget):
             self.term.view.write_local(f"\n\x1b[90m─── {what} ───\x1b[0m\n")
         self.page.sessions_changed()
 
+    # -- sharing (app/terminal/share_registry.py, used by the plugin API) -------------------------------------
+    def share_info(self) -> dict:
+        return {"title": self.title, "kind": self.profile.kind, "server": self.server if self.is_ssh else None,
+                "cols": self.term.view.screen.columns, "rows": self.term.view.screen.lines,
+                "running": self.session.running}
+
+    def share_snapshot(self) -> str:
+        from app.terminal.share_registry import screen_to_ansi
+        return screen_to_ansi(self.term.view.screen)
+
+    def share_write(self, text: str) -> bool:
+        """Keystrokes from a plugin (never restarts a stopped session, unlike typing Enter in the pane)."""
+        if not self.session.running:
+            return False
+        self._send(text)
+        return True
+
+    def share_marker(self, text: str) -> None:
+        self.share_label.setText(text)
+        self.share_label.setToolTip(text)
+        self.share_label.setVisible(bool(text))
+
     def shutdown(self) -> None:
         """Final cleanup before the pane is destroyed: kill the process, stop its threads."""
+        self.ctx.terminals.unregister(self.share_id)
         self._user_closed = True
         self._hint_timer.stop()
         if self.history_id is not None and self.session.running:
