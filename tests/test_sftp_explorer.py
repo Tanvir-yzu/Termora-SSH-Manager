@@ -178,7 +178,9 @@ def test_cut_paste_moves_and_refuses_folder_into_itself(qtbot, page, folders, mo
     page.local_cd(str(b))
     page.local_paste()
     qtbot.waitUntil(lambda: (b / "sub" / "deep.txt").exists() and not (a / "sub").exists(), timeout=5000)
-    assert page.current_clip() is None, "a cut is used up by pasting it"
+    # The move runs in a worker thread; the cut is cleared in its done-callback, which the GUI thread
+    # gets a moment after the files have moved. Wait for that callback, not just for the files.
+    qtbot.waitUntil(lambda: page.current_clip() is None, timeout=5000)   # a cut is used up by pasting it
 
 
 def test_paste_files_copied_in_file_explorer(qtbot, page, folders):

@@ -106,6 +106,9 @@ def test_broadcast_denied_and_cancel(qtbot, window, ctx, monkeypatch):
     view.elements["command"][1].findChild(QPlainTextEdit).setPlainText("sleep 10")
     view.elements["run"][1].click()
     qtbot.waitUntil(lambda: "Not approved" in view.elements["status"][1].text(), timeout=15000)
+    # The plugin sends the status text first and re-enables Run in a second update; clicking a
+    # still-disabled button does nothing, so wait for Run to be enabled again.
+    qtbot.waitUntil(lambda: view.elements["run"][1].isEnabled(), timeout=15000)
     view.elements["run"][1].click()
     qtbot.waitUntil(lambda: view.elements["cancel"][1].isEnabled(), timeout=15000)
     view.elements["cancel"][1].click()

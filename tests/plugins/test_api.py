@@ -92,6 +92,10 @@ def activate(ctx):
     assert wait_log(qtbot, manager, p.id, "NOADD")
     manager.set_permissions(p.id, {"register_menu": True, "register_sidebar": True})
     wait_log(qtbot, manager, p.id, "ADDED")
+    # activate() runs while the restarted plugin is still "starting"; only running plugins contribute,
+    # so wait until the restart has finished. ("ADDED" can only come from the new process, so this
+    # cannot match the old one that was running before set_permissions.)
+    qtbot.waitUntil(lambda: manager.state(p.id)[0] == "running", timeout=30000)
     assert [i["id"] for _p, i in manager.active_contributions("menu_items")] == ["m1"]
     assert [i["id"] for _p, i in manager.active_contributions("context_menus")] == ["c1"]
     assert [i["id"] for _p, i in manager.active_contributions("sidebar_panels")] == ["main"]
