@@ -114,7 +114,7 @@ class MonitoringPage(Page):
         head.addWidget(self.btn_refresh)
         head.addWidget(self.btn_toggle)
         self.body.addLayout(head)
-        self.error = label("", wrap=True)
+        self.error = label("", wrap=True, selectable=True)
         self.error.setObjectName("BannerDanger")
         self.error.setContentsMargins(12, 8, 12, 8)
         self.error.hide()

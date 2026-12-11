@@ -6,7 +6,7 @@ import sys
 from datetime import datetime
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QScrollArea,
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from app.models.models import Server
@@ -132,7 +132,7 @@ class DashboardPage(Page):
 
         self.banner = Card(margins=14, spacing=6)
         self.banner.setObjectName("BannerWarn")
-        self.banner_text = label("", wrap=True)
+        self.banner_text = label("", wrap=True, selectable=True)
         bl = QHBoxLayout()
         bl.addWidget(IconLabel("alert", "warning", 20))
         bl.addWidget(self.banner_text, 1)
@@ -141,17 +141,14 @@ class DashboardPage(Page):
         self.banner.hide()
         self.v.addWidget(self.banner)
 
-        # stats
-        stats = QGridLayout()
-        stats.setSpacing(14)
+        # stats (wrap onto more rows instead of clipping when the window is narrow)
         self.s_servers = StatTile("server", "Servers", "accent", lambda: nav("servers"))
         self.s_online = StatTile("activity", "Online now", "success", lambda: nav("monitoring"))
         self.s_sessions = StatTile("terminal", "Open sessions", "violet", lambda: nav("terminal"))
         self.s_services = StatTile("link", "Tunnels & sharing", "orange", lambda: nav("tunnels"))
-        for i, t in enumerate((self.s_servers, self.s_online, self.s_sessions, self.s_services)):
-            stats.addWidget(t, 0, i)
-            stats.setColumnStretch(i, 1)
-        self.v.addLayout(stats)
+        stats = ResponsiveGrid(min_width=200, spacing=14)
+        stats.set_widgets([self.s_servers, self.s_online, self.s_sessions, self.s_services])
+        self.v.addWidget(stats)
 
         # this PC (live, like Task Manager)
         pc_head = self._section("This PC", "Live performance of this computer")
@@ -200,9 +197,7 @@ class DashboardPage(Page):
             button("Add server", "plus", "primary", on_click=lambda: self.shell.pages["servers"].add_server())))
         self.v.addWidget(self.servers_empty)
 
-        # recent + activity
-        row = QHBoxLayout()
-        row.setSpacing(14)
+        # recent + activity (stack vertically when the window is narrow)
         rc = Card(margins=18, spacing=8)
         rh = QHBoxLayout()
         rh.addWidget(label("Recent connections", "h2"))
@@ -213,15 +208,15 @@ class DashboardPage(Page):
         self.recent.setObjectName("DashList")
         self.recent.setMinimumHeight(250)
         rc.lay.addWidget(self.recent)
-        row.addWidget(rc, 1)
         ac = Card(margins=18, spacing=8)
         ac.lay.addWidget(label("Recent activity", "h2"))
         self.activity = QListWidget()
         self.activity.setObjectName("DashList")
         self.activity.setMinimumHeight(250)
         ac.lay.addWidget(self.activity)
-        row.addWidget(ac, 1)
-        self.v.addLayout(row)
+        recent_activity = ResponsiveGrid(min_width=380, spacing=14)
+        recent_activity.set_widgets([rc, ac])
+        self.v.addWidget(recent_activity)
         self.v.addStretch(1)
 
     @staticmethod

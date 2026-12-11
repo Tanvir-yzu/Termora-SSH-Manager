@@ -76,7 +76,7 @@ class TunnelDialog(QDialog):
         self.lan.toggled.connect(self.lan_warn.setVisible)
         lay.addWidget(self.lan_warn)
         lay.addWidget(self.auto)
-        self.error = label("", "danger", wrap=True)
+        self.error = label("", "danger", wrap=True, selectable=True)
         self.error.hide()
         lay.addWidget(self.error)
         lay.addLayout(hbox(None, button("Cancel", on_click=self.reject),

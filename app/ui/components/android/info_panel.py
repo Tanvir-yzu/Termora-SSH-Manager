@@ -89,7 +89,7 @@ class InfoPanel(QWidget):
         for n, (k, val) in enumerate(rows):
             kl = label(k, "muted")
             vl = QLabel(val)
-            vl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            vl.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
             self.grid.addWidget(kl, n // 2, (n % 2) * 2)
             self.grid.addWidget(vl, n // 2, (n % 2) * 2 + 1)
         self.grid.setColumnStretch(1, 1)

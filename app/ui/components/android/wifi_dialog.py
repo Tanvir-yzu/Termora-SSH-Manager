@@ -43,7 +43,7 @@ class WirelessDialog(QDialog):
         st = QHBoxLayout()
         self.spinner = Spinner(14)
         self.status = label("", "muted", wrap=True)
-        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         st.addWidget(self.spinner)
         st.addWidget(self.status, 1)
         v.addLayout(st)

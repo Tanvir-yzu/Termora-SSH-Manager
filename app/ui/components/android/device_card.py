@@ -112,10 +112,11 @@ class DeviceCard(QFrame):
         col.addWidget(self.name)
         self.meta = QLabel(self._meta())
         self.meta.setObjectName("DeviceMeta")
+        self.meta.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         col.addWidget(self.meta)
         self.serial = QLabel(dev.serial)
         self.serial.setObjectName("DeviceSerial")
-        self.serial.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.serial.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         col.addWidget(self.serial)
         top.addLayout(col, 1)
         if dev.state != "unauthorized":

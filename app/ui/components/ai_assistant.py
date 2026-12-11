@@ -246,7 +246,7 @@ class AIAssistant(QWidget):
             first = cmd.splitlines()[0] + (" …" if "\n" in cmd else "")
             text = label(first if len(first) < limit else first[:limit - 3] + "…", "mono")
             text.setToolTip(cmd)
-            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            text.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
             text.setMinimumWidth(0)
             text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             rl.addWidget(text, 1)

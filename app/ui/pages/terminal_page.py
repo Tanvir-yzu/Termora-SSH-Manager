@@ -70,6 +70,7 @@ class TerminalPage(Page):
     def __init__(self, shell):
         super().__init__(shell)
         self.manager = TerminalSessionManager(self)
+        self._shut_down = False
         self.root.setContentsMargins(18, 14, 18, 12)
         self.root.setSpacing(10)
         # Sizes below 9 pt are unreadable (older versions allowed 6 pt): move them to the new default once.
@@ -646,6 +647,8 @@ class TerminalPage(Page):
     def _update_status_bar(self) -> None:
         """Live metrics come from the existing monitoring API; they show real data when the server
         is monitored (or has a recent persisted snapshot) and "—" otherwise — never fake values."""
+        if getattr(self, "_shut_down", False):
+            return
         cur = self.current_tab()
         if cur is not None and cur.is_ssh and cur.server:
             s = cur.server
@@ -656,7 +659,10 @@ class TerminalPage(Page):
             self.sb_state.setText({"connecting": "Connecting…", "connected": "Connected",
                                    "disconnected": "Disconnected", "error": "Error",
                                    "idle": ""}.get(cur.state, cur.state))
-            snap = self.shell.monitors.last.get(s.id) or self.ctx.monitoring_repo.latest(s.id)
+            try:
+                snap = self.shell.monitors.last.get(s.id) or self.ctx.monitoring_repo.latest(s.id)
+            except Exception:  # noqa: BLE001 - the database may already be closed during shutdown
+                snap = None
             if snap and snap.ssh_ok:
                 self.sb_cpu.setText(f"CPU {fmt_pct(snap.cpu_percent)}")
                 self.sb_mem.setText(f"RAM {fmt_pct(snap.mem_percent)}")
@@ -708,6 +714,7 @@ class TerminalPage(Page):
             t.term.view.suggestions_enabled = bool(s.get("terminal_suggestions"))
 
     def shutdown(self) -> None:
+        self._shut_down = True
         self.assistant.shutdown()
         for t in self.tabs_list():
             try:

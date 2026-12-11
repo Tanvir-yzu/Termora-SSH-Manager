@@ -150,7 +150,7 @@ def label(text: str = "", role: str | None = None, wrap: bool = False, selectabl
     if wrap:
         lb.setWordWrap(True)
     if selectable:
-        lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lb.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
     return lb
 
 
@@ -409,6 +409,7 @@ class Toast(QFrame):
         text = QLabel(message)
         text.setWordWrap(True)
         text.setMaximumWidth(360)
+        text.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         lay.addWidget(text, 1)
         close = tool_button("x", "Dismiss", self.dismiss)
         lay.addWidget(close, 0, Qt.AlignTop)
@@ -490,7 +491,7 @@ class ConfirmDialog(QDialog):
         col = QVBoxLayout()
         col.setSpacing(6)
         col.addWidget(label(title, "h2"))
-        body = label(text, wrap=True)
+        body = label(text, wrap=True, selectable=True)
         col.addWidget(body)
         if detail:
             d = label(detail, "muted", wrap=True, selectable=True)

@@ -5,7 +5,8 @@ import csv
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHeaderView, QTableWidget,
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHeaderView, QMenu, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from app.ui.components.widgets import PageHeader, SearchEdit, button, confirm, hbox, show_error
@@ -28,7 +29,32 @@ def _table(cols) -> QTableWidget:
     t.setWordWrap(False)
     t.horizontalHeader().setStretchLastSection(True)
     t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+    t.setContextMenuPolicy(Qt.CustomContextMenu)
+    t.customContextMenuRequested.connect(lambda pos: _table_menu(t, pos))
     return t
+
+
+def _table_menu(t: QTableWidget, pos) -> None:
+    menu = QMenu(t)
+    copy = menu.addAction("Copy")
+    copy.setEnabled(bool(t.selectedItems()))
+    chosen = menu.exec(t.viewport().mapToGlobal(pos))
+    if chosen == copy and t.selectedItems():
+        _copy_cells(t)
+
+
+def _copy_cells(t: QTableWidget) -> None:
+    items = sorted(t.selectedItems(), key=lambda it: (it.row(), it.column()))
+    if not items:
+        return
+    lines, last = [], None
+    for it in items:
+        if it.row() != last:
+            lines.append(it.text())
+            last = it.row()
+        else:
+            lines[-1] += "\t" + it.text()
+    QGuiApplication.clipboard().setText("\n".join(lines))
 
 
 class HistoryPage(Page):
