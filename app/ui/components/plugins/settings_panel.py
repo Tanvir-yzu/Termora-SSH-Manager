@@ -86,6 +86,7 @@ class PluginsSettingsPanel(QWidget):
         split = QSplitter(Qt.Horizontal)
         left = QFrame()
         left.setObjectName("GlassCard")
+        left.setMinimumWidth(200)
         lv = QVBoxLayout(left)
         lv.setContentsMargins(10, 10, 10, 10)
         self.list = QListWidget()
@@ -235,12 +236,20 @@ class PluginsSettingsPanel(QWidget):
             v.addWidget(label(f"Review the requested permissions ({len(pending)} not decided yet). Nothing is "
                               "granted until you save.", "warning", wrap=True))
         for perm in p.manifest.permissions:
-            c = QCheckBox(f"{perm} — {mf.PERMISSIONS[perm]}")
+            row = QWidget()
+            rv = QVBoxLayout(row)
+            rv.setContentsMargins(0, 0, 0, 0)
+            rv.setSpacing(1)
+            c = QCheckBox(perm)
             c.setChecked(states.get(perm, False))
             if perm in SENSITIVE:
                 c.setToolTip("Sensitive permission")
             self.perm_checks[perm] = c
-            v.addWidget(c)
+            rv.addWidget(c)
+            desc = label(mf.PERMISSIONS[perm], "subtle", wrap=True)
+            desc.setIndent(24)
+            rv.addWidget(desc)
+            v.addWidget(row)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(button("Save permissions", "check", "primary", on_click=lambda: self._save_permissions(p.id)))
@@ -265,6 +274,8 @@ class PluginsSettingsPanel(QWidget):
     def _settings_box(self, p, page: dict) -> QGroupBox:
         box = QGroupBox(page.get("title") or "Settings")
         f = QFormLayout(box)
+        f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        f.setRowWrapPolicy(QFormLayout.WrapLongRows)
         values = self.pm.settings(p.id)
         self.setting_widgets: dict[str, tuple[str, QWidget]] = {}
         for field in page["fields"]:
@@ -387,12 +398,21 @@ class PluginsSettingsPanel(QWidget):
     def _discover_tab(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
-        v.setContentsMargins(0, 10, 0, 0)
-        v.addWidget(label("Plugins shipped with Termora. Other plugins are installed from a ZIP file "
-                          "(“Install from ZIP…”). Termora has no online plugin store.", "subtle", wrap=True))
+        v.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        body.setObjectName("ScrollContent")
+        bv = QVBoxLayout(body)
+        bv.setContentsMargins(0, 10, 4, 0)
+        bv.addWidget(label("Plugins shipped with Termora. Other plugins are installed from a ZIP file "
+                           "(“Install from ZIP…”). Termora has no online plugin store.", "subtle", wrap=True))
         self.discover_box = QVBoxLayout()
-        v.addLayout(self.discover_box)
-        v.addStretch(1)
+        bv.addLayout(self.discover_box)
+        bv.addStretch(1)
+        scroll.setWidget(body)
+        v.addWidget(scroll)
         return w
 
     def _fill_discover(self) -> None:
