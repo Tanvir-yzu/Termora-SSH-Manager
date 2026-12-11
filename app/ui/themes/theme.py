@@ -82,6 +82,9 @@ QToolTip {{ background: {p.surface2}; color: {p.text}; border: 1px solid {p.bord
 #NavButton {{ text-align: left; padding: 10px 12px; border: none; background: transparent; border-radius: 9px; color: {p.muted}; font-weight: 500; }}
 #NavButton:hover {{ background: {p.hover}; color: {p.text}; }}
 #NavButton:checked {{ background: {p.accent_soft}; color: {p.accent}; font-weight: 600; }}
+#NavDropRow {{ background: transparent; }}
+#NavDrop {{ background: transparent; border: none; border-radius: 7px; }}
+#NavDrop:hover {{ background: {p.hover}; }}
 #NavSection {{ color: {p.subtle}; font-size: 8pt; font-weight: 700; letter-spacing: 1px; padding: 12px 12px 4px 12px; }}
 #SidebarFooter {{ color: {p.subtle}; font-size: 8.5pt; }}
 

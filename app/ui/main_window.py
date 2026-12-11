@@ -9,7 +9,8 @@ import logging
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                               QMainWindow, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+                               QMainWindow, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 import config
 from app.core.context import AppContext
@@ -56,15 +57,18 @@ NAV = [
     ("devices:all", "All Devices", ""),          # sub-items: "" icon = indented filter shortcut
     ("devices:usb", "USB Devices", ""),
     ("devices:wifi", "Wi-Fi Devices", ""),
-    ("devmonitor", "Device Monitor", "activity"),
-    ("transfers", "Transfers", "upload"),
-    ("media", "Media Studio", "camera"),
-    ("automation", "Automation", "wand"),
+    ("devmonitor", "Device Monitor", ""),
+    ("transfers", "Transfers", ""),
+    ("media", "Media Studio", ""),
+    ("automation", "Automation", ""),
     ("SYSTEM", None, None),
     ("history", "History", "history"),
     ("settings", "Settings", "settings"),
     ("about", "About", "info"),
 ]
+
+# Pages nested under "Remote Devices": the parent stays highlighted while one is active.
+DEVICE_SUB_KEYS = {"devmonitor", "transfers", "media", "automation"}
 
 
 def draw_logo(size: int) -> QPixmap:
@@ -265,7 +269,10 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, k=key: self.navigate(k))
             self.nav_group.addButton(b)
             self.nav_buttons[key] = b
-            nav.addWidget(b)
+            if key == "devices":
+                nav.addWidget(self._device_nav_row(b))
+            else:
+                nav.addWidget(b)
         nav.addStretch(1)
         foot = QFrame()
         fl = QHBoxLayout(foot)
@@ -366,24 +373,77 @@ class MainWindow(QMainWindow):
             return
         previous = self.stack.currentWidget()
         self.stack.setCurrentWidget(page)
-        btn = self.nav_buttons.get(key)
+        parent = "devices" if key in DEVICE_SUB_KEYS else key
+        btn = self.nav_buttons.get(parent)
         if btn:
             btn.setChecked(True)
         for k, b in self.nav_buttons.items():
-            set_icon(b, b.property("osmIconName"), "accent" if k == key else "muted", 17)
+            set_icon(b, b.property("osmIconName"), "accent" if k == parent else "muted", 17)
         if previous is not page and previous is not None and key != "terminal":
             self._fade_in(page)
-        if key != "devices":
-            self.highlight_device_filter(None)
+        if key in self.nav_sub_buttons:
+            self._set_sub_button_checked(key)
+        elif key != "devices":
+            self._set_sub_button_checked(None)
         page.on_show()
 
-    def highlight_device_filter(self, key: str | None) -> None:
-        """Check the sidebar sub-item for the Remote Devices filter (None = clear)."""
+    def _set_sub_button_checked(self, key: str | None) -> None:
+        """Check the one sidebar sub-item ``key`` and uncheck the rest (None = clear)."""
         grp = self._nav_sub_group
         grp.setExclusive(False)
         for k, b in self.nav_sub_buttons.items():
-            b.setChecked(key is not None and k == f"devices:{key}")
+            b.setChecked(k == key)
         grp.setExclusive(True)
+
+    def highlight_device_filter(self, key: str | None) -> None:
+        """Check the sidebar sub-item for the Remote Devices filter (None = clear)."""
+        self._set_sub_button_checked(f"devices:{key}" if key else None)
+
+    def _device_nav_row(self, nav_button: QPushButton) -> QWidget:
+        """Remote Devices nav entry with a small dropdown for adding a device."""
+        row = QWidget()
+        row.setObjectName("NavDropRow")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(nav_button, 1)
+        drop = QToolButton()
+        drop.setObjectName("NavDrop")
+        drop.setProperty("variant", "ghost")
+        drop.setAutoRaise(True)
+        drop.setCursor(Qt.PointingHandCursor)
+        drop.setToolTip("Add a remote device")
+        drop.setPopupMode(QToolButton.InstantPopup)
+        drop.setMenu(self._device_add_menu(drop))
+        drop.setFixedWidth(30)
+        drop.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        set_icon(drop, "chevron-down", "muted", 15)
+        lay.addWidget(drop)
+        return row
+
+    def _device_add_menu(self, parent) -> "QMenu":
+        from PySide6.QtWidgets import QMenu
+
+        from app.ui.components import icons
+        muted = theme.current().muted
+        menu = QMenu(parent)
+
+        def wifi(tab: int = 0) -> None:
+            page = self.pages.get("devices")
+            if page is not None:
+                page.open_wifi_dialog(start_tab=tab)
+
+        def setup() -> None:
+            page = self.pages.get("devices")
+            if page is not None:
+                page.open_settings()
+
+        menu.addAction(icons.icon("link", muted, 14), "Pair with pairing code…", lambda: wifi(0))
+        menu.addAction(icons.icon("plug", muted, 14), "Connect by IP address & port…", lambda: wifi(1))
+        menu.addAction(icons.icon("search", muted, 14), "Find device on network…", lambda: wifi(2))
+        menu.addSeparator()
+        menu.addAction(icons.icon("settings", muted, 14), "Set up ADB…", setup)
+        return menu
 
     # ------------------------------------------------------------------ plugins
     def _connect_plugins(self) -> None:
