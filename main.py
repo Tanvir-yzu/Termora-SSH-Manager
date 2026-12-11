@@ -69,10 +69,11 @@ def _run_gui(argv: list[str]) -> int:
     from app.ui.themes.theme import apply_theme
 
     def excepthook(exc_type, exc, tb):
-        log.error("Unhandled exception:\n%s", "".join(traceback.format_exception(exc_type, exc, tb)))
         if isinstance(exc, KeyboardInterrupt):
+            log.info("KeyboardInterrupt received — shutting down")
             app.quit()
             return
+        log.error("Unhandled exception:\n%s", "".join(traceback.format_exception(exc_type, exc, tb)))
         try:
             from app.ui.components.widgets import show_error
             show_error(None, "Unexpected error", exc if isinstance(exc, AppError) else

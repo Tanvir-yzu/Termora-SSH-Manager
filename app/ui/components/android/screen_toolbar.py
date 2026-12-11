@@ -207,6 +207,12 @@ class ScreenToolbar(QFrame):
     def _follow(self) -> None:
         if not IS_WINDOWS:
             return
+        try:
+            self._follow_win32()
+        except Exception as e:  # noqa: BLE001 - a transient Win32 failure must not kill the follow timer
+            log.debug("Toolbar follow tick failed: %s", e)
+
+    def _follow_win32(self) -> None:
         if not self.hwnd:
             self._tries += 1
             self.hwnd = find_window(self.pid)
