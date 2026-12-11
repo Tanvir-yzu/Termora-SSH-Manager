@@ -40,6 +40,8 @@ Write-Host "Building with PyInstaller..." -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $Dist = $target
+# License terms and third-party notices (LGPL: PySide6/Qt, pyte) must ship with every build.
+Copy-Item LICENSE, THIRD_PARTY_NOTICES.md -Destination $Dist -Force
 Copy-Item README.md, docs\INSTALL.md, docs\TROUBLESHOOTING.md, docs\PLUGINS.md -Destination $Dist -Force -ErrorAction SilentlyContinue
 # Remote Devices: setup scripts (adb / scrcpy) and their documentation ship next to Termora.exe.
 $toolsOut = Join-Path $Dist "tools"

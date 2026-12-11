@@ -3,11 +3,11 @@ VSVersionInfo(
                     fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
-      StringStruct('CompanyName', 'Termora'),
+      StringStruct('CompanyName', 'Tanvir'),
       StringStruct('FileDescription', 'Termora SSH Manager'),
       StringStruct('FileVersion', '1.0.0.0'),
       StringStruct('InternalName', 'Termora'),
-      StringStruct('LegalCopyright', 'Termora'),
+      StringStruct('LegalCopyright', 'Copyright (c) 2026 Tanvir. All rights reserved.'),
       StringStruct('OriginalFilename', 'Termora.exe'),
       StringStruct('ProductName', 'Termora SSH Manager'),
       StringStruct('ProductVersion', '1.0.0')])]),

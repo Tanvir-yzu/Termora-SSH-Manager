@@ -24,7 +24,11 @@ AppId={{6B2F3C1E-8A4D-4C7B-9E21-0F5A7D3B9C44}
 AppName={#AppFullName}
 AppVersion={#AppVersion}
 AppVerName={#AppFullName} {#AppVersion}
-AppPublisher=Termora
+AppPublisher=Tanvir
+AppPublisherURL=https://github.com/Tanvir-yzu/Termora-SSH-Manager
+AppCopyright=Copyright (c) 2026 Tanvir. All rights reserved.
+; Users must accept the proprietary license before installing.
+LicenseFile=..\LICENSE
 AppComments=Your Servers. One Terminal.
 ; Per-user install: no administrator rights needed. User data lives in %LOCALAPPDATA%\Termora.
 PrivilegesRequired=lowest

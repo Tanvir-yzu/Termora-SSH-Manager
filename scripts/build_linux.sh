@@ -59,6 +59,9 @@ esac
 rm -rf "$OSM_DATA_DIR"
 unset OSM_DATA_DIR
 
+# License terms and third-party notices (LGPL: PySide6/Qt, pyte) must ship with every build.
+install -m 644 LICENSE THIRD_PARTY_NOTICES.md "$APP/"
+
 echo "== Packaging tar.gz =="
 tar -C "$DIST" -czf "$DIST/Termora-$VERSION-linux-x86_64.tar.gz" Termora
 
@@ -74,10 +77,16 @@ install -m 644 resources/icons/app.png "$APPDIR/termora.png"
 install -m 644 resources/icons/app.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/termora.png"
 ln -sf termora.png "$APPDIR/.DirIcon"
 
-TOOL="$DIST/appimagetool-x86_64.AppImage"
+# appimagetool is pinned to a release and checked against its SHA-256, so a changed or tampered
+# download stops the build instead of producing an AppImage. To upgrade, change both values.
+APPIMAGETOOL_VERSION="1.9.1"
+APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+TOOL="$DIST/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
 if [ ! -x "$TOOL" ]; then
-    curl -fsSL -o "$TOOL" \
-        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+    curl -fsSL -o "$TOOL.part" \
+        "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage"
+    echo "$APPIMAGETOOL_SHA256  $TOOL.part" | sha256sum -c - || { rm -f "$TOOL.part"; echo "appimagetool checksum mismatch" >&2; exit 1; }
+    mv "$TOOL.part" "$TOOL"
     chmod +x "$TOOL"
 fi
 # --appimage-extract-and-run: works where FUSE is unavailable (containers, CI runners)
