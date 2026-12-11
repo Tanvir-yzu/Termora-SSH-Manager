@@ -1,0 +1,109 @@
+Termora SSH Manager — Proprietary Source-Available License
+Version 1.0
+
+Copyright (c) 2026 Tanvir (GitHub: Tanvir-yzu). All rights reserved.
+
+This license covers the Termora SSH Manager software, including its source code, compiled builds,
+installers, documentation, graphics, logos and the name "Termora" (together, the "Software"),
+except the third-party components described in Section 7.
+
+The Software is NOT open source. The source code is published so that people can read it, learn
+from it, check its security and report problems. Publishing the code does not give anyone the right
+to copy, reuse or redistribute it.
+
+1. WHAT YOU MAY DO
+
+   Subject to the conditions of this license, the copyright holder grants you a limited,
+   non-exclusive, non-transferable, revocable permission to:
+
+   a) View and read the source code.
+   b) Download, install and use official builds of the Software, released by the copyright holder,
+      for personal, educational or internal business use.
+   c) Build and run the Software from the official source code on your own devices for the purpose
+      of reviewing it, testing it or preparing a contribution to the official repository.
+   d) Fork the repository on GitHub only as far as GitHub's Terms of Service require, and only to
+      prepare a pull request to the official repository.
+   e) Write, use and share plugins for the Software that use only the public Termora Plugin API,
+      as described in Section 3.
+
+2. WHAT YOU MAY NOT DO
+
+   Unless you have written permission from the copyright holder, you may not:
+
+   a) Copy, reproduce or reuse the Software or any part of its source code, in whole or in part,
+      in any other software, project, product or service.
+   b) Distribute, publish, upload, sell, rent, lease, sublicense or otherwise make the Software or
+      any modified version of it available to anyone else, whether free of charge or paid.
+   c) Modify the Software and distribute or publish the modified version.
+   d) Create and distribute derivative works based on the Software.
+   e) Remove, hide or change any copyright notice, license notice or trademark in the Software.
+   f) Use the name "Termora", its logo or its branding for another product, or in a way that
+      suggests that the copyright holder endorses you or your product.
+   g) Offer the Software, or any part of it, as a hosted or online service to others.
+   h) Use the Software or its source code to train, fine-tune or build machine-learning models
+      intended to reproduce or replace the Software.
+   i) Get around any license, security or approval feature of the Software.
+
+3. PLUGINS
+
+   a) You may create plugins that run through the public Termora Plugin API, and you own the code
+      you write for your plugin.
+   b) You may share or sell your own plugins under any license you choose, provided that the
+      plugin does not include any part of the Software's own source code other than the small API
+      examples and the test helper (fake_termora.py) published for plugin authors.
+   c) A plugin must not claim to be an official part of Termora unless the copyright holder has
+      approved it in writing.
+
+4. CONTRIBUTIONS
+
+   If you send a pull request, patch, bug fix, idea or other contribution to the official
+   repository, you confirm that you have the right to submit it, and you grant the copyright holder
+   a perpetual, worldwide, royalty-free, irrevocable license to use, modify, relicense and
+   distribute your contribution as part of the Software. You keep the copyright in your
+   contribution.
+
+5. OWNERSHIP
+
+   The Software is licensed, not sold. The copyright holder keeps all rights, title and interest in
+   the Software. All rights not expressly granted in this license are reserved.
+
+6. TERMINATION
+
+   This license ends automatically if you break any of its terms. When it ends, you must stop
+   using the Software and delete all copies in your possession. Sections 2, 5, 8, 9 and 10
+   continue to apply after termination.
+
+7. THIRD-PARTY COMPONENTS
+
+   The Software uses third-party libraries, such as PySide6 (Qt for Python), pyte, keyring,
+   pyqtgraph, numpy, wcwidth, pywinpty and ptyprocess. Each of them stays under its own license,
+   and nothing in this license limits the rights you have under those licenses. Where a library is
+   licensed under the GNU Lesser General Public License (LGPL), such as PySide6/Qt and pyte, you
+   keep your rights under the LGPL for that library, including the right to replace it with a
+   modified version. See THIRD_PARTY_NOTICES for details.
+
+8. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+   BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+   NON-INFRINGEMENT.
+
+9. LIMITATION OF LIABILITY
+
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
+   THE SOFTWARE OR THE USE OF OR OTHER DEALINGS IN THE SOFTWARE, INCLUDING LOSS OF DATA, SERVER
+   DOWNTIME OR SECURITY INCIDENTS ON SYSTEMS MANAGED WITH THE SOFTWARE.
+
+10. GENERAL
+
+   a) If any part of this license is found to be unenforceable, the rest of it stays in effect.
+   b) The copyright holder may publish new versions of this license. A new version applies to
+      releases published after it.
+   c) Using, installing or building the Software means that you accept this license.
+
+PERMISSIONS AND QUESTIONS
+
+To ask for permission to do anything that this license does not allow (for example
+redistribution, commercial bundling or reuse of code), open an issue at
+https://github.com/Tanvir-yzu/Termora-SSH-Manager or contact the copyright holder through GitHub.

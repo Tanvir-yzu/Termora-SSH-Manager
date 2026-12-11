@@ -14,9 +14,10 @@ Terminals, SFTP, port forwarding, monitoring, LAN sharing and an optional AI ass
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+[![License: Proprietary](https://img.shields.io/badge/license-proprietary-ef4444)](LICENSE)
 ![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?logo=qt&logoColor=white)
 
-[**Download**](#-download) · [**Features**](#-features) · [**Screenshots**](#-screenshots) · [**Security**](#-security) · [**Build from source**](#-build-from-source)
+[**Download**](#-download) · [**Features**](#-features) · [**Screenshots**](#-screenshots) · [**Security**](#-security) · [**Build from source**](#-build-from-source) · [**License**](#-license)
 
 <br>
 
@@ -211,6 +212,23 @@ non-destructive hardware checks run with `set TERMORA_REAL_DEVICE=<serial>` and
 | [PLUGINS.md](docs/PLUGINS.md) | Using plugins, the security model, writing your own |
 | [Remote Devices installation](docs/remote_devices/INSTALLATION.md) · [architecture](docs/remote_devices/ARCHITECTURE.md) · [troubleshooting](docs/remote_devices/TROUBLESHOOTING.md) | ADB / scrcpy setup, design, fixes |
 | [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Status and known limitations |
+
+## 📄 License
+
+Termora is **proprietary, source-available software**. Copyright © 2026 Tanvir ([Tanvir-yzu](https://github.com/Tanvir-yzu)). All rights reserved.
+
+The source code is public so you can read it, check its security and report problems. That does **not** make it open source.
+
+| ✅ You may | ❌ You may not (without written permission) |
+|---|---|
+| Read the source code | Copy or reuse the code in other projects |
+| Download and use official builds for personal, educational or internal business use | Redistribute, sell or sublicense Termora or any part of it |
+| Report bugs and send pull requests | Publish modified versions or derivative works |
+| Build and share your own plugins with the public Plugin API | Use the Termora name or logo for another product |
+
+Third-party libraries such as PySide6 (LGPL-3.0) and pyte (LGPL-3.0) keep their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Read the full terms in [LICENSE](LICENSE). To ask for permission, [open an issue](https://github.com/Tanvir-yzu/Termora-SSH-Manager/issues).
 
 <div align="center">
 <br>
