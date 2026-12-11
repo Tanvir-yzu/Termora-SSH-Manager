@@ -23,3 +23,9 @@ class EventBus(QObject):
     open_terminal = Signal(int)               # server_id
     open_sftp = Signal(int)
     open_monitor = Signal(int)
+    # plugin hooks (emitted by the UI; app/plugins/hooks.py forwards sanitized copies to permitted plugins)
+    server_connected = Signal(object)          # Server — an SSH terminal session started
+    server_disconnected = Signal(object)       # Server — that session ended
+    terminal_opened = Signal(object)           # dict: kind, title, server (Server | None)
+    command_run = Signal(object)               # dict: command, kind, title, server (Server | None)
+    server_selected = Signal(object)           # Server selected in the Server Manager

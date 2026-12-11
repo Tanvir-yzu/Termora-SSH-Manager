@@ -327,10 +327,54 @@ MIGRATIONS: list[tuple[int, str]] = [
     );
     CREATE INDEX IF NOT EXISTS ix_notifications_created ON notifications(created_at);
     """),
+    (10, """
+    CREATE TABLE IF NOT EXISTS plugins (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL DEFAULT '',
+        api_version INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        manifest TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'zip',
+        enabled INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT '',
+        installed_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS plugin_permissions (
+        plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+        permission TEXT NOT NULL,
+        granted INTEGER NOT NULL DEFAULT 0,
+        decided_at TEXT,
+        PRIMARY KEY (plugin_id, permission)
+    );
+    CREATE TABLE IF NOT EXISTS plugin_settings (
+        plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, key)
+    );
+    CREATE TABLE IF NOT EXISTS plugin_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plugin_id TEXT NOT NULL,
+        level TEXT NOT NULL,
+        message TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_plugin_logs ON plugin_logs(plugin_id, id);
+    """),
 ]
 
 # Reverse migrations, where practical: version -> SQL that undoes it (see Database.downgrade).
 DOWNGRADES: dict[int, str] = {
+    10: """
+    DROP TABLE IF EXISTS plugin_logs;
+    DROP TABLE IF EXISTS plugin_settings;
+    DROP TABLE IF EXISTS plugin_permissions;
+    DROP TABLE IF EXISTS plugins;
+    """,
     9: """
     DROP TABLE IF EXISTS notifications;
     DROP TABLE IF EXISTS automation_runs;

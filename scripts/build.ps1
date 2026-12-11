@@ -40,7 +40,7 @@ Write-Host "Building with PyInstaller..." -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $Dist = $target
-Copy-Item README.md, docs\INSTALL.md, docs\TROUBLESHOOTING.md -Destination $Dist -Force -ErrorAction SilentlyContinue
+Copy-Item README.md, docs\INSTALL.md, docs\TROUBLESHOOTING.md, docs\PLUGINS.md -Destination $Dist -Force -ErrorAction SilentlyContinue
 # Remote Devices: setup scripts (adb / scrcpy) and their documentation ship next to Termora.exe.
 $toolsOut = Join-Path $Dist "tools"
 New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
@@ -63,8 +63,14 @@ if ($p.ExitCode -ne 0) { Remove-Item Env:\OSM_DATA_DIR; throw "Packaged PTY self
 
 Write-Host "Checking Windows Credential Manager access inside the packaged application..." -ForegroundColor Cyan
 $p = Start-Process -FilePath (Join-Path $Dist "Termora.exe") -ArgumentList "--self-test-keyring" -PassThru -Wait
+if ($p.ExitCode -ne 0) { Remove-Item Env:\OSM_DATA_DIR; throw "Packaged credential self-test failed with exit code $($p.ExitCode) (see logs\keyring_self_test.txt)" }
+
+Write-Host "Checking the plugin host (bundled Broadcast plugin over authenticated JSON-RPC)..." -ForegroundColor Cyan
+if (-not (Test-Path (Join-Path $Dist "termora-plugin-host.exe"))) { Remove-Item Env:\OSM_DATA_DIR; throw "termora-plugin-host.exe is missing" }
+$p = Start-Process -FilePath (Join-Path $Dist "Termora.exe") -ArgumentList "--self-test-plugins" -PassThru -Wait
+$pluginLog = Join-Path $env:OSM_DATA_DIR "logs\plugins_self_test.txt"
 Remove-Item Env:\OSM_DATA_DIR
-if ($p.ExitCode -ne 0) { throw "Packaged credential self-test failed with exit code $($p.ExitCode) (see logs\keyring_self_test.txt)" }
+if ($p.ExitCode -ne 0) { if (Test-Path $pluginLog) { Get-Content $pluginLog }; throw "Packaged plugin self-test failed with exit code $($p.ExitCode)" }
 
 if ($Zip) {
     $zipPath = Join-Path (Join-Path $Root $DistPath) "Termora-1.0.0-win64.zip"

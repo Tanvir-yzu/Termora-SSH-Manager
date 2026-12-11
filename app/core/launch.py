@@ -19,7 +19,8 @@ from pathlib import Path
 SHELL_FLAGS = {"--cmd": "cmd", "--powershell": "powershell", "--pwsh": "pwsh"}
 SHELLS = ("cmd", "powershell", "pwsh")
 # Options used by the app itself (diagnostics / packaging checks): never treated as a launch request.
-INTERNAL_FLAGS = ("--smoke-test", "--screenshot", "--self-test-pty", "--self-test-keyring", "--askpass")
+INTERNAL_FLAGS = ("--smoke-test", "--screenshot", "--self-test-pty", "--self-test-keyring", "--self-test-plugins",
+                  "--askpass")
 
 
 @dataclass(frozen=True)

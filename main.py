@@ -187,6 +187,58 @@ def _self_test_keyring() -> int:
     return 0 if ok else 4
 
 
+def _self_test_plugins() -> int:
+    """Packaging check: start the bundled Broadcast plugin in termora-plugin-host and talk to it.
+
+    Uses a throwaway data folder. Verifies the authenticated JSON-RPC session, the plugin API inside the
+    host (the plugin renders its panel) and shutdown. Exit 0 = OK; details in logs/plugins_self_test.txt.
+    """
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from PySide6.QtCore import QCoreApplication
+
+    import config
+    app = QCoreApplication.instance() or QCoreApplication(sys.argv)
+    report: list[str] = []
+    ok = False
+    tmp = Path(tempfile.mkdtemp(prefix="termora_plugin_selftest_"))
+    try:
+        from app.core.context import AppContext
+        from app.core.openssh import detect
+        from app.plugins.manager import PluginManager
+        ctx = AppContext(tmp / "t.db", openssh=detect(probe_version=False))
+        pm = PluginManager(ctx, root=tmp / "plugins", bundled=config.resource_dir() / "plugins")
+        found = {d["manifest"].id: d for d in pm.discover()}
+        report.append(f"bundled: {sorted(found)}")
+        p = pm.install_bundled(found["com.termora.broadcast"]["path"])
+        pm.set_permissions(p.id, {perm: True for perm in p.manifest.permissions})
+        pm.set_enabled(p.id, True)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline and pm.state(p.id)[0] not in ("running", "failed"):
+            app.processEvents()
+            time.sleep(0.05)
+        while time.monotonic() < deadline and (p.id, "broadcast") not in pm.panel_specs:
+            app.processEvents()
+            time.sleep(0.05)
+        state = pm.state(p.id)
+        rt = pm.runtimes.get(p.id)
+        report.append(f"state: {state}; restricted: {bool(rt and rt.process and rt.process.restricted)}")
+        ok = state[0] == "running" and pm.ping(p.id) and (p.id, "broadcast") in pm.panel_specs
+        report.append(f"ping/panel: {ok}")
+        report.extend(f"log: {e['level']} {e['message'][:300]}" for e in reversed(pm.logger.entries(p.id, 30)))
+        pm.shutdown()
+        ctx.close()
+    except Exception as e:  # noqa: BLE001 - reported in the log file
+        report.append(f"{type(e).__name__}: {e}")
+    try:
+        (config.log_dir() / "plugins_self_test.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return 0 if ok else 5
+
+
 def _restore_child_environment() -> None:
     """Frozen Linux build: PyInstaller points ``LD_LIBRARY_PATH`` at the bundled libraries. Programs we
     start (ssh, sftp, the user's shell) must use the system's own libraries, so put the original back.
@@ -209,6 +261,8 @@ def main() -> int:
         return _self_test_pty()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test-keyring":
         return _self_test_keyring()
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test-plugins":
+        return _self_test_plugins()
     if len(sys.argv) > 1 and sys.argv[1] == "--askpass":
         from app.security.askpass import main as askpass_main
         return askpass_main(sys.argv[2:])

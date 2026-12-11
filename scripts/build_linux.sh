@@ -40,6 +40,8 @@ echo "== Self-tests of the packaged app =="
 export OSM_DATA_DIR="$(mktemp -d)"
 QT_QPA_PLATFORM=offscreen "$APP/Termora" --smoke-test || { echo "smoke test failed" >&2; exit 1; }
 "$APP/Termora" --self-test-pty || { echo "PTY self-test failed" >&2; cat "$OSM_DATA_DIR/logs/pty_self_test.txt" || true; exit 1; }
+[ -x "$APP/termora-plugin-host" ] || { echo "termora-plugin-host is missing" >&2; exit 1; }
+QT_QPA_PLATFORM=offscreen "$APP/Termora" --self-test-plugins || { echo "plugin self-test failed" >&2; cat "$OSM_DATA_DIR/logs/plugins_self_test.txt" || true; exit 1; }
 # The credential test needs a running desktop keyring (GNOME Keyring / KWallet).
 #   TERMORA_KEYRING_TEST=required (default) | optional (only warn) | skip
 case "${TERMORA_KEYRING_TEST:-required}" in

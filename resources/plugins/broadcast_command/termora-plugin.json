@@ -1,0 +1,23 @@
+{
+  "id": "com.termora.broadcast",
+  "name": "Broadcast Command",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "author": "Termora",
+  "description": "Send the same command to several SSH servers at once and see each server's output and result separately. Every run is shown to you for approval first; runs can be cancelled.",
+  "permissions": ["read_servers", "execute_command", "register_sidebar", "register_menu", "show_notifications"],
+  "hooks": [],
+  "contributes": {
+    "sidebar_panels": [{"id": "broadcast", "title": "Broadcast", "icon": "users"}],
+    "commands": [{"id": "add_server", "title": "Add to Broadcast"}],
+    "context_menus": [{"id": "add_server_menu", "title": "Add to Broadcast", "command": "add_server", "context": "server"}],
+    "settings_page": {
+      "title": "Broadcast Command",
+      "fields": [
+        {"key": "timeout", "type": "number", "label": "Timeout per server (seconds)", "default": 120, "min": 5, "max": 3600},
+        {"key": "notify_done", "type": "bool", "label": "Notify when a broadcast finishes", "default": true}
+      ]
+    }
+  }
+}

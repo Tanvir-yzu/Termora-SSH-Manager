@@ -252,6 +252,8 @@ class ServersPage(Page):
     def _selection_changed(self) -> None:
         s = self.selected()
         self._set_details(s)
+        if s is not None:
+            self.ctx.bus.server_selected.emit(s)                   # plugin hook
         for b in (self.btn_connect, self.btn_sftp, self.btn_test):
             b.setEnabled(s is not None)
 
@@ -315,6 +317,12 @@ class ServersPage(Page):
         m.addAction("Duplicate", lambda: self.duplicate_server(s))
         m.addAction("Remove from favorites" if s.favorite else "Add to favorites", lambda: self.toggle_favorite(s))
         m.addAction("Copy SSH command", lambda: self._copy_command(s))
+        plugin_items = self.shell.plugin_context_actions("server", {"server": s})
+        for text, cb in plugin_items:
+            if text == "-":
+                m.addSeparator()
+            else:
+                m.addAction(text, cb)
         m.addSeparator()
         m.addAction("Delete…", lambda: self.delete_server(s))
         m.exec(self.table.viewport().mapToGlobal(pos))

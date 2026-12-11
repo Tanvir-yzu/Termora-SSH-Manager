@@ -190,6 +190,8 @@ class TerminalView(QWidget):
         self._search_match = QColor("#F59E0B")
         self._search_current = QColor("#F59E0B")
         self.context_actions: list[tuple[str, Callable[[], None]]] = []
+        # extra entries computed when the menu opens (plugin context-menu items)
+        self.context_actions_provider: Callable[[], list[tuple[str, Callable[[], None]]]] | None = None
         # autocomplete
         self.suggestion_provider: Callable[[str], list[Suggestion]] | None = None
         self.suggestions_enabled = True
@@ -614,7 +616,8 @@ class TerminalView(QWidget):
         menu.addAction("Select All", self.select_all)
         menu.addSeparator()
         menu.addAction("Clear Scrollback", self._clear_scrollback)
-        for label, cb in self.context_actions:
+        extra = self.context_actions_provider() if self.context_actions_provider else []
+        for label, cb in [*self.context_actions, *extra]:
             if label == "-":
                 menu.addSeparator()
             else:

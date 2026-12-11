@@ -101,6 +101,9 @@ class MainWindow(QMainWindow):
         self.status = StatusMonitor(ctx, self)
         self.monitors = MonitorManager(ctx, self)
         self.pages: dict[str, Page] = {}
+        from app.plugins.manager import PluginManager
+        self.plugins = PluginManager(ctx, parent=self)        # before _build: Settings → Plugins uses it
+        self.plugin_pages: dict[str, Page] = {}
         self._build()
         self.toasts = ToastManager(self.centralWidget())
         ctx.bus.toast.connect(self.toasts.show)
@@ -110,6 +113,7 @@ class MainWindow(QMainWindow):
         ctx.notifications.added.connect(lambda _n: self.update_bell())
         ctx.notifications.changed.connect(self.update_bell)
         self._agent_timer = QTimer(self, interval=60000, timeout=self._check_agent)
+        self._connect_plugins()
         self.update_bell()
         self.navigate("dashboard")
         self._apply_titlebar()
@@ -220,6 +224,7 @@ class MainWindow(QMainWindow):
         nav.setContentsMargins(0, 0, 0, 0)
         nav.setSpacing(3)
         nav_scroll.setWidget(nav_host)
+        self._nav_layout = nav
         v.addWidget(nav_scroll, 1)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
@@ -229,6 +234,14 @@ class MainWindow(QMainWindow):
         sub_group.setExclusive(True)
         self._nav_sub_group = sub_group
         for key, text, icon_name in NAV:
+            if text is None and key == "SYSTEM":
+                # plugin sidebar panels go in their own section, above SYSTEM
+                self.plugin_nav = QWidget()
+                self.plugin_nav_layout = QVBoxLayout(self.plugin_nav)
+                self.plugin_nav_layout.setContentsMargins(0, 0, 0, 0)
+                self.plugin_nav_layout.setSpacing(3)
+                self.plugin_nav.hide()
+                nav.addWidget(self.plugin_nav)
             if text is None:
                 sec = QLabel(key)
                 sec.setObjectName("NavSection")
@@ -262,6 +275,8 @@ class MainWindow(QMainWindow):
         self.ssh_label.setObjectName("SidebarFooter")
         fl.addWidget(self.ssh_dot)
         fl.addWidget(self.ssh_label, 1)
+        self.plugin_menu_btn = tool_button("grid", "Plugins", self.show_plugin_menu)
+        fl.addWidget(self.plugin_menu_btn)
         self.bell = QPushButton("")
         self.bell.setObjectName("BellButton")
         self.bell.setCursor(Qt.PointingHandCursor)
@@ -336,6 +351,7 @@ class MainWindow(QMainWindow):
         self._agent_timer.start()
         QTimer.singleShot(2000, self.ctx.apply_retention)
         QTimer.singleShot(800, self.pages["devices"].start)
+        QTimer.singleShot(1500, self.plugins.start)
         if not self.ctx.openssh.available:
             QTimer.singleShot(600, lambda: self.ctx.bus.toast.emit(
                 "OpenSSH Client not found. See Settings for installation guidance.", "error"))
@@ -368,6 +384,111 @@ class MainWindow(QMainWindow):
         for k, b in self.nav_sub_buttons.items():
             b.setChecked(key is not None and k == f"devices:{key}")
         grp.setExclusive(True)
+
+    # ------------------------------------------------------------------ plugins
+    def _connect_plugins(self) -> None:
+        pm = self.plugins
+        pm.contributions_changed.connect(self.rebuild_plugin_ui)
+        pm.api.panel_render.connect(self._plugin_render)
+        pm.api.panel_update.connect(self._plugin_update)
+
+    def rebuild_plugin_ui(self) -> None:
+        """Sidebar entries + pages for the sidebar panels of running plugins."""
+        wanted = {}
+        for pid, panel in self.plugins.active_contributions("sidebar_panels"):
+            wanted[f"plugin:{pid}:{panel['id']}"] = (pid, panel)
+        current = self.stack.currentWidget()
+        for key in [k for k in self.plugin_pages if k not in wanted]:
+            page = self.plugin_pages.pop(key)
+            self.pages.pop(key, None)
+            btn = self.nav_buttons.pop(key, None)
+            if btn is not None:
+                self.nav_group.removeButton(btn)
+                btn.deleteLater()
+            self.stack.removeWidget(page)
+            page.deleteLater()
+            if page is current:
+                self.navigate("dashboard")
+        from app.ui.pages.plugin_panel_page import PluginPanelPage
+        lay = self.plugin_nav_layout
+        if wanted and lay.count() == 0:
+            sec = QLabel("PLUGINS")
+            sec.setObjectName("NavSection")
+            lay.addWidget(sec)
+        for key, (pid, panel) in wanted.items():
+            if key in self.plugin_pages:
+                continue
+            page = PluginPanelPage(self, pid, panel["id"], panel["title"])
+            self.plugin_pages[key] = page
+            self.pages[key] = page
+            self.stack.addWidget(page)
+            b = QPushButton(panel["title"])
+            b.setObjectName("NavButton")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            set_icon(b, panel.get("icon") or "grid", "muted", 17)
+            b.clicked.connect(lambda _=False, k=key: self.navigate(k))
+            self.nav_group.addButton(b)
+            self.nav_buttons[key] = b
+            lay.addWidget(b)
+        if not wanted:
+            while lay.count():
+                item = lay.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+        self.plugin_nav.setVisible(bool(wanted))
+
+    def _plugin_render(self, plugin_id: str, panel_id: str, spec: dict) -> None:
+        page = self.plugin_pages.get(f"plugin:{plugin_id}:{panel_id}")
+        if page is not None:
+            page.render(spec)
+
+    def _plugin_update(self, plugin_id: str, panel_id: str, element: str, props: dict) -> None:
+        page = self.plugin_pages.get(f"plugin:{plugin_id}:{panel_id}")
+        if page is not None:
+            page.update_element(element, props)
+
+    def _plugin_context(self, plugin_id: str, source: str, info: dict) -> dict:
+        """What a command handler receives: the server only when the plugin may read servers."""
+        from app.plugins.api import server_view
+        ctx_out: dict = {"source": source}
+        server = info.get("server")
+        if server is not None and "read_servers" in self.plugins.granted(plugin_id):
+            ctx_out["server"] = server_view(server)
+        return ctx_out
+
+    def plugin_context_actions(self, context: str, info: dict) -> list:
+        """Right-click entries contributed by running plugins for ``context`` ("server" / "terminal")."""
+        items = [(pid, it) for pid, it in self.plugins.active_contributions("context_menus") if it["context"] == context]
+        if not items:
+            return []
+        out: list = [("-", lambda: None)]
+        for pid, it in items:
+            out.append((it["title"], lambda p=pid, c=it["command"]: self.plugins.run_command(
+                p, c, self._plugin_context(p, context, info))))
+        return out
+
+    def show_plugin_menu(self) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        from app.ui.components import icons
+        from app.ui.themes import theme as _theme
+        m = QMenu(self)
+        muted = _theme.current().muted
+        entries = self.plugins.active_contributions("menu_items")
+        for pid, it in entries:
+            m.addAction(icons.icon("chevron-right", muted, 14), it["title"],
+                        lambda p=pid, c=it["command"]: self.plugins.run_command(p, c, {"source": "menu"}))
+        if not entries:
+            a = m.addAction("No plugin menu items")
+            a.setEnabled(False)
+        m.addSeparator()
+        m.addAction(icons.icon("settings", muted, 14), "Manage plugins…", self._open_plugin_settings)
+        m.exec(self.plugin_menu_btn.mapToGlobal(self.plugin_menu_btn.rect().topRight()))
+
+    def _open_plugin_settings(self) -> None:
+        self.navigate("settings")
+        self.pages["settings"].show_plugins()
 
     def update_bell(self) -> None:
         n = self.ctx.notifications.unread_count()
@@ -507,6 +628,10 @@ class MainWindow(QMainWindow):
                 p.shutdown()
             except Exception as ex:  # noqa: BLE001
                 log.warning("Page shutdown failed: %s", ex)
+        try:
+            self.plugins.shutdown()                            # ends every plugin process
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Plugin shutdown failed: %s", ex)
         from app.workers.tasks import pool
         pool().waitForDone(4000)
 

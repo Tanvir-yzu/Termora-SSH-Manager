@@ -25,6 +25,7 @@ CATEGORIES = {
     "apk_installed": ("APK installation", "success"),
     "automation_done": ("Automation finished", "info"),
     "recording": ("Screen recording", "info"),
+    "plugin": ("Plugin", "info"),
 }
 
 

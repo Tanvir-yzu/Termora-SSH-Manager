@@ -68,3 +68,18 @@ running, start it in its own window from Explorer or Windows Terminal instead.
 * Log in once with **Log in to LocalXpose** (a terminal runs `loclx account login`; paste your access token there).
   LocalXpose stores the token itself — Termora never sees it.
 * If sharing fails with a login message, log in again and click **Check again**.
+
+## Plugins
+
+* **A plugin shows "failed"** — Settings → Plugins → select it → the red message and the *Plugin log* show why
+  (for example an import error or `activate()` taking longer than 20 seconds). Fix or update the plugin, then
+  *Enable* again.
+* **"crashed repeatedly and was stopped"** — the plugin process exited 3 times within 5 minutes. Termora stopped
+  restarting it; check the plugin log, then *Restart*.
+* **A plugin does nothing / "permission was not granted"** — new plugins have no permissions. Tick the ones it
+  needs, *Save permissions* (the plugin restarts).
+* **A plugin cannot start other programs or use the clipboard (Windows)** — by design: plugins run in a restricted
+  Job Object.
+* **"Not installed: …"** when installing a ZIP — the archive failed validation (manifest, unsafe paths, size). The
+  message says which rule; nothing was installed.
+* See [PLUGINS.md](PLUGINS.md) for the security model and the developer guide.

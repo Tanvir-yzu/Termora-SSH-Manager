@@ -57,6 +57,9 @@ class SettingsPage(Page):
         from app.ui.components.android.settings_panel import RemoteDevicesSettingsPanel
         self.remote_devices = RemoteDevicesSettingsPanel(self.ctx, self.shell)
         self.tabs.addTab(self.remote_devices, "Remote Devices")
+        from app.ui.components.plugins.settings_panel import PluginsSettingsPanel
+        self.plugins_panel = PluginsSettingsPanel(self.ctx, self.shell)
+        self.tabs.addTab(self.plugins_panel, "Plugins")
         self.root.addWidget(self.tabs, 1)
         s = self.ctx.settings
 
@@ -289,6 +292,10 @@ class SettingsPage(Page):
                 self.term_scheme.blockSignals(True)
                 self.term_scheme.setCurrentIndex(i)
                 self.term_scheme.blockSignals(False)
+
+    def show_plugins(self, plugin_id: str | None = None) -> None:
+        self.tabs.setCurrentWidget(self.plugins_panel)
+        self.plugins_panel.reload(plugin_id)
 
     def show_remote_devices(self) -> None:
         self.tabs.setCurrentWidget(self.remote_devices)

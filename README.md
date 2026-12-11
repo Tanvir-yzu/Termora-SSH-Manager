@@ -67,6 +67,7 @@ Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phon
 | 🕘 | **History** | Connection history and audit log with filters and CSV export |
 | 🤖 | **Remote Devices (Android)** | USB and Wi-Fi (Wireless debugging) devices via ADB: dashboard with search, groups, tags and favourites, live **screen control** (scrcpy), dual-pane **file manager** with transfer queue, **APK manager**, Android shell tabs, logcat, device monitor, screenshots and **screen recording**, notifications |
 | ⚙️ | **Automation Center** | Reusable multi-device tasks (device info, screenshots, logcat export, APK install, file copy, shell commands) — run only on click, with confirmation and history |
+| 🧩 | **Plugins** | Extend Termora with plugins that run in their own process, talk to Termora over authenticated JSON-RPC and only get the permissions you grant (never passwords or keys). Ships with **Broadcast Command**: one command on many servers, separate outputs, approval and cancel |
 
 ## 📸 Screenshots
 
@@ -207,6 +208,7 @@ non-destructive hardware checks run with `set TERMORA_REAL_DEVICE=<serial>` and
 | [AI_PROVIDER_GUIDE.md](docs/AI_PROVIDER_GUIDE.md) | Setting up AI providers |
 | [REMOTE_DEVICES_README.md](docs/remote_devices/REMOTE_DEVICES_README.md) | Android devices: USB, Wi-Fi, screen, files, apps, media |
 | [AUTOMATION_GUIDE.md](docs/remote_devices/AUTOMATION_GUIDE.md) | Automation Center tasks and steps |
+| [PLUGINS.md](docs/PLUGINS.md) | Using plugins, the security model, writing your own |
 | [Remote Devices installation](docs/remote_devices/INSTALLATION.md) · [architecture](docs/remote_devices/ARCHITECTURE.md) · [troubleshooting](docs/remote_devices/TROUBLESHOOTING.md) | ADB / scrcpy setup, design, fixes |
 | [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Status and known limitations |
 

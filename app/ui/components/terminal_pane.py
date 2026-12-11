@@ -208,6 +208,8 @@ class TerminalSession(QWidget):
         view.size_changed.connect(self.session.resize)
         view.title_changed.connect(lambda _t: self.title_changed.emit(self))
         view.installEventFilter(self)
+        view.context_actions_provider = lambda: self.page.shell.plugin_context_actions(
+            "terminal", self._hook_info())
         view.context_actions = [
             ("-", lambda: None),
             ("Find…\tCtrl+Shift+F", lambda: self.term.view.find_requested.emit()),
@@ -409,13 +411,18 @@ class TerminalSession(QWidget):
             self._abort(f"Could not start ssh.exe: {e}")
             return
         self.history_id = self.ctx.history.start(self.server, "terminal", "active")
+        self.ctx.bus.server_connected.emit(self.server)
         self.ctx.servers.touch_connected(self.server.id)
         self.ctx.log_activity("terminal", f"Opened terminal session to {self.server.name} ({self.server.target})",
                               server=self.server)
         self.ctx.bus.history_changed.emit()
         self._after_start()
 
+    def _hook_info(self) -> dict:
+        return {"kind": self.profile.kind, "title": self.title, "server": self.server if self.is_ssh else None}
+
     def _after_start(self) -> None:
+        self.ctx.bus.terminal_opened.emit(self._hook_info())      # plugin hook (sanitized by app/plugins)
         QTimer.singleShot(0, self.term.view._apply_resize)
         self.page.sessions_changed()
         if self.isVisible():
@@ -446,6 +453,8 @@ class TerminalSession(QWidget):
             self.ctx.history.finish(self.history_id, status, reason or f"exit code {code_text}")
             self.history_id = None
             self.ctx.bus.history_changed.emit()
+            if self.server is not None:
+                self.ctx.bus.server_disconnected.emit(self.server)
         if failed and self.state == "connecting":
             self._set_state("error", reason)
         else:
@@ -556,6 +565,7 @@ class TerminalSession(QWidget):
         return out + snippets
 
     def _record_command(self, command: str) -> None:
+        self.ctx.bus.command_run.emit({**self._hook_info(), "command": command})   # plugin hook (redacted later)
         if not self.ctx.settings.get("terminal_suggestions"):
             return
         if self.is_ssh and not (self.server and self.server.id):
@@ -582,6 +592,8 @@ class TerminalSession(QWidget):
             self.ctx.history.finish(self.history_id, "closed", "Disconnected by user")
             self.history_id = None
             self.ctx.bus.history_changed.emit()
+            if self.is_ssh and self.server is not None:
+                self.ctx.bus.server_disconnected.emit(self.server)
         self._set_state("disconnected")
         if not quiet:
             what = "Disconnected. Press Enter to reconnect." if self.is_ssh else \

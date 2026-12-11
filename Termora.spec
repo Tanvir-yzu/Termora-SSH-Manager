@@ -1,6 +1,7 @@
-# PyInstaller spec: builds dist/Termora/ with two executables sharing one runtime.
+# PyInstaller spec: builds dist/Termora/ with three executables sharing one runtime.
 #   Termora(.exe)          - the windowed application (Termora SSH Manager)
 #   termora-askpass(.exe)  - tiny console helper used as SSH_ASKPASS (reads the system credential store)
+#   termora-plugin-host(.exe) - runs one plugin per process (started by Termora, JSON-RPC over loopback)
 # Build with:  scripts\build.ps1 (Windows) or scripts/build_linux.sh (Linux)
 #              (or: pyinstaller --noconfirm Termora.spec)
 import sys
@@ -50,8 +51,25 @@ askpass_a = Analysis(
     excludes=excludes + ["PySide6", "shiboken6", "numpy", "pyqtgraph", "pyte", "winpty", "ptyprocess"],
 )
 
+# termora-plugin-host: runs ONE plugin per process (see app/plugins). Plugins can only use the Python standard
+# library modules bundled here (documented in docs/PLUGINS.md) plus the termora_plugin API.
+plugin_stdlib = [
+    "json", "re", "time", "datetime", "threading", "textwrap", "collections", "dataclasses", "typing",
+    "itertools", "functools", "math", "random", "statistics", "string", "pathlib", "csv", "base64", "hashlib",
+    "hmac", "uuid", "decimal", "fractions", "html", "html.parser", "urllib.parse", "urllib.request", "http.client",
+    "ssl", "socket", "shlex", "difflib", "pprint", "zipfile", "gzip", "io", "struct", "enum", "contextlib",
+    "queue", "logging", "traceback", "importlib.util", "ipaddress", "calendar", "zoneinfo", "secrets",
+]
+plugin_a = Analysis(
+    [str(root / "plugin_host_main.py")],
+    pathex=[str(root)],
+    hiddenimports=["app.plugins.host.sdk", "app.plugins.host.runtime", "app.plugins.rpc"] + plugin_stdlib,
+    excludes=excludes + ["PySide6", "shiboken6", "numpy", "pyqtgraph", "pyte", "winpty", "ptyprocess", "keyring"],
+)
+
 app_pyz = PYZ(app_a.pure)
 askpass_pyz = PYZ(askpass_a.pure)
+plugin_pyz = PYZ(plugin_a.pure)
 
 windows_only = ({"icon": str(root / "resources" / "icons" / "app.ico"),
                  "version": str(root / "scripts" / "version_info.txt")} if WINDOWS else {})
@@ -64,8 +82,15 @@ askpass_exe = EXE(
     console=True, upx=False, **({"icon": windows_only["icon"]} if WINDOWS else {}),
 )
 
+# console=True so plugin print() works; Termora starts it with CREATE_NO_WINDOW and captures the output.
+plugin_exe = EXE(
+    plugin_pyz, plugin_a.scripts, [], exclude_binaries=True, name="termora-plugin-host",
+    console=True, upx=False, **({"icon": windows_only["icon"]} if WINDOWS else {}),
+)
+
 coll = COLLECT(
     app_exe, app_a.binaries, app_a.datas,
     askpass_exe, askpass_a.binaries, askpass_a.datas,
+    plugin_exe, plugin_a.binaries, plugin_a.datas,
     strip=False, upx=False, name="Termora",
 )

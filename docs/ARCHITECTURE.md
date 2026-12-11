@@ -31,10 +31,22 @@ app/database/      Database: shared connection + RLock, WAL, FK, migrations, bac
 app/security/      validation.py · credentials.py (keyring) · askpass.py (SSH_ASKPASS helper)
 app/core/          context.py (DI container) · eventbus.py · process.py · openssh.py · errors.py ·
                    logging_setup.py (redaction)
+app/plugins/       plugin system: manifest validation, registry/permissions/logs (SQLite v10), isolated
+                   plugin processes (termora-plugin-host), authenticated JSON-RPC, Core API, hooks —
+                   see docs/PLUGINS.md
+app/android/       Remote Devices (ADB / scrcpy) — see docs/remote_devices/ARCHITECTURE.md
 ```
 
 `AppContext` builds the repositories and services. Pages receive the `MainWindow` ("shell") and talk to
 each other through `EventBus` signals such as `open_terminal(server_id)`, `servers_changed` and `toast`.
+
+**Plugins** never run inside the Termora process. `MainWindow` owns a `PluginManager`; each enabled plugin is
+a separate `termora-plugin-host` process that authenticates with a per-launch token over loopback JSON-RPC.
+The Termora side checks every call against the granted permissions, gives plugins allow-listed data only
+(never credentials), runs commands only through `SSHService` after user approval, and renders plugin UI from
+validated declarative JSON. Hook events come from the `EventBus` signals `server_connected`,
+`server_disconnected`, `terminal_opened`, `command_run` and `server_selected`. Details and the honest limits of
+the isolation are in [PLUGINS.md](PLUGINS.md).
 
 ## Key design decisions
 

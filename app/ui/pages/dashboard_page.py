@@ -92,7 +92,7 @@ class DashboardPage(Page):
         self.refresh()
 
     def _schedule(self) -> None:
-        if self.isVisible():
+        if self.isVisible() and not getattr(self, "_shut_down", False):
             self._timer.start()
 
     # ------------------------------------------------------------------ build
@@ -437,6 +437,8 @@ class DashboardPage(Page):
         self.update()
 
     def shutdown(self) -> None:
+        self._shut_down = True              # late activity events must not refresh from a closed database
+        self._timer.stop()
         self._pc_timer.stop()
         if self._sampler is not None:
             self._sampler.close()
