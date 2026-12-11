@@ -11,6 +11,7 @@ path). Changes are debounced so a file that is still being written is never uplo
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -108,7 +109,11 @@ class EditSync(QObject):
     def _rewatch(self) -> None:
         wanted: set[str] = set()
         for f in self._files.values():
-            wanted.add(f.local_path)
+            # Watching the file itself holds it open on Windows, which blocks an editor's atomic
+            # save (write a temp file + os.replace over the original). The directory watch plus the
+            # poll timer still catch those saves.
+            if sys.platform != "win32":
+                wanted.add(f.local_path)
             wanted.add(str(Path(f.local_path).parent))
         current = set(self._watcher.files()) | set(self._watcher.directories())
         gone = current - wanted
