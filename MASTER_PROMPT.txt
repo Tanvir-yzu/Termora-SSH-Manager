@@ -8,7 +8,6 @@ What it should do: <describe the feature in your own words, as much detail as yo
 Where it should appear: <sidebar panel / server right-click menu / terminal right-click menu / Plugins menu / works in the background — or "you decide">
 Settings the user can change: <e.g. warning threshold, timeout — or "you decide">
 Anything else: <optional>
-
 ==================================================================
 PART 2 — YOUR JOB
 ==================================================================
