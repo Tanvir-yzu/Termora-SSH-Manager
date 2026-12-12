@@ -30,10 +30,10 @@ jobs:
       asset: ${{ steps.build.outputs.asset }}
       sha256: ${{ steps.build.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
       - name: Parse tag
@@ -86,10 +86,11 @@ jobs:
         env:
           NAME: ${{ steps.parse.outputs.name }}
           FOLDER: ${{ steps.parse.outputs.folder }}
+          ASSET: ${{ steps.build.outputs.asset }}
         run: |
           python scripts/build_plugin_package.py "$FOLDER" --name "$NAME" --out out2 > /dev/null
-          cmp "out/${{ steps.build.outputs.asset }}" "out2/${{ steps.build.outputs.asset }}"
-      - uses: actions/upload-artifact@v4
+          cmp "out/$ASSET" "out2/$ASSET"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: plugin-package
           path: out/
@@ -103,7 +104,7 @@ jobs:
     permissions:
       contents: write      # create the release and upload the asset
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: plugin-package
           path: out

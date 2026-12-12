@@ -27,20 +27,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out the pull request (data only)
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           path: pr
           fetch-depth: 0
           persist-credentials: false
 
       - name: Check out trusted tools from the base branch
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
 
@@ -61,6 +61,7 @@ jobs:
       - name: Restrict community pull requests to submissions/
         env:
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           case "$ASSOCIATION" in
             OWNER|MEMBER|COLLABORATOR) echo "Maintainer pull request ($ASSOCIATION)"; exit 0 ;;
@@ -71,7 +72,7 @@ jobs:
             echo "$bad"
             exit 1
           fi
-          deleted=$(cd pr && git diff --name-only --diff-filter=D "${{ github.event.pull_request.base.sha }}"...HEAD)
+          deleted=$(cd pr && git diff --name-only --diff-filter=D "$BASE_SHA"...HEAD)
           if [ -n "$deleted" ]; then
             echo "::error::Community pull requests cannot delete files: $deleted"
             exit 1
