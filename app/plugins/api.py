@@ -522,6 +522,7 @@ class PluginAPI(QObject):
                     raise rpc.RpcError(rpc.INVALID_PARAMS, "That tunnel program (ngrok, cloudflared or loclx) is "
                                        "not installed. See Settings → Internet Sharing.")
                 name = self._plugin_name(rt.plugin_id)
+                self._check_port_owner(rt, port)            # before asking the user anything
                 try:
                     approve = self.tunnel_approver or self._default_tunnel_approver
                     ok = bool(approve(name, provider, port, minutes, reason))
@@ -533,6 +534,7 @@ class PluginAPI(QObject):
                     raise rpc.RpcError(rpc.USER_DENIED, "The user did not allow sharing over the internet.")
                 if self.m.state(rt.plugin_id)[0] not in ("starting", "running") or rt.peer is None:
                     raise rpc.RpcError(rpc.UNAVAILABLE, "The plugin stopped.")
+                self._check_port_owner(rt, port)            # again: the dialog may have been open a while
                 if self.tunnel_factory is not None:
                     tunnel = self.tunnel_factory(self.gui)
                 else:
@@ -559,6 +561,16 @@ class PluginAPI(QObject):
             finally:
                 self._pending_tunnel.discard(rt.plugin_id)
         self._gui_reply(reply, run)
+
+    def _check_port_owner(self, rt, port: int) -> None:
+        """A plugin may only publish a port its own host process listens on (never another program's)."""
+        from app.plugins.port_owner import plugin_owns_port
+        pid = rt.process.pid if getattr(rt, "process", None) is not None else 0
+        if not plugin_owns_port(port, pid):
+            self.m.logger.write(rt.plugin_id, "warning", f"Internet sharing refused: port {port} is not the plugin's")
+            raise rpc.RpcError(rpc.INVALID_PARAMS,
+                               f"Port {port} is not served by this plugin (or Termora could not confirm it). "
+                               "A plugin can only put a port on the internet that its own process listens on.")
 
     def _default_tunnel_approver(self, plugin_name: str, provider, port: int, minutes: int, reason: str) -> bool:
         from app.ui.components.plugins.approval import TunnelApprovalDialog

@@ -258,6 +258,9 @@ def make_plan(capability: SandboxCapability, *, enabled: bool, granted: set[str]
             if real is not None:
                 fs.append((real, req.get("access") == "read_write"))
     # open_public_tunnel: Termora's tunnel program connects to a port the plugin serves on 127.0.0.1, which is
-    # only reachable when the plugin shares the host network namespace.
+    # only reachable when the plugin shares the host network namespace. So this permission ALSO GIVES THE
+    # PLUGIN INTERNET ACCESS; the permission text and the approval dialog say so. (A 127.0.0.1-to-Unix-socket
+    # proxy would avoid that but is not implemented.) api._check_port_owner makes sure only a port the plugin
+    # itself listens on can be published.
     network = bool({"access_network", "open_public_tunnel"} & set(granted))
     return SandboxPlan(capability, active, fs_paths=fs, network=network)

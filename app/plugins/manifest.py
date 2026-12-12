@@ -45,7 +45,8 @@ PERMISSIONS: dict[str, str] = {
     "read_terminal_screen": "See everything shown in your open terminals, live (output, prompts, file contents)",
     "send_terminal_input": "Type into your open terminals (you approve each terminal first, and can take it back)",
     "open_public_tunnel": "Put something the plugin serves on the internet with ngrok, Cloudflare or LocalXpose "
-                          "(you confirm each time; it stops on a timer)",
+                          "(you confirm each time; it stops on a timer). This also gives the plugin internet "
+                          "access",
     "access_sftp": "List files on your servers through Termora's SFTP",
     "access_network": "Open network connections from the plugin process",
     "show_notifications": "Show notifications in Termora",
