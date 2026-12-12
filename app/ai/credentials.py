@@ -17,12 +17,14 @@ from keyring.errors import KeyringError, PasswordDeleteError
 
 from app.ai.errors import AIError, AIErrorKind
 from app.ai.redaction import register_secret, unregister_secret
+from app.security.credentials import (
+    keyring_is_secure,  # the same check as server passwords
+)
 
 log = logging.getLogger(__name__)
 
 AI_KEYRING_SERVICE = "OpenSSHManager-AI"
 MAX_SECRET_LEN = 8192
-_INSECURE_BACKENDS = ("keyring.backends.fail", "keyring.backends.null", "keyrings.alt", "keyring.backends.chainer")
 
 
 class AICredentialManager:
@@ -36,17 +38,10 @@ class AICredentialManager:
         return f"{type(kr).__module__}.{type(kr).__name__}"
 
     def ensure_secure_backend(self) -> None:
-        kr = keyring.get_keyring()
-        module = type(kr).__module__
-        if module.startswith(_INSECURE_BACKENDS) and not self._chainer_secure(kr):
+        if not keyring_is_secure(keyring.get_keyring()):
             raise AIError("Windows Credential Manager is not available, so the API key cannot be stored "
                           "securely. It was not saved. (Keys are never written to a plain file.)",
                           AIErrorKind.CREDENTIAL)
-
-    @staticmethod
-    def _chainer_secure(kr) -> bool:
-        backends = getattr(kr, "backends", None)
-        return bool(backends) and all(not type(b).__module__.startswith(_INSECURE_BACKENDS) for b in backends)
 
     # -- API keys ----------------------------------------------------------------------------------------
     def save(self, ref: str, secret: str) -> None:

@@ -183,3 +183,41 @@ def test_restore_refuses_a_backup_with_unsafe_server_rows(tmp_path):
         assert [r["name"] for r in live.query("SELECT name FROM servers")] == ["web"]
     finally:
         live.close()
+
+
+# ------------------------------------------------------------------------ L8: no plaintext password storage
+def test_server_password_refused_on_an_insecure_keyring():
+    import keyring
+    from keyring.backends.null import Keyring as NullKeyring
+
+    from app.core.errors import CredentialError
+    previous = keyring.get_keyring()
+    keyring.set_keyring(NullKeyring())
+    try:
+        with pytest.raises(CredentialError, match="not saved"):
+            CredentialStore("L8Test").set_password(1, "pw")
+    finally:
+        keyring.set_keyring(previous)
+
+
+def test_keyring_is_secure_matches_the_ai_rule(memory_keyring):
+    from keyring.backends.chainer import ChainerBackend
+    from keyring.backends.null import Keyring as NullKeyring
+
+    from app.security.credentials import keyring_is_secure
+    assert keyring_is_secure(memory_keyring)
+    assert not keyring_is_secure(NullKeyring())
+
+    class Chain(ChainerBackend):
+        def __init__(self, backends):
+            self._b = backends
+
+        @property
+        def backends(self):
+            return self._b
+    Chain.__module__ = "keyring.backends.chainer"          # behave like the real chainer for the check
+    assert keyring_is_secure(Chain([memory_keyring]))
+    assert not keyring_is_secure(Chain([memory_keyring, NullKeyring()]))
+    assert not keyring_is_secure(Chain([]))
+    CredentialStore("L8Ok").set_password(2, "pw")          # the test keyring counts as secure
+    assert CredentialStore("L8Ok").get_password(2) == "pw"
