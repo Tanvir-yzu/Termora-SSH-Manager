@@ -220,3 +220,23 @@ def test_ai_insert_with_control_characters_needs_approval(qtbot, window, monkeyp
     monkeypatch.setattr(cad.CommandApprovalDialog, "exec", lambda self: QDialog.Accepted)
     page.insert("touch X" + chr(0x0f))
     assert fake.sent == ["touch X", chr(13)], "approved text is sent without the control character"
+
+
+def test_terminal_output_is_not_sent_when_terminal_context_is_off(qtbot, window):
+    """L6: 'Ask AI' and the error hint never pass terminal output on when the setting is off."""
+    ctx = window.ctx
+    page = window.pages["terminal"]
+    tab, _fake = _open_fake_terminal(window)
+    tab.term.view.feed("secret-output-42\r\n")
+    toasts = []
+    ctx.bus.toast.connect(lambda m, lvl: toasts.append((m, lvl)))
+    ctx.settings.set("ai_include_terminal_context", False)
+    tab._ask_ai()
+    tab._output_since_enter = "Traceback: secret-output-42"
+    tab._explain_last_error()
+    assert page.assistant.input.toPlainText() == ""
+    assert all(not c for c in page.assistant.conversations.values())
+    assert toasts and all("turned off" in m for m, _lvl in toasts)
+    ctx.settings.set("ai_include_terminal_context", True)
+    tab._ask_ai()                       # allowed again (no provider here, so it lands in the input box)
+    assert "secret-output-42" in page.assistant.input.toPlainText()

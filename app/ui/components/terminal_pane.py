@@ -537,7 +537,8 @@ class TerminalSession(QWidget):
             return
         view = self.term.view
         try:
-            if view.screen.in_alt or not self._output_since_enter or not self.ctx.ai.is_configured():
+            if view.screen.in_alt or not self._output_since_enter or not self.ctx.ai.is_configured() \
+                    or not self.ctx.settings.get("ai_include_terminal_context"):
                 return
         except Exception:  # noqa: BLE001 - e.g. the app is shutting down; the hint is optional
             return

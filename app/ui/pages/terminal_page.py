@@ -350,10 +350,14 @@ class TerminalPage(Page):
         self.show_side(self.snippets if on else None)
 
     # -- AI -----------------------------------------------------------------------------------------------
-    def ask_ai(self, mode: str, text: str, display: str | None = None) -> None:
-        """Open the terminal's AI panel and ask about ``text`` (only on an explicit user action)."""
+    def ask_ai(self, mode: str, text: str, display: str | None = None, terminal_output: bool = True) -> None:
+        """Open the terminal's AI panel and ask about ``text`` (only on an explicit user action). Text from here
+        is treated as terminal output unless a caller says otherwise, so the privacy setting always applies."""
+        if terminal_output and not self.ctx.settings.get("ai_include_terminal_context"):
+            self.assistant.ask(mode, text, display=display, terminal_output=True)    # refuses with a message
+            return
         self.show_side(self.assistant)
-        self.assistant.ask(mode, text, display=display)
+        self.assistant.ask(mode, text, display=display, terminal_output=terminal_output)
 
     def _open_ai_settings(self) -> None:
         self.ctx.bus.navigate.emit("settings")

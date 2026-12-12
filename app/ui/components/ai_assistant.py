@@ -393,8 +393,13 @@ class AIAssistant(QWidget):
                                     f"fix it:\n```\n{out}\n```")
             self.send(display="*Fix the last error* (terminal output attached)")
 
-    def ask(self, mode: str, text: str, display: str | None = None) -> None:
-        """Programmatic entry (terminal context menu, error hint)."""
+    def ask(self, mode: str, text: str, display: str | None = None, terminal_output: bool = False) -> None:
+        """Programmatic entry (terminal context menu, error hint). ``terminal_output`` marks text taken from a
+        terminal: it is only sent when Settings → AI Providers allows terminal context (enforced here)."""
+        if terminal_output and not self.ctx.settings.get("ai_include_terminal_context"):
+            self.ctx.bus.toast.emit("Sending terminal output to the AI is turned off in Settings → AI Providers.",
+                                    "warning")
+            return
         if mode in MODES:
             self.set_mode(mode)
         if not self.ctx.ai.is_configured():
