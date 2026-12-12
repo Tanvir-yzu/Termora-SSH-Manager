@@ -20,7 +20,7 @@ _OPT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,40}$")
 ALLOWED_OPTIONS = {k.lower(): k for k in (
     "Compression", "Ciphers", "MACs", "KexAlgorithms", "HostKeyAlgorithms", "PubkeyAcceptedAlgorithms",
     "ServerAliveInterval", "ServerAliveCountMax", "ConnectTimeout", "TCPKeepAlive", "ProxyJump", "SetEnv",
-    "SendEnv", "LogLevel", "AddressFamily", "IPQoS")}
+    "LogLevel", "AddressFamily", "IPQoS")}
 
 # Clearer messages for some refused options (everything outside ALLOWED_OPTIONS is refused anyway).
 BLOCKED_OPTIONS = {
@@ -37,7 +37,10 @@ BLOCKED_OPTIONS = {
     "port": "Use the Port field instead.",
     "user": "Use the Username field instead.",
     "hostname": "Use the Host field instead.",
+    "sendenv": "SendEnv can leak Termora's environment; use SetEnv with a fixed value instead.",
 }
+# SetEnv values are sent as-is; refuse anything that looks like a variable or command reference.
+_SETENV_BAD_CHARS = ("$", "`", "\n", "\r")
 _WEAK_HOSTKEY_VALUES = {"no", "off", "false"}
 _PERMS_RE = re.compile(r"^[0-7]{3,4}$")
 
@@ -118,6 +121,8 @@ def parse_extra_options(text: str) -> list[tuple[str, str]]:
         if lk not in ALLOWED_OPTIONS:
             raise ValidationError(f"Line {lineno}: option '{key}' is not supported. Allowed options: "
                                   + ", ".join(sorted(ALLOWED_OPTIONS.values(), key=str.lower)) + ".")
+        if lk == "setenv" and any(c in value for c in _SETENV_BAD_CHARS):
+            raise ValidationError(f"Line {lineno}: SetEnv needs a fixed value (no $, backticks or line breaks).")
         if lk == "proxyjump":
             try:
                 validate_proxy_jump(value)
@@ -125,6 +130,22 @@ def parse_extra_options(text: str) -> list[tuple[str, str]]:
                 raise ValidationError(f"Line {lineno}: ProxyJump: {e.user_message}") from None
         result.append((ALLOWED_OPTIONS[lk], value))
     return result
+
+
+def drop_legacy_send_env(text: str) -> tuple[str, bool]:
+    """Remove ``SendEnv`` lines that older versions allowed. Returns (remaining text, whether any were removed).
+
+    Used when a command is built for a server saved before SendEnv was refused, so the row keeps working
+    without sending Termora's environment to the server.
+    """
+    kept, dropped = [], False
+    for raw in (text or "").splitlines():
+        key = re.split(r"[=\s]", raw.strip(), maxsplit=1)[0]
+        if key.lower() == "sendenv":
+            dropped = True
+            continue
+        kept.append(raw)
+    return "\n".join(kept), dropped
 
 
 def validate_proxy_jump(value: str) -> str:

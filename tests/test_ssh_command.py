@@ -159,3 +159,17 @@ def test_openssh_missing_tool_message():
 def test_real_openssh_detected(openssh):
     assert openssh.version.startswith("OpenSSH")
     assert Path(openssh.path("ssh")).is_file()
+
+
+def test_saved_send_env_is_dropped_with_one_warning(builder, make_server, caplog):
+    """L1 follow-up: a row saved before SendEnv was refused keeps working, but SendEnv is never passed."""
+    import logging
+    s = make_server(extra_options="SendEnv *\nCompression=yes\nsendenv=*TOKEN*")
+    with caplog.at_level(logging.WARNING, logger="app.services.ssh_command"):
+        a1 = builder.ssh_exec(s, "x").args
+        a2 = builder.ssh_exec(s, "x").args
+    for a in (a1, a2):
+        assert not any(v.lower().startswith("sendenv") for v in a)
+        assert "Compression=yes" in a
+    warnings = [r for r in caplog.records if "SendEnv" in r.getMessage()]
+    assert len(warnings) == 1 and s.name in warnings[0].getMessage()

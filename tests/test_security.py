@@ -8,8 +8,14 @@ from app.core.errors import ValidationError
 from app.core.logging_setup import RedactingFilter, redact
 from app.security import askpass
 from app.security.credentials import CredentialStore
-from app.security.validation import (parse_extra_options, validate_host, validate_permissions,
-                                     validate_port, validate_remote_path, validate_username)
+from app.security.validation import (
+    parse_extra_options,
+    validate_host,
+    validate_permissions,
+    validate_port,
+    validate_remote_path,
+    validate_username,
+)
 
 
 @pytest.mark.parametrize("host", ["example.com", "10.0.0.1", "::1", "[fe80::1]", "my-host_01", "web.prod.local"])
@@ -136,9 +142,10 @@ def test_allowlisted_options_are_accepted_with_canonical_names():
                       "KexAlgorithms=curve25519-sha256", "HostKeyAlgorithms=ssh-ed25519",
                       "PubkeyAcceptedAlgorithms=ssh-ed25519", "ServerAliveInterval=30", "ServerAliveCountMax=3",
                       "ConnectTimeout=5", "TCPKeepAlive=yes", "ProxyJump=bastion", "SetEnv=LANG=C",
-                      "SendEnv=LC_*", "LogLevel=ERROR", "AddressFamily=inet", "IPQoS=lowdelay"])
+                      "LogLevel=ERROR", "AddressFamily=inet", "IPQoS=lowdelay"])
+    # SendEnv was removed from the allowlist on purpose (it can leak Termora's environment), so 15, not 16.
     keys = [k for k, _v in parse_extra_options(text)]
-    assert keys[0] == "Compression" and "IPQoS" in keys and len(keys) == 16
+    assert keys[0] == "Compression" and "IPQoS" in keys and len(keys) == 15
 
 
 @pytest.mark.parametrize("value", ["bastion", "admin@bastion", "admin@bastion:2222", "a@j1,b@j2:22",
@@ -221,3 +228,43 @@ def test_keyring_is_secure_matches_the_ai_rule(memory_keyring):
     assert not keyring_is_secure(Chain([]))
     CredentialStore("L8Ok").set_password(2, "pw")          # the test keyring counts as secure
     assert CredentialStore("L8Ok").get_password(2) == "pw"
+
+
+# ------------------------------------------------------------------------ L1 follow-up: SendEnv / SetEnv
+@pytest.mark.parametrize("text", ["SendEnv *", "SendEnv=*TOKEN*", "sendenv LC_*", "SENDENV=OSM_ASKPASS_*"])
+def test_send_env_is_refused_with_a_clear_message(text):
+    with pytest.raises(ValidationError, match="SendEnv can leak Termora's environment; use SetEnv"):
+        parse_extra_options(text)
+
+
+@pytest.mark.parametrize("value", ["TOKEN=$OPENAI_API_KEY", "X=${HOME}", "X=`id`", "X=$(id)"])
+def test_set_env_refuses_references(value):
+    with pytest.raises(ValidationError, match="SetEnv needs a fixed value"):
+        parse_extra_options(f"SetEnv={value}")
+
+
+def test_set_env_fixed_value_is_kept():
+    assert parse_extra_options("SetEnv=LANG=C.UTF-8") == [("SetEnv", "LANG=C.UTF-8")]
+
+
+def test_restore_refuses_a_backup_with_send_env(tmp_path):
+    import shutil
+    import sqlite3
+
+    from app.core.errors import DatabaseError
+    from app.database.db import Database
+    Database(tmp_path / "base.db").close()
+    bad_path = tmp_path / "bad.db"
+    shutil.copy(tmp_path / "base.db", bad_path)
+    conn = sqlite3.connect(bad_path)
+    conn.execute("INSERT INTO servers (name, host, port, username, auth_method, extra_options, created_at, updated_at)"
+                 " VALUES ('leaky', 'x.example.com', 22, 'root', 'agent', 'SendEnv *', '', '')")
+    conn.commit()
+    conn.close()
+    live = Database(tmp_path / "live.db")
+    try:
+        with pytest.raises(DatabaseError, match="leaky"):
+            live.restore(bad_path)
+        assert live.query("SELECT COUNT(*) AS n FROM servers")[0]["n"] == 0
+    finally:
+        live.close()
