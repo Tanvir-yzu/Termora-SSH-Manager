@@ -1,9 +1,15 @@
 # Setting up the plugin registry repository
 
-Termora's default registry is `https://github.com/Tanvir-yzu/Termora-Plugin-Registry`. **This repository does
-not exist until you create it.** Until then the Plugin Store shows "Plugin registry not reachable" (or an empty
-catalog) and everything else keeps working. The complete scaffold is in this repository under
-`registry/Termora-Plugin-Registry/`.
+Termora's default registry is `https://github.com/Tanvir-yzu/Termora-Plugin-Registry`.
+
+**Status (2026-12-12): set up and live.** The repository is public, the scaffold is pushed, workflows default to a
+read-only token, private vulnerability reporting is on, and Broadcast Command 1.1.0 is published
+(`plugin-broadcast-command-v1.1.0`, verified with `validate-release` and a real install from Termora). The steps
+below document how it was done (and how to set up another registry). The scaffold source stays in this repository
+under `registry/Termora-Plugin-Registry/`. Keep both copies' `catalog/` in sync, or edit the registry repository
+only and copy back.
+
+Not done yet: branch protection for `main` (step 3) and GitHub's immutable releases setting for this repository.
 
 ## 1. Create the repository
 
@@ -50,7 +56,7 @@ The scaffold's `official.json` already contains Broadcast Command 1.1.0, pinned 
 * repository `Tanvir-yzu/Termora-SSH-Manager`,
 * tag `plugin-broadcast-command-v1.1.0`,
 * asset `broadcast-command-1.1.0.zip`,
-* SHA-256 `861f41830361bad4ce0ccae30bac634c002111c2a4212f19671cd6e5d2034f61` (4410 bytes).
+* SHA-256 `8b221090515ebc550e03eda409053a0bcfe1c92e71253d98a126202e933fd976` (4410 bytes).
 
 That release must exist before Termora can install it. In the Termora repository:
 

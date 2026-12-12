@@ -1,0 +1,14 @@
+{
+  "id": "com.tanvir.tic_tac_toe",
+  "name": "Tic Tac Toe",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Play Tic Tac Toe against an unbeatable computer opponent.",
+  "entry": "plugin.py",
+  "permissions": ["register_sidebar"],
+  "contributes": {
+    "sidebar_panels": [
+      {"id": "main", "title": "Tic Tac Toe", "icon": "grid"}
+    ]
+  }
+}

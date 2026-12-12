@@ -1,0 +1,36 @@
+{
+  "id": "com.tanvir.number_game",
+  "name": "Number Guess Game",
+  "version": "1.0.1",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "description": "A simple number-guessing game in the Termora Plugins sidebar.",
+  "author": "Tanvir",
+  "permissions": [
+    "register_sidebar",
+    "register_settings"
+  ],
+  "contributes": {
+    "sidebar_panels": [
+      {
+        "id": "game",
+        "title": "Number Game",
+        "icon": "grid"
+      }
+    ],
+    "settings_page": {
+      "title": "Number Guess Game",
+      "fields": [
+        {
+          "key": "max_number",
+          "type": "number",
+          "label": "Maximum number",
+          "help": "The secret number will be between 1 and this value.",
+          "default": 100,
+          "min": 10,
+          "max": 1000
+        }
+      ]
+    }
+  }
+}

@@ -4,7 +4,7 @@ name: Plugin release
 #
 #   git tag plugin-broadcast-command-v1.1.0 && git push origin plugin-broadcast-command-v1.1.0
 #
-# The tag names the plugin (folder resources/plugins/<name with _ instead of ->) and the version, which must
+# The tag names the plugin (folder plugins/<name with _ instead of -> or resources/plugins/<...>) and the version, which must
 # equal the version in its termora-plugin.json. The ZIP is built reproducibly by scripts/build_plugin_package.py,
 # validated with Termora's own plugin validator and plugin tests, and attached to the release together with a
 # .sha256 file. Afterwards a maintainer pins tag / asset / SHA-256 in Termora-Plugin-Registry
@@ -48,8 +48,12 @@ jobs:
             rest="${REF_NAME#plugin-}"; name="${rest%-v*}"; version="${rest##*-v}"
           fi
           case "$name" in *[!a-z0-9-]*|"") echo "::error::invalid plugin name '$name'"; exit 1 ;; esac
-          folder="resources/plugins/$(echo "$name" | tr '-' '_')"
-          [ -f "$folder/termora-plugin.json" ] || { echo "::error::$folder/termora-plugin.json not found"; exit 1; }
+          base="$(echo "$name" | tr '-' '_')"
+          folder=""
+          for candidate in "plugins/$base" "resources/plugins/$base"; do   # store-only plugins, then bundled ones
+            if [ -f "$candidate/termora-plugin.json" ]; then folder="$candidate"; break; fi
+          done
+          [ -n "$folder" ] || { echo "::error::no termora-plugin.json in plugins/$base or resources/plugins/$base"; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "folder=$folder" >> "$GITHUB_OUTPUT"

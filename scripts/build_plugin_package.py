@@ -4,9 +4,9 @@
     python scripts/build_plugin_package.py resources/plugins/broadcast_command \
         --name broadcast-command --out dist/plugins [--repository https://github.com/Tanvir-yzu/Termora-SSH-Manager]
 
-The ZIP is deterministic: files sorted, fixed timestamps (1980-01-01), fixed permissions, no __pycache__ or
-.pyc. Building the same sources again gives a byte-identical file, so the SHA-256 pinned in the registry
-can be reproduced by anyone (and by CI before uploading the asset).
+The ZIP is deterministic: files sorted, fixed timestamps (1980-01-01), fixed permissions. Left out: __pycache__,
+.pyc, tests/ and TEST_RESULTS.txt. Building the same sources again, on any OS, gives a byte-identical file,
+so the SHA-256 pinned in the registry can be reproduced by anyone (and by CI before uploading the asset).
 
 Output: <out>/<name>-<version>.zip, and a JSON snippet with release.tag / asset / sha256 / size.
 The manifest is validated with Termora's plugin validator before anything is written.
@@ -26,15 +26,22 @@ sys.path.insert(0, str(ROOT))
 from app.plugins import manifest as mf
 
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
-SKIP_DIRS = {"__pycache__", ".git", ".mypy_cache", ".pytest_cache"}
+# Developer-only content never goes into a release ZIP (tests stay in the source folder).
+SKIP_DIRS = {"__pycache__", ".git", ".mypy_cache", ".pytest_cache", "tests"}
+SKIP_NAMES = {"TEST_RESULTS.txt", ".DS_Store", "Thumbs.db"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".zip"}
+TEXT_SUFFIXES = {".py", ".json", ".md", ".txt", ".js", ".css", ".html", ".htm", ".svg", ".toml", ".cfg", ".ini",
+                 ".yml", ".yaml", ".csv"}
 
 
 def package_files(folder: Path) -> list[Path]:
     out = []
-    for p in sorted(folder.rglob("*")):
+    # Sort by the relative POSIX path *string*: Path objects compare case-insensitively on Windows and
+    # case-sensitively on Linux, which would put README.md and plugin.py in a different order (other bytes).
+    for p in sorted(folder.rglob("*"), key=lambda x: x.relative_to(folder).as_posix()):
         rel = p.relative_to(folder)
-        if any(part in SKIP_DIRS for part in rel.parts) or p.suffix in SKIP_SUFFIXES or p.is_symlink():
+        if (any(part in SKIP_DIRS for part in rel.parts) or p.suffix in SKIP_SUFFIXES or p.name in SKIP_NAMES
+                or p.is_symlink()):
             continue
         if p.is_file():
             out.append(p)
@@ -52,7 +59,8 @@ def build(folder: Path, name: str, out_dir: Path) -> tuple[Path, mf.Manifest]:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o100644 << 16)
             info.create_system = 3                          # "Unix": same bytes on every build machine
-            zf.writestr(info, p.read_bytes().replace(b"\r\n", b"\n") if p.suffix in (".py", ".json", ".md")
+            # Text files get LF line endings, so a Windows checkout (core.autocrlf) builds the same bytes as CI.
+            zf.writestr(info, p.read_bytes().replace(b"\r\n", b"\n") if p.suffix.lower() in TEXT_SUFFIXES
                         else p.read_bytes())
     tmp.replace(target)
     mf.inspect_zip(target)                                  # same checks Termora runs before installing

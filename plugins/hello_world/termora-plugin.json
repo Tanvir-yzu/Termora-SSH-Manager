@@ -1,0 +1,22 @@
+{
+  "id": "com.termora.helloworld",
+  "name": "Hello World",
+  "version": "1.0.1",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "author": "Termora Team",
+  "description": "A minimal plugin that displays Hello World in a Termora plugin panel.",
+  "permissions": [
+    "register_sidebar"
+  ],
+  "hooks": [],
+  "contributes": {
+    "sidebar_panels": [
+      {
+        "id": "main",
+        "title": "Hello World",
+        "icon": "terminal"
+      }
+    ]
+  }
+}
