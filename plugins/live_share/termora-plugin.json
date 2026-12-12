@@ -1,0 +1,45 @@
+{
+  "id": "com.tanvir.live_share",
+  "name": "Live Share Terminal",
+  "version": "1.2.3",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "description": "Let a friend watch one of your terminals from a browser, on your network or over the internet, like Google Docs. Watch-only until you allow typing for a person.",
+  "author": "Tanvir",
+  "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
+  "permissions": [
+    "register_sidebar",
+    "read_terminal_screen",
+    "send_terminal_input",
+    "access_network",
+    "show_notifications",
+    "open_public_tunnel"
+  ],
+  "hooks": [],
+  "contributes": {
+    "sidebar_panels": [
+      {
+        "id": "main",
+        "title": "Live Share",
+        "icon": "share"
+      }
+    ]
+  },
+  "permission_details": {
+    "read_terminal_screen": {
+      "reason": "Streams only the one terminal you choose to share to the viewers you let in. The pane shows 'Shared with Live Share' while it is watched."
+    },
+    "send_terminal_input": {
+      "reason": "Lets a viewer type only after you allow that person and Termora's own dialog approves typing into that terminal. You can take it back at any time."
+    },
+    "access_network": {
+      "reason": "Runs a small web server on the address you pick (your LAN by default) so viewers can open the share link in a browser. It does not connect anywhere by itself."
+    },
+    "open_public_tunnel": {
+      "reason": "Optional internet sharing through your ngrok, Cloudflare or LocalXpose program. Termora asks you each time and stops it on a timer."
+    },
+    "show_notifications": {
+      "reason": "Tells you when someone asks to watch your terminal."
+    }
+  }
+}

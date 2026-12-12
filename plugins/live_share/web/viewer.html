@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0e14">
+<title>Termora Live Share</title>
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body class="screen-join">
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg>
+    <span class="brand-text">Live Share</span>
+  </div>
+  <div class="session">
+    <span id="title" class="session-title">Termora</span>
+  </div>
+  <div class="pills">
+    <span id="conn" class="pill conn idle"><i class="dot"></i><span id="conntext">Not joined</span></span>
+    <span id="mode" class="pill mode watch" hidden>
+      <svg class="i-watch" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      <svg class="i-type" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+      <span id="modetext">Watch only</span>
+    </span>
+  </div>
+  <div class="tools" id="tools" hidden>
+    <div class="zoom" role="group" aria-label="Text size">
+      <button id="smaller" type="button" class="icon" title="Smaller text" aria-label="Smaller text">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+      <button id="fit" type="button" class="zoomlabel" title="Fit the terminal to the window">Fit</button>
+      <button id="larger" type="button" class="icon" title="Larger text" aria-label="Larger text">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+    </div>
+    <button id="full" type="button" class="icon ghost hide-phone" title="Full screen" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button id="leave" type="button" class="leave" title="Leave the share">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>
+      <span class="hide-phone">Leave</span></button>
+  </div>
+</header>
+
+<main id="stage">
+  <section id="join" class="panel">
+    <div class="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg></div>
+    <h1>Join a live terminal</h1>
+    <p class="lead">Someone is sharing a Termora terminal with you. Tell them who you are.</p>
+    <ol class="steps">
+      <li><b>1</b><span>You ask to join</span></li>
+      <li><b>2</b><span>Host lets you in</span></li>
+      <li><b>3</b><span>You watch live</span></li>
+    </ol>
+    <label for="name">Your name</label>
+    <input id="name" maxlength="32" placeholder="e.g. Rahim" autocomplete="name" spellcheck="false">
+    <button id="joinbtn" type="button" class="primary">Ask to join</button>
+    <p id="joinerror" class="error" role="alert"></p>
+    <p class="fineprint">You can only watch until the host lets you type.</p>
+  </section>
+
+  <section id="waiting" class="panel" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>Waiting for the host</h1>
+    <p class="lead">You asked to join as <b id="waitname">Guest</b>. The terminal shows up here as soon as the host lets you in.</p>
+    <button id="cancel" type="button" class="secondary">Cancel</button>
+  </section>
+
+  <section id="ended" class="panel" hidden>
+    <div class="panel-icon muted"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></div>
+    <h1>Share ended</h1>
+    <p id="endedtext" class="lead">The share has ended.</p>
+    <button id="again" type="button" class="secondary">Ask to join again</button>
+  </section>
+
+  <div id="window" class="window" hidden>
+    <div class="window-bar">
+      <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="wintitle" class="window-title">Terminal</span>
+      <span id="winsize" class="window-size"></span>
+    </div>
+    <div id="scroller" class="scroller">
+      <div id="term"></div>
+    </div>
+    <div id="reconnect" class="reconnect" hidden><span class="mini-spinner" aria-hidden="true"></span>Connection lost. Reconnecting…</div>
+  </div>
+
+  <div id="keys" class="keys" hidden>
+    <button type="button" data-key="esc">Esc</button>
+    <button type="button" data-key="tab">Tab</button>
+    <button type="button" data-key="ctrlc">Ctrl+C</button>
+    <button type="button" data-key="up" aria-label="Up arrow">↑</button>
+    <button type="button" data-key="down" aria-label="Down arrow">↓</button>
+    <button type="button" data-key="left" aria-label="Left arrow">←</button>
+    <button type="button" data-key="right" aria-label="Right arrow">→</button>
+    <button type="button" data-key="enter">Enter</button>
+  </div>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="xterm.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

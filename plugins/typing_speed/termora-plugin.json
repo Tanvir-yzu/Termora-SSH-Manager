@@ -1,0 +1,21 @@
+{
+  "id": "com.tanvir.typing_speed",
+  "name": "Typing Speed Challenge",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "description": "A retro terminal typing test that measures WPM, accuracy and elapsed time.",
+  "author": "Tanvir",
+  "permissions": [
+    "register_sidebar"
+  ],
+  "contributes": {
+    "sidebar_panels": [
+      {
+        "id": "main",
+        "title": "Typing Challenge",
+        "icon": "terminal"
+      }
+    ]
+  }
+}
