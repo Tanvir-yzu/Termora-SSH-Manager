@@ -24,6 +24,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -38,6 +39,9 @@ log = logging.getLogger(__name__)
 
 DEFAULT_PORT = 8765
 DEFAULT_MAX_UPLOAD = 8 * 1024 ** 3          # 8 GB
+DEFAULT_UPLOAD_QUOTA = 20 * 1024 ** 3       # total received per sharing session
+MIN_FREE_SPACE = 1024 ** 3                  # never fill the disk: keep at least 1 GB free
+MAX_PARALLEL_UPLOADS = 4
 CHUNK = 256 * 1024
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 # Received files with these endings run code or follow links when double-clicked in Explorer: ".txt" is
@@ -308,6 +312,9 @@ class LanShareServer:
         self.allow_uploads = False              # off unless the user turns "Receive files" on
         self.allow_public_uploads = False       # visitors arriving through an internet tunnel (ngrok …)
         self.max_upload = DEFAULT_MAX_UPLOAD
+        self.upload_quota = DEFAULT_UPLOAD_QUOTA    # bytes per sharing session (reset by start())
+        self.received_bytes = 0
+        self._upload_slots = threading.BoundedSemaphore(MAX_PARALLEL_UPLOADS)
         self.token = secrets.token_urlsafe(12)
         self._files: dict[str, SharedFile] = {}
         self._lock = threading.Lock()
@@ -364,6 +371,7 @@ class LanShareServer:
     def start(self, port: int = DEFAULT_PORT, host: str = "0.0.0.0") -> int:
         if self._httpd:
             return self.port
+        self.received_bytes = 0                 # a new sharing session gets a fresh quota
         handler = type("Handler", (_Handler,), {"share": self})
         last: OSError | None = None
         for candidate in (port, 0):            # fall back to any free port
@@ -576,6 +584,34 @@ class _Handler(BaseHTTPRequestHandler):
         folder = self.share.receive_dir
         try:
             folder.mkdir(parents=True, exist_ok=True)
+            free = shutil.disk_usage(folder).free
+        except OSError as e:
+            log.warning("LAN share upload failed: %s", e)
+            return self._send_simple(500, b"Could not save the file on the PC")
+        if free - length < MIN_FREE_SPACE:
+            self.close_connection = True
+            return self._send_simple(507, b"Not enough free space on the PC.")
+        with self.share._lock:                     # reserve the bytes against this session's quota
+            if self.share.received_bytes + length > self.share.upload_quota:
+                self.close_connection = True
+                return self._send_simple(413, f"This sharing session has reached its limit of "
+                                              f"{fmt_size(self.share.upload_quota)} received.".encode())
+            self.share.received_bytes += length
+        if not self.share._upload_slots.acquire(blocking=False):
+            with self.share._lock:
+                self.share.received_bytes -= length
+            self.close_connection = True
+            return self._send_simple(503, b"Too many files are being sent at once. Try again shortly.")
+        try:
+            return self._receive(folder, name, length)
+        finally:
+            self.share._upload_slots.release()
+
+    def _receive(self, folder: Path, name: str, length: int) -> None:
+        def unreserve() -> None:
+            with self.share._lock:
+                self.share.received_bytes -= length
+        try:
             part = folder / f".{secrets.token_hex(6)}.part"
             remaining = length
             with open(part, "xb") as out:
@@ -587,6 +623,7 @@ class _Handler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             if remaining:
                 part.unlink(missing_ok=True)
+                unreserve()
                 self.close_connection = True
                 return self._send_simple(400, b"Upload interrupted")
             with self.share._lock:                 # unique name + rename atomically w.r.t. other uploads
@@ -595,6 +632,7 @@ class _Handler(BaseHTTPRequestHandler):
             mark_from_internet(target)
         except OSError as e:
             log.warning("LAN share upload failed: %s", e)
+            unreserve()
             return self._send_simple(500, b"Could not save the file on the PC")
         self.share.on_event("upload", {"name": target.name, "path": str(target), "size": length,
                                        "client": self._client()})

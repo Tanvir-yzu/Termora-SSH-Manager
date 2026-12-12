@@ -71,6 +71,11 @@ class SharePage(Page):
         set_custom_agent_path("loclx", self.ctx.settings.get("share_loclx_path") or None)
         self.server = LanShareServer(self.receive_dir(), self._bridge.event.emit)
         self.server.allow_uploads = bool(self.ctx.settings.get("share_allow_uploads", False))
+        try:
+            quota_gb = max(1, int(self.ctx.settings.get("share_upload_quota_gb", 20) or 20))
+        except (TypeError, ValueError):
+            quota_gb = 20
+        self.server.upload_quota = quota_gb * 1024 ** 3
         self._icons = QFileIconProvider()
         from app.services.public_tunnel import PublicTunnel
         self.tunnel = PublicTunnel(self)

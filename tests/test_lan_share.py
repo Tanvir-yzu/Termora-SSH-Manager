@@ -302,3 +302,55 @@ def test_mark_of_the_web_failure_is_ignored(tmp_path, monkeypatch):
     f = tmp_path / "x.txt"
     f.write_text("x")
     lan_share.mark_from_internet(f)          # must not raise
+
+
+# ----------------------------------------------------------------------------------------- L2: upload limits
+def test_upload_refused_when_the_disk_would_get_too_full(share, tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    from app.services import lan_share
+    share.allow_uploads = True
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(lan_share.shutil, "disk_usage", lambda p: usage(10 * 1024 ** 3, 0, 1024 ** 3 + 5))
+    up = f"/{share.token}/upload?name="
+    assert req(share, "POST", up + "small.bin", body=b"x" * 5)[0].status == 200
+    r, data = req(share, "POST", up + "big.bin", body=b"x" * 6)
+    assert r.status == 507 and b"free space" in data
+    assert not (tmp_path / "received" / "big.bin").exists()
+
+
+def test_upload_quota_per_sharing_session(tmp_path):
+    srv = LanShareServer(tmp_path / "received")
+    srv.allow_uploads = True
+    srv.upload_quota = 10
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        up = f"/{srv.token}/upload?name="
+        assert req(srv, "POST", up + "a.bin", body=b"x" * 6)[0].status == 200
+        r, data = req(srv, "POST", up + "b.bin", body=b"x" * 6)
+        assert r.status == 413 and b"limit" in data
+        assert req(srv, "POST", up + "c.bin", body=b"x" * 4)[0].status == 200, "the rest of the quota is usable"
+        assert srv.received_bytes == 10
+    finally:
+        srv.stop()
+    srv.start(port=0, host="127.0.0.1")              # a new session starts with a fresh quota
+    try:
+        assert srv.received_bytes == 0
+        assert req(srv, "POST", f"/{srv.token}/upload?name=d.bin", body=b"x" * 6)[0].status == 200
+    finally:
+        srv.stop()
+
+
+def test_concurrent_uploads_are_capped(share):
+    from app.services.lan_share import MAX_PARALLEL_UPLOADS
+    share.allow_uploads = True
+    assert MAX_PARALLEL_UPLOADS == 4
+    for _ in range(MAX_PARALLEL_UPLOADS):                     # four uploads in progress
+        assert share._upload_slots.acquire(blocking=False)
+    try:
+        r, _ = req(share, "POST", f"/{share.token}/upload?name=x.bin", body=b"x")
+        assert r.status == 503 and share.received_bytes == 0, "refused and the quota was given back"
+    finally:
+        for _ in range(MAX_PARALLEL_UPLOADS):
+            share._upload_slots.release()
+    assert req(share, "POST", f"/{share.token}/upload?name=x.bin", body=b"x")[0].status == 200

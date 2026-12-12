@@ -445,6 +445,7 @@ class SettingsRepository:
         "share_allow_uploads": False,    # new installs; a saved choice is kept
         "share_receive_dir": "",                 # "" = Downloads\Termora Received
         "share_port": 8765,
+        "share_upload_quota_gb": 20,             # LAN Share: total GB received per sharing session
         "share_loclx_path": "",                  # loclx.exe chosen in Settings → Internet Sharing
         "keys_directory": "",
         # Remote Devices (Android / ADB)
