@@ -200,3 +200,23 @@ def test_empty_model_is_highlighted_and_models_are_offered(qtbot, window, server
     assert d.model.property("invalid") == "false" and not d.error.isVisibleTo(d)
     d._save()
     assert d.saved is not None and d.saved.model_id == "good-model"
+
+
+def test_ai_insert_with_control_characters_needs_approval(qtbot, window, monkeypatch):
+    """Ctrl-O (0x0f) runs the line in readline, so 'insert' must not type it (M1)."""
+    from app.ui.dialogs import command_approval_dialog as cad
+    page = window.pages["ai"].assistant
+    tab, fake = _open_fake_terminal(window)
+    window.ctx.settings.set("ai_command_execution", "ask")
+    approved = []
+
+    def reject(self):
+        approved.append(False)
+        return QDialog.Rejected
+    monkeypatch.setattr(cad.CommandApprovalDialog, "exec", reject)
+    for cmd in ("touch X" + chr(0x0f), "ls" + chr(0x1b) + "[201~", "ls" + chr(13) + "id"):
+        page.insert(cmd)
+    assert fake.sent == [] and len(approved) == 3, "every risky insert went to the approval dialog"
+    monkeypatch.setattr(cad.CommandApprovalDialog, "exec", lambda self: QDialog.Accepted)
+    page.insert("touch X" + chr(0x0f))
+    assert fake.sent == ["touch X", chr(13)], "approved text is sent without the control character"

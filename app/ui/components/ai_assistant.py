@@ -23,6 +23,7 @@ from app.ai.prompts import (AGENT_SYSTEM, CHAT_SYSTEM, COMMAND_SYSTEM, debugger_
                             extract_commands, shell_context, terminal_context)
 from app.core.logging_setup import redact
 from app.security.command_approval import CommandApprovalPolicy
+from app.terminal.paste_guard import has_controls, strip_controls
 from app.ui.components.widgets import EmptyState, Spinner, button, hbox, label, tool_button
 from app.ui.themes import theme
 
@@ -412,8 +413,10 @@ class AIAssistant(QWidget):
         self.ctx.bus.toast.emit("Command copied", "success")
 
     def insert(self, cmd: str) -> None:
-        if "\n" in cmd.strip():
-            # Pasting several lines would execute them in shells without bracketed paste → needs approval.
+        body = cmd.strip()
+        if "\n" in body or "\r" in body or has_controls(body):
+            # Several lines would execute in shells without bracketed paste, and control keys such as
+            # Ctrl-O (\x0f) run the line in readline → both go through the approval path instead.
             self.run(cmd)
             return
         pane = self.target()
@@ -437,6 +440,7 @@ class AIAssistant(QWidget):
                                     "warning")
             return False
         from app.ui.dialogs.command_approval_dialog import CommandApprovalDialog
+        cmd = strip_controls(cmd)        # approve exactly what paste_text will send (no hidden control keys)
         assessment = self.policy.assess(cmd)
         target = pane.title + (f" ({pane.server.target})" if pane.is_ssh and pane.server else " (local)")
         source = f"AI {MODES[self.mode][0]} — {self.provider.currentText()}"

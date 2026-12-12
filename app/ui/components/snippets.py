@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from app.core.errors import ValidationError
 from app.models.models import Snippet
+from app.terminal.paste_guard import has_controls
 from app.ui.components import icons
 from app.ui.components.widgets import (
     IconLabel,
@@ -417,8 +418,9 @@ class SnippetPanel(QFrame):
             return
         self.ctx.bus.toast.emit(f"Exported {len(snippets)} snippet(s).", "success")
 
-    def import_json(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self.window(), "Import snippets", "", "JSON files (*.json)")
+    def import_json(self, path: str | None = None) -> None:
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self.window(), "Import snippets", "", "JSON files (*.json)")
         if not path:
             return
         try:
@@ -430,7 +432,7 @@ class SnippetPanel(QFrame):
         if not isinstance(data, list):
             self.ctx.bus.toast.emit("Import failed: expected a JSON list of snippets.", "error")
             return
-        imported = 0
+        imported = rejected = 0
         for item in data:
             if not isinstance(item, dict):
                 continue
@@ -438,10 +440,17 @@ class SnippetPanel(QFrame):
             command = str(item.get("command", ""))
             if not name or not command.strip():
                 continue
+            if has_controls(command) or has_controls(name):
+                rejected += 1             # ESC / Ctrl keys could break out of a paste or run the line
+                continue
             try:
                 self.ctx.snippets.create(Snippet(name=name[:MAX_NAME], command=command[:MAX_COMMAND]))
                 imported += 1
             except Exception:  # noqa: BLE001 - skip malformed entries, keep importing the rest
                 continue
         self.ctx.bus.snippets_changed.emit()
-        self.ctx.bus.toast.emit(f"Imported {imported} snippet(s).", "success")
+        if rejected:
+            self.ctx.bus.toast.emit(f"Imported {imported} snippet(s); skipped {rejected} that contain control "
+                                    "characters.", "warning")
+        else:
+            self.ctx.bus.toast.emit(f"Imported {imported} snippet(s).", "success")

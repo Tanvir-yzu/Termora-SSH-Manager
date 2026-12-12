@@ -28,6 +28,7 @@ from app.terminal.profiles import (
     TerminalProfile,
     available_local_profiles,
 )
+from app.terminal.paste_guard import has_controls
 from app.terminal.session_manager import TerminalSessionManager
 from app.ui.components import icons
 from app.ui.components.ai_assistant import AIAssistant
@@ -365,6 +366,10 @@ class TerminalPage(Page):
         tab = self.current_tab()
         if tab is None or not tab.running:
             self.toast("Open a running terminal first, then pick a snippet.", "warning")
+            return False
+        if has_controls(command):
+            self.toast("This snippet contains control characters (for example ESC or Ctrl keys) and was not "
+                       "sent. Edit the snippet to remove them.", "error")
             return False
         view = tab.term.view
         view.paste_text(command.rstrip("\r\n"))

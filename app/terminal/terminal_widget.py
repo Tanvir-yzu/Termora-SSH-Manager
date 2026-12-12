@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QS
                                QVBoxLayout, QWidget)
 
 from app.terminal.autocomplete import InputTracker, Suggestion, SuggestionPopup, should_record
+from app.terminal.paste_guard import has_controls, strip_controls
 from app.terminal.screen import BRACKETED_PASTE, DECCKM, TerminalScreen
 
 log = logging.getLogger(__name__)
@@ -503,12 +504,15 @@ class TerminalView(QWidget):
         self.paste_text(QGuiApplication.clipboard().text())
 
     def paste_text(self, text: str) -> None:
-        """Send ``text`` as if pasted: CRLF/LF become CR and bracketed paste is honoured."""
+        """Send ``text`` as if pasted: control characters are removed (so a paste can neither end
+        bracketed paste early nor press keys like Ctrl-O), line breaks become CR and bracketed paste
+        is honoured."""
+        text = strip_controls(text or "")
         if not text:
             return
-        text = text.replace("\r\n", "\n").replace("\n", "\r")
+        text = text.replace("\n", "\r")
         if BRACKETED_PASTE in self.screen.mode:
-            text = "\x1b[200~" + text.replace("\x1b[201~", "") + "\x1b[201~"
+            text = "\x1b[200~" + text + "\x1b[201~"
         self._to_bottom()
         self.send_input(text)
 
@@ -836,6 +840,8 @@ class TerminalView(QWidget):
             return
         self._to_bottom()
         suffix = command[len(prefix):]
+        if has_controls(suffix) or "\n" in suffix or "\r" in suffix:
+            return                            # suggestions are single-line text; never type control keys
         if suffix:
             self.send.emit(suffix)            # typed as-is; suggestions are single-line text
         if run:
