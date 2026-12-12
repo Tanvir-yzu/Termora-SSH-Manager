@@ -67,8 +67,9 @@ def test_internet_viewer_waits_even_with_auto_admit_and_the_host_sees_where_from
     v = json.loads(body)
     assert status == 200 and v["state"] == "waiting"              # never auto-admitted from the internet
     item = panel.get("viewers")["items"][0]
-    assert item["label"] == "Karim (internet, 203.0.113.9)"
-    assert "internet" in ctx.notifications[-1][1]
+    # L5: the origin comes first; the reported address is in the detail line
+    assert item["label"] == "INTERNET · Karim" and "203.0.113.9" in item["detail"]
+    assert "INTERNET" in ctx.notifications[-1][1]
     s = Stream(url, v["id"], v["key"])
     assert s.response.getheader("Cache-Control") == "no-store, no-transform"
     assert s.response.getheader("X-Accel-Buffering") == "no"
@@ -84,7 +85,7 @@ def test_internet_viewer_waits_even_with_auto_admit_and_the_host_sees_where_from
     panel.click("internet_stop")
     s.wait_for(lambda m: m["type"] == "ended" and "internet" in m["reason"])
     assert ctx.tunnel.stops == 1 and not ctx.tunnel.active
-    assert [i["label"] for i in panel.get("viewers")["items"]] == ["Rahim (127.0.0.1)"]
+    assert [i["label"] for i in panel.get("viewers")["items"]] == ["LAN · Rahim"]          # L5: origin first
     assert panel.get("public_link")["value"] == "" and panel.get("internet")["enabled"]
     with pytest.raises(OSError):
         request(url)
@@ -167,3 +168,25 @@ def test_old_termora_without_internet_sharing_still_works(env, monkeypatch):
     start_share(panel, 18809)
     assert plugin.share.running and panel.get("internet")["enabled"] is False
     ctx.shutdown()
+
+
+
+def test_typing_for_an_internet_viewer_always_asks_termora_again(env):
+    """Info item: approval given for a LAN viewer does not silently extend to someone from the internet."""
+    ctx, plugin, panel = env
+    start_share(panel, 18809, admission="Let people with the link watch at once")
+    lan = plugin.share.join("Rahim", "192.168.0.5")
+    panel.click("allow_typing", viewers=[lan.id])
+    wait_until(lambda: plugin.share.anyone_typing())
+    assert len(ctx.terminals.approvals) == 1
+    web = plugin.share.join("Karim", "203.0.113.9", public=True)
+    plugin.share.admit(web.id)
+    ctx.terminals.approve = False
+    panel.click("allow_typing", viewers=[web.id])
+    wait_until(lambda: panel.get("state")["text"].startswith("Typing was not allowed"))
+    assert len(ctx.terminals.approvals) == 2 and "INTERNET · Karim" in ctx.terminals.approvals[1][1]
+    assert not plugin.share.anyone_typing(), "after a refusal nobody keeps typing"
+    ctx.terminals.approve = True
+    panel.click("allow_typing", viewers=[web.id])
+    wait_until(lambda: plugin.share.viewers[web.id].typing)
+    assert len(ctx.terminals.approvals) == 3

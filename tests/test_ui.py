@@ -93,3 +93,17 @@ def test_scrolling_settings_does_not_change_the_theme(qtbot, ctx):
                                                   QPoint(0, dy), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
     assert (combo.currentIndex(), ctx.settings.get("theme")) == before
     w.shutdown()
+
+
+def test_server_dialog_refuses_send_env(qtbot, ctx):
+    """L1 follow-up: the server form goes through the same allowlist, so SendEnv cannot be saved."""
+    from app.ui.dialogs.server_dialog import ServerDialog
+    d = ServerDialog(ctx)
+    qtbot.addWidget(d)
+    d.name.setText("web")
+    d.host.setText("web.example.com")
+    d.username.setText("root")
+    d.extra.setPlainText("SendEnv *")
+    d._accept()
+    assert d.error.isVisibleTo(d) and "SendEnv can leak" in d.error.text()
+    assert getattr(d, "server", None) is None

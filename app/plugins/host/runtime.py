@@ -8,6 +8,11 @@ Termora never sends secrets and checks every call):
 * without the ``access_network`` permission, ``socket`` refuses every connection except the one back to
   Termora;
 * plugin callbacks run one at a time on a dispatcher thread; exceptions are logged, never fatal.
+
+SECURITY NOTE: the import blocker and the network guard below are DEVELOPER HINTS, NOT A SECURITY
+BOUNDARY. Plugin code can bypass both trivially (``import _socket``, ``importlib.util.spec_from_file_location``,
+ctypes, subprocess of the same interpreter, ...). Without an OS sandbox (bubblewrap on Linux) a plugin runs
+with the full rights of the user's account. The UI warns about this before installing a plugin.
 """
 from __future__ import annotations
 
@@ -28,12 +33,15 @@ BLOCKED_PREFIXES = ("keyring", "win32cred", "secretstorage", "app.security", "ap
 
 
 class _ImportBlocker(importlib.abc.MetaPathFinder):
+    """Developer hint only (see the module docstring): it is bypassable and is not a security boundary."""
+
     def find_spec(self, fullname, path=None, target=None):
         if any(fullname == p or fullname.startswith(p + ".") for p in BLOCKED_PREFIXES):
             raise ImportError(f"Plugins may not import '{fullname}'. Use the termora_plugin API instead.")
 
 
 def _install_network_guard(allowed_port: int, allowed_socket: str = "") -> None:
+    """Developer hint only: ``_socket`` or ctypes bypass this; real network isolation needs bubblewrap."""
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex
 

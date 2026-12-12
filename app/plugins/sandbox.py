@@ -12,6 +12,9 @@ namespaces:
   The home folder, ``~/.ssh``, the Termora database and the credential store are not visible.
 * network: a private network namespace with no interfaces except loopback, unless ``access_network`` is
   granted. Termora talks to the plugin through a UNIX socket bind-mounted into the sandbox.
+  ``open_public_tunnel`` alone does not give network: the plugin serves on a Unix socket in a second private
+  folder (``ctx.tunnel.socket_path()``) and Termora forwards a 127.0.0.1 port to it
+  (``app/plugins/tunnel_forwarder.py``).
 * processes: ``--die-with-parent``, ``--new-session``, no capabilities, ``no_new_privs``.
 
 **Linux without bubblewrap**: rlimits, ``no_new_privs`` and a parent-death signal only. Not a sandbox.
@@ -42,6 +45,9 @@ log = logging.getLogger("termora.plugins")
 IS_WINDOWS = sys.platform == "win32"
 DISABLE_ENV = "TERMORA_PLUGIN_SANDBOX"          # "off" disables bubblewrap (troubleshooting)
 SANDBOX_SOCKET_DIR = "/run/termora-plugin"
+SANDBOX_TUNNEL_DIR = "/run/termora-tunnel"          # the plugin's tunnel socket lives here (see tunnel_socket)
+TUNNEL_SOCKET_NAME = "tunnel.sock"
+TUNNEL_SOCKET_ENV = "TERMORA_TUNNEL_SOCKET"
 
 
 @dataclass(frozen=True)
@@ -186,6 +192,18 @@ class SandboxPlan:
     socket_dir: Path | None = None
     fs_paths: list[tuple[Path, bool]] = field(default_factory=list)   # (path, writable)
     network: bool = False
+    # open_public_tunnel without access_network in an active sandbox: the plugin serves on a Unix socket in
+    # tunnel_dir (kept while the process runs, removed by cleanup_tunnel) and Termora forwards to it.
+    tunnel_socket: bool = False
+    tunnel_dir: Path | None = None
+
+    @property
+    def tunnel_socket_host(self) -> str:
+        return str(self.tunnel_dir / TUNNEL_SOCKET_NAME) if self.tunnel_dir else ""
+
+    @property
+    def tunnel_socket_child(self) -> str:
+        return f"{SANDBOX_TUNNEL_DIR}/{TUNNEL_SOCKET_NAME}" if self.tunnel_dir else ""
 
     @property
     def socket_path_host(self) -> str:
@@ -204,11 +222,21 @@ class SandboxPlan:
             base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
             self.socket_dir = Path(tempfile.mkdtemp(prefix="termora-plugin-", dir=base))
             os.chmod(self.socket_dir, 0o700)
+        if self.active and self.tunnel_socket and self.tunnel_dir is None:
+            base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+            self.tunnel_dir = Path(tempfile.mkdtemp(prefix="termora-tunnel-", dir=base))
+            os.chmod(self.tunnel_dir, 0o700)
 
     def cleanup(self) -> None:
         if self.socket_dir is not None:
             shutil.rmtree(self.socket_dir, ignore_errors=True)
             self.socket_dir = None
+
+    def cleanup_tunnel(self) -> None:
+        """Remove the tunnel socket folder (when the plugin process is gone)."""
+        if self.tunnel_dir is not None:
+            shutil.rmtree(self.tunnel_dir, ignore_errors=True)
+            self.tunnel_dir = None
 
     def wrap(self, host_cmd: list[str], plugin_dir: Path, data_dir: Path) -> list[str]:
         if not self.active:
@@ -225,6 +253,8 @@ class SandboxPlan:
         args += ["--ro-bind", str(plugin_dir), str(plugin_dir)]
         args += ["--bind", str(data_dir), str(data_dir)]
         args += ["--bind", str(self.socket_dir), SANDBOX_SOCKET_DIR]
+        if self.tunnel_socket and self.tunnel_dir is not None:
+            args += ["--bind", str(self.tunnel_dir), SANDBOX_TUNNEL_DIR]
         for path, writable in self.fs_paths:
             if path.exists():
                 args += ["--bind" if writable else "--ro-bind", str(path), str(path)]
@@ -257,7 +287,10 @@ def make_plan(capability: SandboxCapability, *, enabled: bool, granted: set[str]
             real = resolve_path(req["path"])
             if real is not None:
                 fs.append((real, req.get("access") == "read_write"))
-    # open_public_tunnel: Termora's tunnel program connects to a port the plugin serves on 127.0.0.1, which is
-    # only reachable when the plugin shares the host network namespace.
-    network = bool({"access_network", "open_public_tunnel"} & set(granted))
-    return SandboxPlan(capability, active, fs_paths=fs, network=network)
+    # Only access_network gives network. open_public_tunnel alone, in the sandbox, means "serve on a Unix
+    # socket, Termora forwards to it" (tunnel_forwarder.py), so the plugin can only publish what it serves
+    # itself. With access_network (or without an active sandbox) the port-owner check is used instead and the
+    # approval dialog says Termora cannot fully check what goes online.
+    network = "access_network" in granted
+    tunnel_socket = active and "open_public_tunnel" in granted and not network
+    return SandboxPlan(capability, active, fs_paths=fs, network=network, tunnel_socket=tunnel_socket)

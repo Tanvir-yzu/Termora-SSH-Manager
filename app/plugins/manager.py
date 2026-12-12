@@ -239,6 +239,8 @@ class PluginManager(QObject):
         self.ctx.log_activity("plugin", f"Changed permissions of plugin {plugin_id}: {granted}")
         self.plugins_changed.emit()
         self.contributions_changed.emit()
+        if not decisions.get("open_public_tunnel"):
+            self.api._end_tunnel(plugin_id, "Internet sharing stopped: the permission was taken back.")
         if self.state(plugin_id)[0] == RUNNING:
             self.restart(plugin_id)                # the process starts again with the new grants
 

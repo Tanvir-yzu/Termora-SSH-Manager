@@ -7,6 +7,7 @@ options, which therefore cannot override them.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,10 +17,17 @@ from app.models.models import AuthMethod, Server
 from app.repositories.repositories import SettingsRepository
 from app.security import askpass
 from app.security.credentials import CredentialStore, server_key
-from app.security.validation import (parse_extra_options, validate_host, validate_port,
-                                     validate_username)
+from app.security.validation import (
+    drop_legacy_send_env,
+    parse_extra_options,
+    validate_host,
+    validate_port,
+    validate_username,
+)
 
+log = logging.getLogger(__name__)
 ALLOWED_STRICT_MODES = ("yes", "accept-new")
+_warned_send_env: set = set()     # servers already warned about (once per server per run)
 
 
 @dataclass
@@ -102,6 +110,7 @@ class SSHCommandBuilder:
                     "SSH_ASKPASS_REQUIRE": "force",
                     askpass.ENV_KEY: server_key(server.id),  # type: ignore[arg-type]
                     askpass.ENV_SERVICE: self.credentials.service,
+                    askpass.ENV_EXPECT: f"{server.username}@{server.host}",
                 })
                 use_askpass = True
             elif interactive:
@@ -114,7 +123,12 @@ class SSHCommandBuilder:
         if not interactive:
             o("BatchMode", "no" if use_askpass else "yes")
 
-        for key, value in parse_extra_options(server.extra_options):
+        extra, dropped = drop_legacy_send_env(server.extra_options)
+        if dropped and (server.id or server.name) not in _warned_send_env:
+            _warned_send_env.add(server.id or server.name)
+            log.warning("Server '%s': ignoring its saved SendEnv option (it could leak Termora's environment). "
+                        "Edit the server and use SetEnv with a fixed value instead.", server.name)
+        for key, value in parse_extra_options(extra):
             o(key, value)
         return opts, env, use_askpass
 

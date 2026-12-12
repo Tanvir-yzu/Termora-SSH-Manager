@@ -2,9 +2,11 @@
 
 ssh.exe launches the helper with the prompt as its single argument. The helper
 looks up the credential named by ``OSM_ASKPASS_KEY`` in Windows Credential
-Manager and prints it. It only ever answers *password* prompts; any other
-prompt (host-key confirmation, passphrases, unexpected server text) is refused
-with a non-zero exit so ssh fails safely.
+Manager and prints it. It only answers the exact client prompt
+``<user>@<host>'s password:`` for the server named by ``OSM_ASKPASS_EXPECT``;
+any other prompt (a ProxyJump host's password, host-key confirmation,
+passphrases, keyboard-interactive or unexpected server text) is refused with a
+non-zero exit so ssh fails safely.
 
 This module must stay import-light: it runs as a separate short-lived process.
 """
@@ -17,6 +19,7 @@ from pathlib import Path
 
 ENV_KEY = "OSM_ASKPASS_KEY"
 ENV_SERVICE = "OSM_ASKPASS_SERVICE"
+ENV_EXPECT = "OSM_ASKPASS_EXPECT"          # "user@host" of the target server
 _PASSWORD_PROMPT = re.compile(r"password", re.I)
 _REFUSE = re.compile(r"passphrase|yes/no|fingerprint|continue connecting", re.I)
 
@@ -26,6 +29,9 @@ def answer(prompt: str, environ: dict[str, str] | None = None) -> str | None:
     env = os.environ if environ is None else environ
     if not _PASSWORD_PROMPT.search(prompt) or _REFUSE.search(prompt):
         return None
+    expect = env.get(ENV_EXPECT, "")
+    if not expect or prompt.strip().lower() != f"{expect}'s password:".lower():
+        return None                        # e.g. "user@bastion's password:" from a ProxyJump host
     key = env.get(ENV_KEY, "")
     if not re.fullmatch(r"server:\d+", key):
         return None

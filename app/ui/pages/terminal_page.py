@@ -10,19 +10,20 @@ import logging
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QTabBar,
-    QVBoxLayout,
     QHBoxLayout,
-    QPushButton,
     QLabel,
     QMenu,
+    QPushButton,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QTabWidget,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
+from app.terminal.paste_guard import has_controls
 from app.terminal.profiles import (
     LOCAL_TITLES,
     TerminalProfile,
@@ -32,10 +33,18 @@ from app.terminal.session_manager import TerminalSessionManager
 from app.ui.components import icons
 from app.ui.components.ai_assistant import AIAssistant
 from app.ui.components.snippets import SnippetPanel
+from app.ui.components.terminal_pane import PaneArea, TerminalSession
 from app.ui.components.terminal_tabs import TerminalTabBar, session_icon
 from app.ui.components.theme_picker import ThemePicker
-from app.ui.components.terminal_pane import PaneArea, TerminalSession
-from app.ui.components.widgets import SearchEdit, StatusDot, button, confirm, fmt_pct, label, tool_button
+from app.ui.components.widgets import (
+    SearchEdit,
+    StatusDot,
+    button,
+    confirm,
+    fmt_pct,
+    label,
+    tool_button,
+)
 from app.ui.pages.base import Page
 from app.ui.themes import theme
 
@@ -349,10 +358,14 @@ class TerminalPage(Page):
         self.show_side(self.snippets if on else None)
 
     # -- AI -----------------------------------------------------------------------------------------------
-    def ask_ai(self, mode: str, text: str, display: str | None = None) -> None:
-        """Open the terminal's AI panel and ask about ``text`` (only on an explicit user action)."""
+    def ask_ai(self, mode: str, text: str, display: str | None = None, terminal_output: bool = True) -> None:
+        """Open the terminal's AI panel and ask about ``text`` (only on an explicit user action). Text from here
+        is treated as terminal output unless a caller says otherwise, so the privacy setting always applies."""
+        if terminal_output and not self.ctx.settings.get("ai_include_terminal_context"):
+            self.assistant.ask(mode, text, display=display, terminal_output=True)    # refuses with a message
+            return
         self.show_side(self.assistant)
-        self.assistant.ask(mode, text, display=display)
+        self.assistant.ask(mode, text, display=display, terminal_output=terminal_output)
 
     def _open_ai_settings(self) -> None:
         self.ctx.bus.navigate.emit("settings")
@@ -365,6 +378,10 @@ class TerminalPage(Page):
         tab = self.current_tab()
         if tab is None or not tab.running:
             self.toast("Open a running terminal first, then pick a snippet.", "warning")
+            return False
+        if has_controls(command):
+            self.toast("This snippet contains control characters (for example ESC or Ctrl keys) and was not "
+                       "sent. Edit the snippet to remove them.", "error")
             return False
         view = tab.term.view
         view.paste_text(command.rstrip("\r\n"))

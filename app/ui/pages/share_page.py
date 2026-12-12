@@ -70,7 +70,12 @@ class SharePage(Page):
         from app.services.public_tunnel import set_custom_agent_path
         set_custom_agent_path("loclx", self.ctx.settings.get("share_loclx_path") or None)
         self.server = LanShareServer(self.receive_dir(), self._bridge.event.emit)
-        self.server.allow_uploads = bool(self.ctx.settings.get("share_allow_uploads", True))
+        self.server.allow_uploads = bool(self.ctx.settings.get("share_allow_uploads", False))
+        try:
+            quota_gb = max(1, int(self.ctx.settings.get("share_upload_quota_gb", 20) or 20))
+        except (TypeError, ValueError):
+            quota_gb = 20
+        self.server.upload_quota = quota_gb * 1024 ** 3
         self._icons = QFileIconProvider()
         from app.services.public_tunnel import PublicTunnel
         self.tunnel = PublicTunnel(self)
@@ -308,7 +313,9 @@ class SharePage(Page):
             self.toggle()
             if not self.server.running:
                 return
-        self.tunnel.start(provider, self.server.port)
+        # The tunnel points at a separate 127.0.0.1-only listener: everyone arriving there is an internet
+        # visitor, whatever headers the request carries.
+        self.tunnel.start(provider, self.server.start_public())
         self.ctx.log_activity("share", f"Internet sharing started via {provider.name} ({n} items)", "warning")
         self._refresh_public()
 
@@ -325,10 +332,12 @@ class SharePage(Page):
             self.toast("Internet link ready — share the link or QR code", "success")
             self._select_public = True
         elif state == FAILED:
+            self.server.stop_public()
             self._net_timer.stop()
             self._log("Internet sharing failed")
             show_error(self, "Internet sharing failed", text)
         elif state == STOPPED:
+            self.server.stop_public()
             self._net_timer.stop()
             self._log("Internet sharing stopped")
             self.ctx.log_activity("share", "Internet sharing stopped")
@@ -409,7 +418,7 @@ class SharePage(Page):
             return ""
         host = self.address.currentData() or "localhost"
         if host == "public" and self.tunnel.url:
-            return f"{self.tunnel.url}/{self.server.token}/"
+            return f"{self.tunnel.url}/{self.server.public_token}/"     # never the LAN secret
         return self.server.url(host)
 
     def _refresh_link(self) -> None:

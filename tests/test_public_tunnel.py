@@ -96,17 +96,23 @@ def _post(port, path, xff=None):
 def test_internet_visitors_cannot_upload_unless_allowed(tmp_path):
     events = []
     srv = LanShareServer(tmp_path / "in", lambda k, i: events.append(i))
+    srv.allow_uploads = True            # off by default since M6
     srv.start(port=0, host="127.0.0.1")
     try:
+        # M5: internet visitors are whoever arrives through the tunnel's own loopback listener
+        public = srv.start_public()
         up = f"/{srv.token}/upload?name=a.txt"
-        assert _post(srv.port, up, xff="203.0.113.50")[0] == 403, "internet visitor (via tunnel agent)"
-        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
-        c.request("GET", f"/{srv.token}/", headers={"X-Forwarded-For": "203.0.113.50"})
+        pup = f"/{srv.public_token}/upload?name=a.txt"           # the internet link has its own secret
+        assert _post(public, pup, xff="203.0.113.50")[0] == 403, "internet visitor (via tunnel agent)"
+        c = http.client.HTTPConnection("127.0.0.1", public, timeout=10)
+        c.request("GET", f"/{srv.public_token}/", headers={"X-Forwarded-For": "203.0.113.50"})
         page = c.getresponse().read().decode()
         assert 'id="fab"' not in page, "no Send button for internet visitors"
+        srv.stop_public()
         assert _post(srv.port, up)[0] == 200, "LAN visitors still can"
+        public = srv.start_public()
         srv.allow_public_uploads = True
-        status, body = _post(srv.port, up, xff="203.0.113.50")
+        status, body = _post(public, f"/{srv.public_token}/upload?name=a.txt", xff="203.0.113.50")
         assert status == 200 and events[-1]["client"] == "203.0.113.50 (internet)"
     finally:
         srv.stop()
@@ -137,7 +143,8 @@ def test_page_offers_the_internet_link_and_qr(page, monkeypatch):
     page.tunnel.provider = Provider("ngrok", "ngrok", "ngrok", "")
     page._tunnel_changed(RUNNING, page.tunnel.url)
     assert page.address.currentData() == "public"
-    assert page.current_url() == f"https://abc.ngrok-free.dev/{page.server.token}/"
+    assert page.current_url() == f"https://abc.ngrok-free.dev/{page.server.public_token}/"
+    assert page.server.token not in page.current_url(), "the LAN secret never goes through the tunnel"
     assert page.url.text() == page.current_url() and not page.qr.pixmap().isNull()
     assert page._net_timer.isActive(), "auto-stop timer runs"
     assert not page.provider.isEnabled()
@@ -219,21 +226,98 @@ def test_visit_notice_redirect_back_to_secret_link(tmp_path):
     srv = LanShareServer(tmp_path / "in")
     srv.start(port=0, host="127.0.0.1")
     try:
-        def get(path, headers):
-            c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+        def get(path, headers, port=None):
+            c = http.client.HTTPConnection("127.0.0.1", port or srv.port, timeout=10)
             c.request("GET", path, headers=headers)
             r = c.getresponse()
             body = r.read().decode()
             c.close()
             return r, body
         host = "abc.loclx.io"
+        public = srv.start_public()            # internet visitors arrive on the tunnel's listener (M5)
         tunnel = {"Host": host, "X-Forwarded-For": "203.0.113.9"}
-        r, _ = get("/", {**tunnel, "Referer": f"https://{host}/{srv.token}/d/xyz/"})
-        assert r.status == 302 and r.getheader("Location") == f"/{srv.token}/d/xyz/"
-        for bad_ref in (f"https://evil.example/{srv.token}/", f"https://{host}/wrongtoken/", ""):
-            r, body = get("/", {**tunnel, "Referer": bad_ref} if bad_ref else tunnel)
-            assert r.status == 200 and "Almost there" in body and srv.token not in body
+        tok = srv.public_token                 # the internet link's own secret
+        r, _ = get("/", {**tunnel, "Referer": f"https://{host}/{tok}/d/xyz/"}, public)
+        assert r.status == 302 and r.getheader("Location") == f"/{tok}/d/xyz/"
+        for bad_ref in (f"https://evil.example/{tok}/", f"https://{host}/wrongtoken/",
+                        f"https://{host}/{srv.token}/", ""):
+            r, body = get("/", {**tunnel, "Referer": bad_ref} if bad_ref else tunnel, public)
+            assert r.status == 200 and "Almost there" in body and tok not in body and srv.token not in body
+        srv.stop_public()
         r, _ = get("/", {"Host": "192.168.0.103:8765"})
         assert r.status == 404, "LAN visitors without the link still get a bare 404"
     finally:
         srv.stop()
+
+
+def test_internet_decision_is_by_listener_never_by_headers(tmp_path):
+    """M5: X-Forwarded-For neither makes a LAN visitor public nor a tunnel visitor local."""
+    srv = LanShareServer(tmp_path / "in")
+    srv.allow_uploads = True
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        up = f"/{srv.token}/upload?name=a.txt"
+        public = srv.start_public()
+        assert srv.public_running and public != srv.port
+        pup = f"/{srv.public_token}/upload?name=a.txt"
+        for xff in (None, "192.168.0.50", "127.0.0.1"):
+            assert _post(public, pup, xff=xff)[0] == 403, f"public listener, XFF={xff}"
+        # while internet sharing is on, loopback clients of the LAN listener count as internet visitors too
+        assert _post(srv.port, up)[0] == 403
+        srv.stop_public()
+        assert not srv.public_running
+        assert _post(srv.port, up, xff="203.0.113.7")[0] == 200, "a forged header doesn't make a LAN visitor public"
+        with pytest.raises(OSError):
+            c = http.client.HTTPConnection("127.0.0.1", public, timeout=2)
+            c.request("GET", "/")
+            c.getresponse()
+    finally:
+        srv.stop()
+    assert not srv.public_running
+
+
+def test_public_listener_is_loopback_only(tmp_path):
+    srv = LanShareServer(tmp_path / "in")
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        srv.start_public()
+        assert srv._public_httpd.server_address[0] == "127.0.0.1"
+    finally:
+        srv.stop()
+
+
+
+def test_internet_link_has_its_own_token_rotated_each_time(tmp_path):
+    """Info item: the LAN secret never works through the tunnel, and every internet session gets a new link."""
+    srv = LanShareServer(tmp_path / "in")
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        public = srv.start_public()
+        first = srv.public_token
+        assert first != srv.token
+
+        def status(port, token):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", f"/{token}/")
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status
+        assert status(public, first) == 200
+        assert status(public, srv.token) == 404, "the LAN link does not open through the tunnel"
+        assert status(srv.port, first) == 404, "the internet link does not open on the LAN listener"
+        srv.stop_public()
+        public = srv.start_public()
+        assert srv.public_token != first and status(public, first) == 404
+        srv.new_link()
+        assert status(public, srv.public_token) == 200
+    finally:
+        srv.stop()
+
+
+def test_ngrok_start_never_carries_the_authtoken(monkeypatch):
+    """Info item: the token is stored once by `ngrok config add-authtoken`; starting a tunnel never passes it."""
+    monkeypatch.setenv("NGROK_AUTHTOKEN", "2abcDEFghiJKLmnoPQRstuVWXyz_0123456789ABCDEFGH")
+    args = Provider("ngrok", "ngrok", "ngrok", "").args(8765)
+    assert args[:3] == ["ngrok", "http", "127.0.0.1:8765"]
+    assert not any("authtoken" in a.lower() or "2abcDEF" in a for a in args)

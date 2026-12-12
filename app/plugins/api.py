@@ -75,11 +75,15 @@ class PluginAPI(QObject):
         # Internet tunnels (ngrok / Cloudflare / LocalXpose through app.services.public_tunnel), one per plugin:
         # tunnels[plugin id] = {"rt", "peer", "tunnel", "timer", "port", "provider", "minutes"}. GUI thread only.
         self.tunnels: dict[str, dict] = {}
-        # Hooks for tests / the UI: approve_tunnel(plugin_name, provider, port, minutes, reason) -> bool (GUI
-        # thread); tunnel_providers() -> [Provider]; tunnel_factory(parent) -> PublicTunnel-like object.
+        # Hooks for tests / the UI: approve_tunnel(plugin_name, provider, port, minutes, reason, unchecked=bool)
+        # -> bool (GUI thread); tunnel_providers() -> [Provider]; tunnel_factory(parent) -> PublicTunnel-like
+        # object; socket_checker(rt, plan) raises OSError unless the plugin serves its tunnel socket;
+        # forwarder_factory(rt, plan) -> SocketForwarder-like object (Unix socket tunnels, see tunnel_forwarder).
         self.tunnel_approver: Callable | None = None
         self.tunnel_providers: Callable | None = None
         self.tunnel_factory: Callable | None = None
+        self.socket_checker: Callable | None = None
+        self.forwarder_factory: Callable | None = None
         self._pending_tunnel: set[str] = set()
         terminals = getattr(self.ctx, "terminals", None)
         if terminals is not None:
@@ -495,14 +499,28 @@ class PluginAPI(QObject):
     def _tunnel_start(self, rt, params, reply) -> None:
         """Put 127.0.0.1:<port> on the internet with the user's tunnel agent, after the user confirms in a
         Termora dialog that names the provider. Termora stops it after the time limit, when the plugin stops or
-        asks, and when Termora closes. State changes reach the plugin as ``tunnel.state`` notifications."""
+        asks, and when Termora closes. State changes reach the plugin as ``tunnel.state`` notifications.
+
+        A plugin in the Linux sandbox without access_network has no network, so it shares a Unix socket instead
+        (``socket: true``): Termora forwards a 127.0.0.1 port to it. Which mode applies is decided by the
+        plugin's sandbox plan, never by the plugin."""
         self._require(rt, "open_public_tunnel")
+        plan = getattr(getattr(rt, "process", None), "sandbox", None)
+        socket_mode = bool(plan is not None and getattr(plan, "tunnel_socket", False))
+        use_socket = params.get("socket") is True
         try:
-            port = int(params.get("port"))
+            port = 0 if use_socket else int(params.get("port"))
             minutes = int(params.get("minutes", 60))
         except (TypeError, ValueError):
             raise rpc.RpcError(rpc.INVALID_PARAMS, "port and minutes must be numbers.") from None
-        if not 1024 <= port <= 65535:
+        if socket_mode and not use_socket:
+            raise rpc.RpcError(rpc.INVALID_PARAMS, "This plugin runs in the sandbox without network access, so "
+                               "Termora cannot reach a port it opens. Serve on ctx.tunnel.socket_path() and call "
+                               "ctx.tunnel.start() without a port.")
+        if use_socket and not socket_mode:
+            raise rpc.RpcError(rpc.INVALID_PARAMS, "Sharing a Unix socket only works in the Linux sandbox without "
+                               "network access. Pass the 127.0.0.1 port the plugin listens on instead.")
+        if not use_socket and not 1024 <= port <= 65535:
             raise rpc.RpcError(rpc.INVALID_PARAMS, "port must be between 1024 and 65535.")
         if minutes not in TUNNEL_MINUTES:
             raise rpc.RpcError(rpc.INVALID_PARAMS, f"minutes must be one of {', '.join(map(str, TUNNEL_MINUTES))}.")
@@ -522,9 +540,12 @@ class PluginAPI(QObject):
                     raise rpc.RpcError(rpc.INVALID_PARAMS, "That tunnel program (ngrok, cloudflared or loclx) is "
                                        "not installed. See Settings → Internet Sharing.")
                 name = self._plugin_name(rt.plugin_id)
+                self._check_source(rt, port, plan if socket_mode else None)     # before asking the user anything
                 try:
                     approve = self.tunnel_approver or self._default_tunnel_approver
-                    ok = bool(approve(name, provider, port, minutes, reason))
+                    # unchecked: the plugin can reach the network (or there is no sandbox), so Termora cannot
+                    # fully check what it puts online; the dialog says so.
+                    ok = bool(approve(name, provider, port, minutes, reason, unchecked=not socket_mode))
                 except Exception as e:  # noqa: BLE001 - a broken dialog must not approve anything
                     log.warning("Tunnel approval dialog failed: %s", e)
                     ok = False
@@ -533,6 +554,24 @@ class PluginAPI(QObject):
                     raise rpc.RpcError(rpc.USER_DENIED, "The user did not allow sharing over the internet.")
                 if self.m.state(rt.plugin_id)[0] not in ("starting", "running") or rt.peer is None:
                     raise rpc.RpcError(rpc.UNAVAILABLE, "The plugin stopped.")
+                self._check_source(rt, port, plan if socket_mode else None)     # again: the dialog may
+                forwarder = None                                                  # have been open a while
+                if socket_mode:
+                    if self.forwarder_factory is not None:
+                        forwarder = self.forwarder_factory(rt, plan)
+                    else:
+                        from app.plugins.tunnel_forwarder import (
+                            SocketForwarder,
+                            unix_connector,
+                        )
+                        forwarder = SocketForwarder(unix_connector(plan.tunnel_socket_host, rt.process.pid),
+                                                    name=rt.plugin_id)
+                    try:
+                        local_port = forwarder.start()
+                    except OSError as e:
+                        raise rpc.RpcError(rpc.INTERNAL_ERROR, f"Could not start the forwarder: {e}") from None
+                else:
+                    local_port = port
                 if self.tunnel_factory is not None:
                     tunnel = self.tunnel_factory(self.gui)
                 else:
@@ -540,7 +579,7 @@ class PluginAPI(QObject):
                     tunnel = PublicTunnel(self.gui)
                 from PySide6.QtCore import QTimer
                 entry = {"rt": rt, "peer": rt.peer, "tunnel": tunnel, "port": port, "provider": provider,
-                         "minutes": minutes, "timer": QTimer(self.gui, singleShot=True)}
+                         "minutes": minutes, "timer": QTimer(self.gui, singleShot=True), "forwarder": forwarder}
                 entry["timer"].timeout.connect(lambda: self._end_tunnel(
                     rt.plugin_id, f"Internet sharing stopped after the {_minutes_text(minutes)} time limit."))
                 # state_changed comes from worker threads: hop to the GUI thread first
@@ -548,22 +587,51 @@ class PluginAPI(QObject):
                     lambda: self._tunnel_state(rt.plugin_id, entry, state, text)))
                 self.tunnels[rt.plugin_id] = entry
                 try:
-                    tunnel.start(provider, port)
+                    tunnel.start(provider, local_port)
                 except OSError as e:
                     self.tunnels.pop(rt.plugin_id, None)
+                    _stop_forwarder(entry)
                     raise rpc.RpcError(rpc.INTERNAL_ERROR, f"Could not start {provider.name}: {e}") from None
+                where = "its sandbox socket" if socket_mode else f"port {port}"
                 self.ctx.log_activity("plugin", f"Plugin {name} started internet sharing via {provider.name} "
-                                      f"(port {port}, {_minutes_text(minutes)})", "warning")
-                self.m.logger.write(rt.plugin_id, "info", f"Internet sharing via {provider.name} on port {port}")
+                                      f"({where}, {_minutes_text(minutes)})", "warning")
+                self.m.logger.write(rt.plugin_id, "info", f"Internet sharing via {provider.name} from {where}")
                 return {"provider": provider.key, "name": provider.name, "minutes": minutes}
             finally:
                 self._pending_tunnel.discard(rt.plugin_id)
         self._gui_reply(reply, run)
 
-    def _default_tunnel_approver(self, plugin_name: str, provider, port: int, minutes: int, reason: str) -> bool:
+    def _check_source(self, rt, port: int, plan) -> None:
+        """What goes online must be the plugin's own: its Unix socket (sandbox) or a port it listens on."""
+        if plan is None:
+            self._check_port_owner(rt, port)
+            return
+        try:
+            if self.socket_checker is not None:
+                self.socket_checker(rt, plan)
+            else:
+                from app.plugins.tunnel_forwarder import check_plugin_socket
+                check_plugin_socket(plan.tunnel_socket_host, rt.process.pid if rt.process else 0)
+        except OSError as e:
+            self.m.logger.write(rt.plugin_id, "warning", f"Internet sharing refused: {e}")
+            raise rpc.RpcError(rpc.INVALID_PARAMS, f"{e} Listen on ctx.tunnel.socket_path() before starting "
+                               "the tunnel.") from None
+
+    def _check_port_owner(self, rt, port: int) -> None:
+        """A plugin may only publish a port its own host process listens on (never another program's)."""
+        from app.plugins.port_owner import plugin_owns_port
+        pid = rt.process.pid if getattr(rt, "process", None) is not None else 0
+        if not plugin_owns_port(port, pid):
+            self.m.logger.write(rt.plugin_id, "warning", f"Internet sharing refused: port {port} is not the plugin's")
+            raise rpc.RpcError(rpc.INVALID_PARAMS,
+                               f"Port {port} is not served by this plugin (or Termora could not confirm it). "
+                               "A plugin can only put a port on the internet that its own process listens on.")
+
+    def _default_tunnel_approver(self, plugin_name: str, provider, port: int, minutes: int, reason: str,
+                                 unchecked: bool = True) -> bool:
         from app.ui.components.plugins.approval import TunnelApprovalDialog
         return TunnelApprovalDialog(plugin_name, provider.name, provider.note, port, _minutes_text(minutes),
-                                    reason).exec() == 1
+                                    reason, unchecked=unchecked).exec() == 1
 
     def _tunnel_state(self, plugin_id: str, entry: dict, state: str, text: str) -> None:
         if self.tunnels.get(plugin_id) is not entry:
@@ -574,6 +642,7 @@ class PluginAPI(QObject):
             entry["timer"].start(entry["minutes"] * 60 * 1000)
         if state in (STOPPED, FAILED):
             entry["timer"].stop()
+            _stop_forwarder(entry)
             self.tunnels.pop(plugin_id, None)
             self.ctx.log_activity("plugin", f"Plugin {self._plugin_name(plugin_id)} internet sharing ended")
         self._tell_tunnel(entry, state, tunnel.url if state == RUNNING else "", "" if state == RUNNING else text)
@@ -593,6 +662,7 @@ class PluginAPI(QObject):
             entry["tunnel"].stop()
         except Exception as e:  # noqa: BLE001 - stopping must never fail loudly
             log.warning("Stopping a plugin tunnel failed: %s", e)
+        _stop_forwarder(entry)
         self.ctx.log_activity("plugin", f"Plugin {self._plugin_name(plugin_id)} internet sharing stopped")
         self.m.logger.write(plugin_id, "info", message)
         self._tell_tunnel(entry, "stopped", "", message)
@@ -688,6 +758,17 @@ class PluginAPI(QObject):
         self.m.dynamic[rt.plugin_id] = validated
         self.contributions_changed.emit(rt.plugin_id)
         reply(result=True)
+
+
+def _stop_forwarder(entry: dict) -> None:
+    """Stop the Unix socket forwarder of a tunnel entry, if it has one (safe to call more than once)."""
+    forwarder = entry.get("forwarder")
+    if forwarder is None:
+        return
+    try:
+        forwarder.stop()
+    except Exception as e:  # noqa: BLE001 - stopping must never fail loudly
+        log.warning("Stopping a plugin tunnel forwarder failed: %s", e)
 
 
 def _minutes_text(minutes: int) -> str:

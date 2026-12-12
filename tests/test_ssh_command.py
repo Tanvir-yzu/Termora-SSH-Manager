@@ -67,19 +67,27 @@ def test_password_auth_uses_askpass_only_with_saved_password(builder, make_serve
     assert inv.uses_askpass
     assert inv.env["SSH_ASKPASS_REQUIRE"] == "force" and inv.env["OSM_ASKPASS_KEY"] == "server:42"
     assert inv.env["OSM_ASKPASS_SERVICE"] == "BuilderTest"
+    assert inv.env["OSM_ASKPASS_EXPECT"] == f"{s.username}@{s.host}"
     assert _opt(inv.args, "PreferredAuthentications") == ["password"]
     assert _opt(inv.args, "BatchMode") == ["no"]
     assert "pw" not in " ".join(inv.args) and "pw" not in inv.env.values()
 
 
 def test_security_options_precede_custom_options(builder, make_server):
-    s = make_server(extra_options="ConnectTimeout=99\nCompression=yes\nStrictHostKeyChecking=accept-new")
+    # L1: StrictHostKeyChecking is no longer an allowed custom option at all (see test below); the ordering
+    # guarantee is still checked with an allowed option that Termora also sets itself.
+    s = make_server(extra_options="ConnectTimeout=99\nCompression=yes")
     a = builder.ssh_exec(s, "x").args
     ct = [i for i, v in enumerate(a) if v.startswith("ConnectTimeout=")]
     assert a[ct[0]] == "ConnectTimeout=10"  # first one wins in OpenSSH
     shk = [v for v in a if v.startswith("StrictHostKeyChecking=")]
     assert shk[0] == "StrictHostKeyChecking=yes"
     assert "Compression=yes" in a
+
+
+def test_custom_strict_host_key_checking_is_refused(builder, make_server):
+    with pytest.raises(ValidationError):
+        builder.ssh_exec(make_server(extra_options="StrictHostKeyChecking=accept-new"), "x")
 
 
 def test_strict_mode_setting_and_known_hosts(builder, settings, make_server):
@@ -151,3 +159,17 @@ def test_openssh_missing_tool_message():
 def test_real_openssh_detected(openssh):
     assert openssh.version.startswith("OpenSSH")
     assert Path(openssh.path("ssh")).is_file()
+
+
+def test_saved_send_env_is_dropped_with_one_warning(builder, make_server, caplog):
+    """L1 follow-up: a row saved before SendEnv was refused keeps working, but SendEnv is never passed."""
+    import logging
+    s = make_server(extra_options="SendEnv *\nCompression=yes\nsendenv=*TOKEN*")
+    with caplog.at_level(logging.WARNING, logger="app.services.ssh_command"):
+        a1 = builder.ssh_exec(s, "x").args
+        a2 = builder.ssh_exec(s, "x").args
+    for a in (a1, a2):
+        assert not any(v.lower().startswith("sendenv") for v in a)
+        assert "Compression=yes" in a
+    warnings = [r for r in caplog.records if "SendEnv" in r.getMessage()]
+    assert len(warnings) == 1 and s.name in warnings[0].getMessage()

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -229,9 +230,16 @@ class PluginsSettingsPanel(QWidget):
         v = QVBoxLayout(box)
         states = self.pm.permissions.states(p.id)
         self.perm_checks: dict[str, QCheckBox] = {}
+        self.os_enforcement_note: QLabel | None = None
         if not states:
             v.addWidget(label("This plugin requests no permissions.", "subtle"))
             return box
+        from app.plugins import sandbox as sb
+        if not sb.detect().isolated:
+            self.os_enforcement_note = label(
+                "No OS sandbox on this computer: these permissions are only enforced for Termora's plugin API, "
+                "not at the operating-system level.", "warning", wrap=True)
+            v.addWidget(self.os_enforcement_note)
         pending = set(self.pm.permissions.pending(p.id))
         if pending:
             v.addWidget(label(f"Review the requested permissions ({len(pending)} not decided yet). Nothing is "
@@ -389,6 +397,15 @@ class PluginsSettingsPanel(QWidget):
             path, _ = QFileDialog.getOpenFileName(self, "Install a Termora plugin", "", "Termora plugin (*.zip)")
             if not path:
                 return
+        from app.plugins import sandbox as sb
+        if not sb.detect().isolated and not confirm(
+                self, "Install a plugin without a sandbox",
+                "This computer has no OS sandbox for plugins. The plugin will run as <b>your user account</b> and "
+                "can read your files, the Termora database and saved server passwords, <b>whatever permissions "
+                "you grant</b>. Only install plugins from people you trust.",
+                "Install anyway", danger=True, detail=sb.detect().summary):
+            self.ctx.bus.toast.emit("Plugin not installed", "info")
+            return
         try:
             p = self.pm.install_zip(path)
         except AppError as e:

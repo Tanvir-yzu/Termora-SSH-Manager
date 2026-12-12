@@ -24,6 +24,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -32,26 +33,61 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import quote, unquote, urlsplit, parse_qs
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 log = logging.getLogger(__name__)
 
 DEFAULT_PORT = 8765
 DEFAULT_MAX_UPLOAD = 8 * 1024 ** 3          # 8 GB
+DEFAULT_UPLOAD_QUOTA = 20 * 1024 ** 3       # total received per sharing session
+MIN_FREE_SPACE = 1024 ** 3                  # never fill the disk: keep at least 1 GB free
+MAX_PARALLEL_UPLOADS = 4
+MAX_CONNECTIONS = 64                        # requests handled at once per listener
+SOCKET_TIMEOUT = 30                         # seconds a client may stay silent mid-request
 CHUNK = 256 * 1024
-_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+             *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10)),
+             # Windows also treats the superscript digits as device numbers
+             *(f"{dev}{sup}" for dev in ("COM", "LPT") for sup in ("¹", "²", "³"))}
+# Received files with these endings run code or follow links when double-clicked in Explorer: ".txt" is
+# appended so opening one shows its text instead.
+RISKY_SUFFIXES = (".url", ".lnk", ".library-ms", ".scf", ".search-ms", ".exe", ".bat", ".cmd", ".com", ".ps1",
+                  ".vbs", ".js", ".jse", ".wsf", ".hta", ".msi", ".reg",
+                  ".scr", ".pif", ".cpl", ".jar", ".vbe", ".chm", ".msc", ".appref-ms", ".application",
+                  ".settingcontent-ms", ".gadget", ".ps1xml", ".psm1", ".psd1", ".msp", ".mst", ".cab", ".appx",
+                  ".msix", ".appxbundle", ".msixbundle", ".xll", ".wsh")
+RISKY_NAMES = ("desktop.ini",)
+_ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n"     # 3 = Internet zone (Mark of the Web)
 
 
 def safe_upload_name(name: str) -> str:
     """A safe Windows file name from a client-supplied one (no folders, no reserved names)."""
     name = name.replace("\\", "/").split("/")[-1]
-    name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip().strip(".")
+    # Windows drops trailing dots and spaces ("evil.exe. " opens as "evil.exe"), so they are removed here too.
+    name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip().strip(".").rstrip(" .")
     if not name:
         name = "file"
     stem, dot, ext = name.partition(".")
-    if stem.upper() in _RESERVED:
+    if stem.rstrip(" ").upper() in _RESERVED:      # "CON .txt" is the console device as well
         name = "_" + name
-    return name[:180]
+    name = name[:180].rstrip(" .")
+    lower = name.lower()
+    if lower.endswith(RISKY_SUFFIXES) or lower in RISKY_NAMES:
+        name += ".txt"
+    return name
+
+
+def mark_from_internet(path: Path) -> None:
+    """Windows: add the Mark of the Web (Zone.Identifier stream, Internet zone) to a received file, so
+    SmartScreen and Office Protected View treat it like a download. Ignored where streams don't exist."""
+    import sys
+    if sys.platform != "win32":
+        return
+    try:
+        with open(f"{path}:Zone.Identifier", "w", encoding="ascii", newline="") as f:
+            f.write(_ZONE_IDENTIFIER)
+    except OSError as e:          # FAT32 / exFAT / network shares without alternate data streams
+        log.debug("Could not mark %s as downloaded from the internet: %s", path, e)
 
 
 def unique_path(folder: Path, name: str) -> Path:
@@ -266,6 +302,30 @@ class _ZipSink:
 class _QuietServer(ThreadingHTTPServer):
     daemon_threads = True
 
+    # At most MAX_CONNECTIONS requests are handled at once; extra sockets are closed straight away, so a
+    # flood of idle connections cannot exhaust threads. (Handlers also have a socket timeout.)
+    max_connections = MAX_CONNECTIONS
+
+    def server_activate(self) -> None:
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().server_activate()
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
     def handle_error(self, request, client_address) -> None:
         """Phones and tunnel agents drop connections all the time (seeking, closing a tab): log quietly."""
         import sys
@@ -282,14 +342,23 @@ class LanShareServer:
     def __init__(self, receive_dir: str | Path, on_event: Callable[[str, dict], None] | None = None):
         self.receive_dir = Path(receive_dir)
         self.on_event = on_event or (lambda *_: None)
-        self.allow_uploads = True
+        self.allow_uploads = False              # off unless the user turns "Receive files" on
         self.allow_public_uploads = False       # visitors arriving through an internet tunnel (ngrok …)
         self.max_upload = DEFAULT_MAX_UPLOAD
+        self.upload_quota = DEFAULT_UPLOAD_QUOTA    # bytes per sharing session (reset by start())
+        self.received_bytes = 0
+        self._upload_slots = threading.BoundedSemaphore(MAX_PARALLEL_UPLOADS)
         self.token = secrets.token_urlsafe(12)
+        # The internet link has its own secret (new each time internet sharing starts), so the LAN link
+        # never travels through the tunnel provider and an old internet link stops working.
+        self.public_token = secrets.token_urlsafe(12)
         self._files: dict[str, SharedFile] = {}
         self._lock = threading.Lock()
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        # Second listener, 127.0.0.1 only, for the internet tunnel agent. Whether a visitor counts as
+        # "internet" is decided by which listener accepted the connection, never by request headers.
+        self._public_httpd: ThreadingHTTPServer | None = None
 
     # -- files ------------------------------------------------------------------------------------------
     def add(self, path: str | Path) -> SharedFile:
@@ -338,6 +407,7 @@ class LanShareServer:
     def start(self, port: int = DEFAULT_PORT, host: str = "0.0.0.0") -> int:
         if self._httpd:
             return self.port
+        self.received_bytes = 0                 # a new sharing session gets a fresh quota
         handler = type("Handler", (_Handler,), {"share": self})
         last: OSError | None = None
         for candidate in (port, 0):            # fall back to any free port
@@ -356,7 +426,37 @@ class LanShareServer:
         log.info("LAN share started on port %s", self.port)
         return self.port
 
+    @property
+    def public_running(self) -> bool:
+        return self._public_httpd is not None
+
+    @property
+    def public_port(self) -> int:
+        return self._public_httpd.server_address[1] if self._public_httpd else 0
+
+    def start_public(self) -> int:
+        """Open the loopback-only listener the internet tunnel points at; returns its port."""
+        if self._public_httpd:
+            return self.public_port
+        self.public_token = secrets.token_urlsafe(12)
+        handler = type("PublicHandler", (_Handler,), {"share": self, "public": True})
+        httpd = _QuietServer(("127.0.0.1", 0), handler)
+        httpd.daemon_threads = True
+        self._public_httpd = httpd
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True,
+                         name="lan-share-public").start()
+        log.info("LAN share internet listener started on 127.0.0.1:%s", self.public_port)
+        return self.public_port
+
+    def stop_public(self) -> None:
+        httpd, self._public_httpd = self._public_httpd, None
+        if httpd:
+            httpd.shutdown()
+            httpd.server_close()
+            log.info("LAN share internet listener stopped")
+
     def stop(self) -> None:
+        self.stop_public()
         httpd, self._httpd = self._httpd, None
         if httpd:
             httpd.shutdown()
@@ -364,36 +464,48 @@ class LanShareServer:
             log.info("LAN share stopped")
 
     def new_link(self) -> None:
-        """Invalidate the current link (devices that had it lose access)."""
+        """Invalidate the current links, LAN and internet (devices that had them lose access)."""
         self.token = secrets.token_urlsafe(12)
+        self.public_token = secrets.token_urlsafe(12)
 
 
 class _Handler(BaseHTTPRequestHandler):
     share: LanShareServer
+    public = False          # True on the loopback listener the internet tunnel connects to
+    timeout = SOCKET_TIMEOUT
     server_version = "Termora"
     sys_version = ""
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args) -> None:   # the token never reaches the log
-        msg = (fmt % args).replace(self.share.token, "<token>")
+    @property
+    def _token(self) -> str:
+        """The secret of the listener this request came in on (the internet link has its own)."""
+        return self.share.public_token if self.public else self.share.token
+
+    def log_message(self, fmt: str, *args) -> None:   # the tokens never reach the log
+        msg = (fmt % args).replace(self.share.token, "<token>").replace(self.share.public_token, "<token>")
         log.debug("share %s %s", self.client_address[0], msg)
 
     # -- routing ----------------------------------------------------------------------------------------
     def _route(self) -> tuple[str, list[str], dict]:
         parts = urlsplit(self.path)
         segs = [unquote(s) for s in parts.path.split("/") if s]
-        if not segs or not secrets.compare_digest(segs[0].encode(), self.share.token.encode()):
+        if not segs or not secrets.compare_digest(segs[0].encode(), self._token.encode()):
             return "", [], {}
         return "ok", segs[1:], parse_qs(parts.query)
 
     def _is_public(self) -> bool:
-        """True for requests relayed by an internet tunnel agent (they arrive from loopback with
-        X-Forwarded-For). LAN visitors connect directly from their own address."""
-        return self.client_address[0] in ("127.0.0.1", "::1") and bool(self.headers.get("X-Forwarded-For"))
+        """True for internet visitors: everything accepted by the tunnel's loopback listener. Headers such
+        as X-Forwarded-For are never trusted for this. While internet sharing is on, loopback clients of the
+        LAN listener count as internet visitors too (a tunnel agent pointed at the wrong port)."""
+        if self.public:
+            return True
+        return self.client_address[0] in ("127.0.0.1", "::1") and self.share.public_running
 
     def _client(self) -> str:
         if self._is_public():
-            return self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64] + " (internet)"
+            reported = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64]   # display only
+            return (reported or "visitor") + " (internet)"
         return self.client_address[0]
 
     def _uploads_allowed(self) -> bool:
@@ -433,7 +545,7 @@ class _Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").lower()
         segs = [s for s in parts.path.split("/") if s]
         if (parts.netloc.lower() == host and segs
-                and secrets.compare_digest(unquote(segs[0]).encode(), self.share.token.encode())):
+                and secrets.compare_digest(unquote(segs[0]).encode(), self._token.encode())):
             return parts.path + (f"?{parts.query}" if parts.query else "")
         return None
 
@@ -516,6 +628,34 @@ class _Handler(BaseHTTPRequestHandler):
         folder = self.share.receive_dir
         try:
             folder.mkdir(parents=True, exist_ok=True)
+            free = shutil.disk_usage(folder).free
+        except OSError as e:
+            log.warning("LAN share upload failed: %s", e)
+            return self._send_simple(500, b"Could not save the file on the PC")
+        if free - length < MIN_FREE_SPACE:
+            self.close_connection = True
+            return self._send_simple(507, b"Not enough free space on the PC.")
+        with self.share._lock:                     # reserve the bytes against this session's quota
+            if self.share.received_bytes + length > self.share.upload_quota:
+                self.close_connection = True
+                return self._send_simple(413, f"This sharing session has reached its limit of "
+                                              f"{fmt_size(self.share.upload_quota)} received.".encode())
+            self.share.received_bytes += length
+        if not self.share._upload_slots.acquire(blocking=False):
+            with self.share._lock:
+                self.share.received_bytes -= length
+            self.close_connection = True
+            return self._send_simple(503, b"Too many files are being sent at once. Try again shortly.")
+        try:
+            return self._receive(folder, name, length)
+        finally:
+            self.share._upload_slots.release()
+
+    def _receive(self, folder: Path, name: str, length: int) -> None:
+        def unreserve() -> None:
+            with self.share._lock:
+                self.share.received_bytes -= length
+        try:
             part = folder / f".{secrets.token_hex(6)}.part"
             remaining = length
             with open(part, "xb") as out:
@@ -527,13 +667,16 @@ class _Handler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             if remaining:
                 part.unlink(missing_ok=True)
+                unreserve()
                 self.close_connection = True
                 return self._send_simple(400, b"Upload interrupted")
             with self.share._lock:                 # unique name + rename atomically w.r.t. other uploads
                 target = unique_path(folder, name)
                 os.replace(part, target)
+            mark_from_internet(target)
         except OSError as e:
             log.warning("LAN share upload failed: %s", e)
+            unreserve()
             return self._send_simple(500, b"Could not save the file on the PC")
         self.share.on_event("upload", {"name": target.name, "path": str(target), "size": length,
                                        "client": self._client()})
@@ -646,7 +789,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- pages ------------------------------------------------------------------------------------------
     def _base(self) -> str:
-        return "/" + quote(self.share.token) + "/"
+        return "/" + quote(self._token) + "/"
 
     def _index_page(self) -> str:
         base = self._base()

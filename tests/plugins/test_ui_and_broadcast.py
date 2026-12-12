@@ -126,7 +126,14 @@ def test_server_context_menu_entry_from_plugin(qtbot, window, ctx):
     assert window.plugin_context_actions("terminal", {"server": None}) == []
 
 
-def test_settings_panel_install_zip_permissions_enable_uninstall(qtbot, window, ctx, tmp_path):
+def _accept_unsandboxed_install(monkeypatch):
+    """Install from ZIP now asks first when there is no OS sandbox (H1); these tests answer "Install anyway"."""
+    from app.ui.components.plugins import settings_panel
+    monkeypatch.setattr(settings_panel, "confirm", lambda *a, **k: True)
+
+
+def test_settings_panel_install_zip_permissions_enable_uninstall(qtbot, window, ctx, tmp_path, monkeypatch):
+    _accept_unsandboxed_install(monkeypatch)
     src = make_plugin(tmp_path / "hello", plugin_id="com.test.hello", name="Hello",
                       permissions=["register_sidebar"],
                       contributes={"sidebar_panels": [{"id": "main", "title": "Hello panel"}]},
@@ -155,7 +162,8 @@ def test_settings_panel_install_zip_permissions_enable_uninstall(qtbot, window, 
     assert not (window.plugins.lifecycle.folder("com.test.hello")).exists()
 
 
-def test_invalid_zip_is_rejected_with_message(qtbot, window, ctx, tmp_path):
+def test_invalid_zip_is_rejected_with_message(qtbot, window, ctx, tmp_path, monkeypatch):
+    _accept_unsandboxed_install(monkeypatch)
     bad = tmp_path / "bad.zip"
     import zipfile
     with zipfile.ZipFile(bad, "w") as zf:
@@ -166,3 +174,56 @@ def test_invalid_zip_is_rejected_with_message(qtbot, window, ctx, tmp_path):
     window.pages["settings"].plugins_panel.install_zip(str(bad))
     assert toasts and toasts[-1][1] == "error" and "reverse-DNS" in toasts[-1][0]
     assert window.plugins.plugins() == []
+
+
+def _fake_sandbox(monkeypatch, isolated: bool):
+    from app.plugins import sandbox as sb
+    cap = sb.SandboxCapability("linux" if isolated else "windows", "bubblewrap" if isolated else "job_object",
+                               isolated, isolated, True)
+    monkeypatch.setattr(sb, "detect", lambda force=False: cap)
+
+
+def test_install_zip_without_sandbox_warns_and_cancel_installs_nothing(qtbot, window, ctx, tmp_path, monkeypatch):
+    from app.ui.components.plugins import settings_panel
+    _fake_sandbox(monkeypatch, isolated=False)
+    asked = []
+
+    def fake_confirm(parent, title, text, confirm_text="Confirm", danger=False, detail=""):
+        asked.append((text, danger))
+        return False
+    monkeypatch.setattr(settings_panel, "confirm", fake_confirm)
+    src = make_plugin(tmp_path / "hello", plugin_id="com.test.cancel", name="Cancel me")
+    archive = zip_plugin(src, tmp_path / "c.zip")
+    window.navigate("settings")
+    window.pages["settings"].plugins_panel.install_zip(str(archive))
+    assert len(asked) == 1 and asked[0][1] is True
+    assert "saved server passwords" in asked[0][0] and "whatever permissions" in asked[0][0]
+    assert window.plugins.get("com.test.cancel") is None
+
+
+def test_install_zip_with_sandbox_does_not_ask(qtbot, window, ctx, tmp_path, monkeypatch):
+    from app.ui.components.plugins import settings_panel
+    _fake_sandbox(monkeypatch, isolated=True)
+
+    def fail(*a, **k):
+        raise AssertionError("must not ask when an OS sandbox is active")
+    monkeypatch.setattr(settings_panel, "confirm", fail)
+    src = make_plugin(tmp_path / "hello", plugin_id="com.test.sandboxed", name="Sandboxed")
+    window.navigate("settings")
+    window.pages["settings"].plugins_panel.install_zip(str(zip_plugin(src, tmp_path / "s.zip")))
+    assert window.plugins.get("com.test.sandboxed") is not None
+
+
+def test_permissions_box_says_api_only_without_sandbox(qtbot, window, ctx, tmp_path, monkeypatch):
+    src = make_plugin(tmp_path / "hello", plugin_id="com.test.perm", name="Perm",
+                      permissions=["register_sidebar"],
+                      contributes={"sidebar_panels": [{"id": "main", "title": "P"}]})
+    window.plugins.install_zip(zip_plugin(src, tmp_path / "p.zip"))
+    panel = window.pages["settings"].plugins_panel
+    _fake_sandbox(monkeypatch, isolated=False)
+    panel.reload("com.test.perm")
+    assert "only enforced for Termora's plugin API" in panel.os_enforcement_note.text()
+    _fake_sandbox(monkeypatch, isolated=True)
+    panel.os_enforcement_note = None
+    panel.reload("com.test.perm")
+    assert panel.os_enforcement_note is None

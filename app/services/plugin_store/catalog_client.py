@@ -44,13 +44,34 @@ class CatalogResult:
     not_modified: bool = False        # GitHub said the cached copy is current (304)
     via: str = ""                     # "api", "raw" or "cache"
     error: str = ""                   # why the cache was used
+    signature: str = "unchecked"      # SignatureStatus value of the catalog that was used
     warnings: list[str] = field(default_factory=list)
 
 
 class CatalogClient:
-    def __init__(self, client: GitHubClient, cache: CacheManager):
+    def __init__(self, client: GitHubClient, cache: CacheManager, signing_key: str | None = None):
         self.client = client
         self.cache = cache
+        from app.services.plugin_store.registry_config import CATALOG_SIGNING_PUBLIC_KEY
+        self.signing_key = CATALOG_SIGNING_PUBLIC_KEY if signing_key is None else signing_key
+
+    def _signature_status(self, body: bytes, cancel):
+        """Check index.json.sig when a signing key is configured (no extra request otherwise)."""
+        from app.services.plugin_store.signature import (
+            SIGNATURE_SUFFIX,
+            check_catalog_signature,
+        )
+        sig: bytes | None = None
+        if self.signing_key:
+            try:
+                status, sig_body, _etag = self._fetch(self.registry.raw_url.split("?")[0] + SIGNATURE_SUFFIX,
+                                                      "application/octet-stream", "", cancel)
+                sig = sig_body if status == 200 else None
+            except CancelledError:
+                raise
+            except StoreError as e:
+                log.info("Catalog signature could not be fetched: %s", e)
+        return check_catalog_signature(body, sig, self.signing_key)
 
     @property
     def registry(self):
@@ -98,6 +119,9 @@ class CatalogClient:
                 etag = ""
                 continue
             try:
+                signature = self._signature_status(body, cancel)
+                if not signature.accepted:
+                    raise InvalidDataError(signature.message)
                 catalog = self._parse(body)
             except InvalidDataError as e:             # never overwrite a good cache with a broken catalog
                 self.cache.repo.record_fetch(source.id, ok=False, error=e.user_message)
@@ -108,7 +132,8 @@ class CatalogClient:
             self.cache.store_catalog(source.id, catalog, new_etag)
             for p in catalog.problems:
                 log.warning("Catalog entry skipped: %s", p)
-            return CatalogResult(catalog, self.cache.repo.source(source.id), via=via, warnings=catalog.problems)
+            return CatalogResult(catalog, self.cache.repo.source(source.id), via=via, warnings=catalog.problems,
+                                 signature=signature.value)
         msg = last_error.user_message if last_error else "unknown error"
         self.cache.repo.record_fetch(source.id, ok=False, error=msg)
         if cached is not None:

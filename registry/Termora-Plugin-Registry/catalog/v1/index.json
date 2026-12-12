@@ -15,7 +15,7 @@
       "id": "com.tanvir.live_share",
       "name": "Live Share Terminal",
       "description": "Let a friend watch one of your terminals from a browser, on your network or over the internet, like Google Docs. Watch-only until you allow typing for a person.",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "author": "Tanvir",
       "publisher": {
         "name": "Tanvir",
@@ -24,10 +24,10 @@
       "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
       "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager/tree/main/plugins/live_share",
       "release": {
-        "tag": "plugin-live-share-v1.2.3",
-        "asset": "live-share-1.2.3.zip",
-        "sha256": "26f08020c0d8098f32cf91c5816bc429d6af9845f91dac98a07977d0a2cd3861",
-        "size": 96802
+        "tag": "plugin-live-share-v1.2.4",
+        "asset": "live-share-1.2.4.zip",
+        "sha256": "6bcef1034dd568529e88c0ebe92f7e7870eac6db58bff66d6adbce2883d80499",
+        "size": 98609
       },
       "category": "productivity",
       "tags": [
@@ -38,7 +38,7 @@
       ],
       "icon": "",
       "screenshots": [],
-      "changelog": "1.2.3: explains each sensitive permission. Watch-only sharing of one terminal to browsers on your network or over the internet; typing only per person, approved by you and by Termora.",
+      "changelog": "1.2.4: security hardening (connection limits and timeouts, waiting-room limits, safer viewer names, typing for internet viewers always re-approved in Termora). Watch-only sharing of one terminal to browsers on your network or over the internet; typing only per person, approved by you and by Termora.",
       "license": "Termora Source-Available",
       "min_termora_version": "1.0.0",
       "api_version": 1,

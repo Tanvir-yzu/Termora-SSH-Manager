@@ -71,6 +71,59 @@ def test_wrap_grants_network_and_folders_only_when_granted(tmp_path, monkeypatch
     assert f"--bind {docs} {docs}" in " ".join(cmd)
 
 
+
+def test_tunnel_permission_alone_gives_no_network(tmp_path):
+    """M3 follow-up: open_public_tunnel without access_network serves on a Unix socket, no --share-net."""
+    plan = sb.make_plan(ISOLATED, enabled=True, granted={"open_public_tunnel"}, fs_requests=[])
+    assert not plan.network and plan.tunnel_socket
+    plan.socket_dir = tmp_path / "s"
+    plan.tunnel_dir = tmp_path / "t"
+    cmd = plan.wrap(["py"], tmp_path / "p", tmp_path / "d")
+    joined = " ".join(cmd)
+    assert "--share-net" not in cmd and "/etc/resolv.conf" not in joined
+    assert f"--bind {tmp_path / 't'} {sb.SANDBOX_TUNNEL_DIR}" in joined
+    assert plan.tunnel_socket_child == f"{sb.SANDBOX_TUNNEL_DIR}/{sb.TUNNEL_SOCKET_NAME}"
+
+
+def test_tunnel_with_network_keeps_the_port_owner_flow(tmp_path):
+    plan = sb.make_plan(ISOLATED, enabled=True, granted={"open_public_tunnel", "access_network"}, fs_requests=[])
+    assert plan.network and not plan.tunnel_socket
+    plan.socket_dir = tmp_path / "s"
+    cmd = plan.wrap(["py"], tmp_path / "p", tmp_path / "d")
+    assert "--share-net" in cmd and sb.SANDBOX_TUNNEL_DIR not in " ".join(cmd)
+    # no OS sandbox (Windows, Linux without bubblewrap): no socket mode either
+    assert not sb.make_plan(LIMITS, enabled=True, granted={"open_public_tunnel"}, fs_requests=[]).tunnel_socket
+    assert not sb.make_plan(ISOLATED, enabled=False, granted={"open_public_tunnel"}, fs_requests=[]).tunnel_socket
+
+
+def test_tunnel_dir_is_private_and_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    plan = sb.make_plan(ISOLATED, enabled=True, granted={"open_public_tunnel"}, fs_requests=[])
+    plan.prepare()
+    try:
+        assert plan.tunnel_dir is not None and plan.tunnel_dir.is_dir() and plan.tunnel_dir.parent == tmp_path
+        if sys.platform != "win32":
+            assert (plan.tunnel_dir.stat().st_mode & 0o777) == 0o700
+        tunnel_dir = plan.tunnel_dir
+        plan.cleanup()                                  # the IPC folder goes after connecting ...
+        assert tunnel_dir.is_dir(), "... but the tunnel folder stays while the plugin runs"
+    finally:
+        plan.cleanup_tunnel()
+    assert not tunnel_dir.exists() and plan.tunnel_dir is None
+
+
+def test_process_exit_removes_the_tunnel_dir(tmp_path, monkeypatch):
+    from app.plugins.process_host import PluginProcess
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    plan = sb.make_plan(ISOLATED, enabled=True, granted={"open_public_tunnel"}, fs_requests=[])
+    plan.prepare()
+    tunnel_dir = plan.tunnel_dir
+    proc = PluginProcess("com.x", tmp_path, "p.py", tmp_path / "d", 0, "t", False, lambda *a: None, sandbox=plan)
+    proc.kill()                                         # never started: kill is still the single exit path
+    plan.cleanup()
+    assert not tunnel_dir.exists()
+
+
 @pytest.mark.parametrize("paths", [
     [{"path": "/etc", "access": "read"}],
     [{"path": "$HOME/../x", "access": "read"}],

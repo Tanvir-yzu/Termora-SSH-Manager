@@ -177,7 +177,7 @@ class LiveSharePlugin:
     def show_viewers(self) -> None:
         share = self.share
         viewers = share.list() if share else []
-        items = [{"value": v.id, "label": f"{v.name} ({v.where})", "detail": v.describe(), "checked": False}
+        items = [{"value": v.id, "label": v.label, "detail": f"{v.describe()} · {v.ip}", "checked": False}
                  for v in viewers]
         self.panel.update("viewers", items=items)
         on = bool(share and share.running)
@@ -372,9 +372,19 @@ class LiveSharePlugin:
         self.input_granted = False
         self.stop("The host closed the terminal.", "Stopped: the shared terminal was closed.")
 
-    def on_request(self, viewer) -> None:
+    def on_request(self, viewers) -> None:
+        """One notification per batch of people asking to watch (the server combines quick joins)."""
+        if not viewers:
+            return
+        if len(viewers) == 1:
+            v = viewers[0]
+            text = f"{v.label} ({v.ip}) is asking to watch your terminal."
+        else:
+            names = ", ".join(f"{v.label} ({v.ip})" for v in viewers[:3])
+            more = f" and {len(viewers) - 3} more" if len(viewers) > 3 else ""
+            text = f"{len(viewers)} people are asking to watch your terminal: {names}{more}."
         try:
-            self.ctx.notify("Live Share", f"{viewer.name} ({viewer.where}) is asking to watch your terminal.")
+            self.ctx.notify("Live Share", text)
         except tp.PluginError:
             pass
 
@@ -416,16 +426,25 @@ class LiveSharePlugin:
         if waiting:
             self.status("Let " + ", ".join(waiting) + " in first.", "warning")
             return
-        if self.input_granted:
+        # Someone from the internet getting typing always goes through Termora's dialog again, even when
+        # typing was already approved for this terminal (e.g. for a LAN viewer).
+        from_internet = any(v.public for v in share.list() if v.id in picked)
+        if self.input_granted and not from_internet:
             for vid in picked:
                 share.set_typing(vid, True)
             return
+        reask = self.input_granted
 
         def ask() -> None:        # Termora shows its own approval dialog; keep streaming meanwhile
-            names = ", ".join(v.name for v in share.list() if v.id in picked)
+            names = ", ".join(v.label for v in share.list() if v.id in picked)
             try:
+                if reask:          # Termora only asks when the plugin does not hold typing already
+                    self.input_granted = False
+                    self.ctx.terminals.revoke_input(tid)
                 self.ctx.terminals.request_input(tid, f"Live Share: let {names} type from their browser.")
             except tp.UserDenied:
+                if reask:
+                    share.stop_all_typing()
                 self.status("Typing was not allowed. Everyone stays watch-only.", "warning")
                 return
             except tp.PermissionDenied:

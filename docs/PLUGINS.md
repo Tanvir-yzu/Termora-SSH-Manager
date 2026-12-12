@@ -178,7 +178,8 @@ def activate(ctx: tp.PluginContext):
 | `ctx.terminals.request_input(id, reason)` / `.revoke_input(id)` | send_terminal_input | ask the user to allow typing (raises `tp.UserDenied` on no) / give it back |
 | `ctx.terminals.write(id, text)` | send_terminal_input | type text (≤ 8000 characters, `\r` for Enter); ignored and logged unless the user allowed typing for that pane |
 | `ctx.tunnel.providers()` | open_public_tunnel | installed tunnel programs: `[{key, name, note}]` (empty when none is installed) |
-| `ctx.tunnel.start(port, provider, minutes=60, reason, on_state=None)` | open_public_tunnel | asks the user, then starts (raises `tp.UserDenied` on no). `port` 1024–65535 on 127.0.0.1, `minutes` 30, 60, 240 or 0 (until stopped). `on_state(state, url, message)` runs for `starting`, `running` (url = the public https link), `failed` and `stopped`. Blocks while the user decides, so call it from a thread |
+| `ctx.tunnel.socket_path()` | open_public_tunnel | where to serve when the plugin runs in the Linux sandbox without `access_network` (it has no network there, so Termora cannot reach a TCP port it opens): listen with an `AF_UNIX` stream socket on this path, then call `start()` without a port. Returns `""` everywhere else: listen on `127.0.0.1` and pass the port |
+| `ctx.tunnel.start(port=None, provider, minutes=60, reason, on_state=None)` | open_public_tunnel | asks the user, then starts (raises `tp.UserDenied` on no). `port` 1024–65535 on 127.0.0.1 (must be a port the plugin's own process listens on), or `None` to share the socket at `socket_path()`; the wrong one for the plugin's sandbox is refused with a clear error. `minutes` 30, 60, 240 or 0 (until stopped). `on_state(state, url, message)` runs for `starting`, `running` (url = the public https link), `failed` and `stopped`. Blocks while the user decides, so call it from a thread |
 | `ctx.tunnel.stop()` | open_public_tunnel | stop the plugin's tunnel (returns whether one was running) |
 | `@ctx.command(id)` | — | handler for a declared command |
 | `ctx.settings.get(key, default)` / `.set(key, value)`, `@ctx.on_settings_changed` | — | the plugin's own settings |
@@ -244,7 +245,27 @@ signal, ANSI snapshot of the pyte screen); `PluginAPI` keeps per-plugin watches,
 
 Internet sharing for plugins: `tunnel.*` in `app/plugins/api.py` reuses `app/services/public_tunnel.py` (the LAN Share
 tunnel runner). The confirmation is `TunnelApprovalDialog`; the host keeps the timer and stops the tunnel itself, so a
-plugin cannot keep it running past the limit or after it stops.
+plugin cannot keep it running past the limit or after it stops. In the Linux sandbox without `access_network`
+the tunnel program points at `app/plugins/tunnel_forwarder.py` (127.0.0.1 → the plugin's Unix socket) instead
+of a plugin port; see [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md).
+
+Serving both ways (example):
+
+```python
+import socket, threading
+path = ctx.tunnel.socket_path()
+if path:                                   # Linux sandbox, no network: Unix socket
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    port = None
+else:                                      # elsewhere: a port on 127.0.0.1
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    port = srv.getsockname()[1]
+srv.listen()
+threading.Thread(target=serve, args=(srv,), daemon=True).start()
+ctx.tunnel.start(port, minutes=60, reason="Share my page")
+```
 
 Hook sources (EventBus): `server_connected` / `server_disconnected` (terminal SSH session start / end),
 `terminal_opened`, `command_run` (terminal Enter), `server_selected` (Server Manager).

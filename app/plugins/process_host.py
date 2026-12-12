@@ -175,6 +175,9 @@ class PluginProcess:
         if self.sandboxed:
             env["TERMORA_PLUGIN_SOCKET"] = self.sandbox.socket_path_child
             env["TERMORA_PLUGIN_SANDBOX"] = "bubblewrap"
+            if self.sandbox.tunnel_socket and self.sandbox.tunnel_dir is not None:
+                from app.plugins.sandbox import TUNNEL_SOCKET_ENV
+                env[TUNNEL_SOCKET_ENV] = self.sandbox.tunnel_socket_child
             cmd = self.sandbox.wrap(cmd, Path(folder), Path(data_dir))
         kwargs: dict = {}
         if IS_WINDOWS:
@@ -231,3 +234,6 @@ class PluginProcess:
                 pass
         _close_handle(self.job)
         self.job = None
+        cleanup = getattr(self.sandbox, "cleanup_tunnel", None)
+        if cleanup is not None and not self.running():
+            cleanup()                             # the tunnel socket folder lives exactly as long as the process

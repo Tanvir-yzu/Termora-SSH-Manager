@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -340,7 +341,20 @@ class CommandHistoryRepository:
             return scope[6:]
         return None
 
+    # Commands that still look like they carry a secret after redaction are not kept at all.
+    _SECRET_HINTS = re.compile(
+        r"(?i)(?:^|[\s;|&(])(?:mysql\w*|mariadb[\w-]*|sshpass)\b[^;|&]*\s-p\S"   # mysql -pSecret, sshpass -pX
+        r"|password\s*[=:]|--password[\s=]\S|\w*token\s*=|authorization\s*:")
+
+    @classmethod
+    def looks_secret(cls, command: str) -> bool:
+        return bool(cls._SECRET_HINTS.search(command))
+
     def record(self, scope: int | str, command: str) -> None:
+        from app.core.logging_setup import redact
+        command = redact(command)
+        if self.looks_secret(command):
+            return                       # never store e.g. "mysql -pS3cret" or "curl -H 'Authorization: …'"
         shell = self._local(scope)
         if shell is None:
             table, col, key = "command_history", "server_id", scope
@@ -442,9 +456,10 @@ class SettingsRepository:
         "sftp_remote_visible": True,             # Remote pane shown next to the Local pane
         "sftp_pinned_folders": [],
         "share_files": [],                       # LAN Share: files offered to other devices
-        "share_allow_uploads": True,
+        "share_allow_uploads": False,    # new installs; a saved choice is kept
         "share_receive_dir": "",                 # "" = Downloads\Termora Received
         "share_port": 8765,
+        "share_upload_quota_gb": 20,             # LAN Share: total GB received per sharing session
         "share_loclx_path": "",                  # loclx.exe chosen in Settings → Internet Sharing
         "keys_directory": "",
         # Remote Devices (Android / ADB)

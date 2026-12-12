@@ -103,11 +103,15 @@ class TerminalInputApprovalDialog(QDialog):
         v.addLayout(row)
 
 
+UNCHECKED_TUNNEL_TEXT = ("This plugin also has network access, so Termora cannot fully check what it puts "
+                         "online. Only allow this for plugins you trust.")
+
+
 class TunnelApprovalDialog(QDialog):
     """A plugin asks to put one of its local ports on the internet through the user's tunnel program."""
 
     def __init__(self, plugin_name: str, provider_name: str, provider_note: str, port: int, limit: str,
-                 reason: str = "", parent=None):
+                 reason: str = "", parent=None, unchecked: bool = True):
         super().__init__(parent)
         self.setWindowTitle("Share over the internet")
         self.setMinimumWidth(540)
@@ -120,18 +124,31 @@ class TunnelApprovalDialog(QDialog):
         head.addWidget(label(f"The plugin <b>{_html(plugin_name)}</b> wants to share over the internet with "
                              f"<b>{_html(provider_name)}</b>", "h2", wrap=True), 1)
         v.addLayout(head)
-        if reason:
-            v.addWidget(label(_html(reason), "muted", wrap=True))
+        # Termora's own words first; the plugin's text comes after, clearly attributed to the plugin.
+        # unchecked: the plugin can reach the network (access_network, or no sandbox on this system), so it
+        # could forward other local services through its own port. Otherwise it serves on a socket in its
+        # sandbox and has no network at all.
+        where = f"(port {int(port)})" if port else "(from its sandbox)"
+        if unchecked:
+            check = ("Termora checked that this port belongs to the plugin. " + UNCHECKED_TUNNEL_TEXT)
+        else:
+            check = ("Termora forwards only to the plugin's own socket in its sandbox, and the plugin has no "
+                     "network access, so it can only share what it serves itself.")
         box = QLabel(f"⚠ Anyone in the world who gets the link can reach what the plugin serves on this PC "
-                     f"(port {int(port)}) until it stops. The traffic passes through {_html(provider_name)}'s "
-                     "servers (encrypted with https on the way).")
+                     f"{where} until it stops. The traffic passes through {_html(provider_name)}'s "
+                     f"servers (encrypted with https on the way). {check}")
         box.setWordWrap(True)
         box.setObjectName("SetupBanner")
         box.setContentsMargins(12, 10, 12, 10)
+        self.termora_text = box
         v.addWidget(box)
         when = "It has no time limit. It stops" if limit == "no time limit" else f"It stops after {_html(limit)}, or"
         v.addWidget(label(f"{_html(provider_note)} {when} when the plugin stops it, the plugin is turned off or "
                           "Termora closes.", "subtle", wrap=True))
+        self.reason_label = None
+        if reason:
+            self.reason_label = label(f"<b>The plugin says:</b> “{_html(reason)}”", "muted", wrap=True)
+            v.addWidget(self.reason_label)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(button("Cancel", on_click=self.reject))

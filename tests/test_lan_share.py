@@ -78,6 +78,7 @@ def test_streaming_supports_range_requests(share, tmp_path):
 
 
 def test_uploads_are_sanitised_unique_and_limited(share, tmp_path):
+    share.allow_uploads = True          # off by default since M6
     up = f"/{share.token}/upload?name="
     r, data = req(share, "POST", up + quote("../../evil.txt"), body=b"one")
     assert r.status == 200 and json.loads(data) == {"saved": "evil.txt"}
@@ -237,3 +238,202 @@ def test_photo_thumbnails_are_small_and_follow_the_same_rules(qapp, share, tree)
     assert f"/t/{f.id}/Day%201/photo.jpg" in page, "grid uses thumbnails"
     r, _ = req(share, "GET", f"/{share.token}/")
     assert "default-src 'none'" in r.getheader("Content-Security-Policy")
+
+
+
+# ----------------------------------------------------------------------------------------- M6: received files
+def test_uploads_are_off_by_default(tmp_path, memory_keyring):
+    from app.core.context import AppContext
+    from app.core.openssh import detect
+    from app.security.credentials import CredentialStore
+    srv = LanShareServer(tmp_path / "received")
+    assert srv.allow_uploads is False
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        assert req(srv, "POST", f"/{srv.token}/upload?name=a.txt", body=b"x")[0].status == 403
+    finally:
+        srv.stop()
+    ctx = AppContext(tmp_path / "s.db", credentials=CredentialStore("ShareDefault"), openssh=detect(probe_version=False))
+    try:
+        assert ctx.settings.get("share_allow_uploads") is False          # new install
+        ctx.settings.set("share_allow_uploads", True)                    # an existing user's saved choice
+        ctx.settings.reload()
+        assert ctx.settings.get("share_allow_uploads") is True
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("evil.lnk", "evil.lnk.txt"), ("Report.PDF.exe", "Report.PDF.exe.txt"), ("a.URL", "a.URL.txt"),
+    ("x.library-ms", "x.library-ms.txt"), ("y.search-ms", "y.search-ms.txt"), ("s.scf", "s.scf.txt"),
+    ("run.ps1", "run.ps1.txt"), ("b.bat", "b.bat.txt"), ("c.cmd", "c.cmd.txt"), ("d.com", "d.com.txt"),
+    ("v.vbs", "v.vbs.txt"), ("j.js", "j.js.txt"), ("j.jse", "j.jse.txt"), ("w.wsf", "w.wsf.txt"),
+    ("h.hta", "h.hta.txt"), ("i.msi", "i.msi.txt"), ("r.reg", "r.reg.txt"), ("desktop.ini", "desktop.ini.txt"),
+    ("Desktop.INI", "Desktop.INI.txt"), ("evil.exe.", "evil.exe.txt"), ("photo.jpg", "photo.jpg"),
+    ("notes.json", "notes.json"),
+])
+def test_risky_received_names_get_txt(name, expected):
+    assert safe_upload_name(name) == expected
+
+
+def test_received_file_is_saved_with_txt_and_mark_of_the_web(share, tmp_path):
+    import sys
+    share.allow_uploads = True
+    r, data = req(share, "POST", f"/{share.token}/upload?name=invoice.lnk", body=b"payload")
+    assert r.status == 200 and json.loads(data) == {"saved": "invoice.lnk.txt"}
+    target = tmp_path / "received" / "invoice.lnk.txt"
+    assert target.read_bytes() == b"payload"
+    if sys.platform == "win32":
+        with open(f"{target}:Zone.Identifier", encoding="ascii", newline="") as f:
+            assert f.read() == "[ZoneTransfer]\r\nZoneId=3\r\n"
+
+
+def test_mark_of_the_web_failure_is_ignored(tmp_path, monkeypatch):
+    import builtins
+
+    from app.services import lan_share
+    real_open = builtins.open
+
+    def no_streams(path, *a, **k):
+        if str(path).endswith(":Zone.Identifier"):
+            raise OSError("no alternate data streams on this drive")
+        return real_open(path, *a, **k)
+    monkeypatch.setattr(builtins, "open", no_streams)
+    f = tmp_path / "x.txt"
+    f.write_text("x")
+    lan_share.mark_from_internet(f)          # must not raise
+
+
+# ----------------------------------------------------------------------------------------- L2: upload limits
+def test_upload_refused_when_the_disk_would_get_too_full(share, tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    from app.services import lan_share
+    share.allow_uploads = True
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(lan_share.shutil, "disk_usage", lambda p: usage(10 * 1024 ** 3, 0, 1024 ** 3 + 5))
+    up = f"/{share.token}/upload?name="
+    assert req(share, "POST", up + "small.bin", body=b"x" * 5)[0].status == 200
+    r, data = req(share, "POST", up + "big.bin", body=b"x" * 6)
+    assert r.status == 507 and b"free space" in data
+    assert not (tmp_path / "received" / "big.bin").exists()
+
+
+def test_upload_quota_per_sharing_session(tmp_path):
+    srv = LanShareServer(tmp_path / "received")
+    srv.allow_uploads = True
+    srv.upload_quota = 10
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        up = f"/{srv.token}/upload?name="
+        assert req(srv, "POST", up + "a.bin", body=b"x" * 6)[0].status == 200
+        r, data = req(srv, "POST", up + "b.bin", body=b"x" * 6)
+        assert r.status == 413 and b"limit" in data
+        assert req(srv, "POST", up + "c.bin", body=b"x" * 4)[0].status == 200, "the rest of the quota is usable"
+        assert srv.received_bytes == 10
+    finally:
+        srv.stop()
+    srv.start(port=0, host="127.0.0.1")              # a new session starts with a fresh quota
+    try:
+        assert srv.received_bytes == 0
+        assert req(srv, "POST", f"/{srv.token}/upload?name=d.bin", body=b"x" * 6)[0].status == 200
+    finally:
+        srv.stop()
+
+
+def test_concurrent_uploads_are_capped(share):
+    from app.services.lan_share import MAX_PARALLEL_UPLOADS
+    share.allow_uploads = True
+    assert MAX_PARALLEL_UPLOADS == 4
+    for _ in range(MAX_PARALLEL_UPLOADS):                     # four uploads in progress
+        assert share._upload_slots.acquire(blocking=False)
+    try:
+        r, _ = req(share, "POST", f"/{share.token}/upload?name=x.bin", body=b"x")
+        assert r.status == 503 and share.received_bytes == 0, "refused and the quota was given back"
+    finally:
+        for _ in range(MAX_PARALLEL_UPLOADS):
+            share._upload_slots.release()
+    assert req(share, "POST", f"/{share.token}/upload?name=x.bin", body=b"x")[0].status == 200
+
+
+def _idle_connections_are_capped(server_cls, start, port_of, stop):
+    """L3: with every slot taken by idle sockets, the next connection is closed at once."""
+    import socket
+    import time
+    old = server_cls.max_connections
+    server_cls.max_connections = 2
+    try:
+        srv = start()
+        try:
+            idle = [socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5) for _ in range(2)]
+            time.sleep(0.3)                                    # let the server accept both
+            extra = socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5)
+            extra.settimeout(5)
+            assert extra.recv(1) == b"", "the extra connection was closed by the server"
+            extra.close()
+            for s in idle:
+                s.close()
+            time.sleep(0.3)                                    # slots come back when requests end
+            ok = socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5)
+            ok.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            ok.settimeout(5)
+            assert ok.recv(12).startswith(b"HTTP/1."), "a free slot serves requests again"
+            ok.close()
+        finally:
+            stop(srv)
+    finally:
+        server_cls.max_connections = old
+
+
+# ----------------------------------------------------------------------------------- L3: timeouts and connection cap
+def test_handlers_have_a_socket_timeout():
+    from app.services import lan_share
+    assert lan_share._Handler.timeout == 30
+
+
+def test_lan_share_caps_concurrent_connections(tmp_path):
+    from app.services import lan_share
+
+    def start():
+        srv = LanShareServer(tmp_path / "in")
+        srv.start(port=0, host="127.0.0.1")
+        return srv
+    _idle_connections_are_capped(lan_share._QuietServer, start, lambda s: s.port, lambda s: s.stop())
+
+
+# ----------------------------------------------------------------------------------------- L12: Windows names
+@pytest.mark.parametrize("name,expected", [
+    ("report.pdf. . ", "report.pdf"),
+    ("evil.exe. ", "evil.exe.txt"),                 # trailing dot/space would otherwise hide ".exe"
+    ("CON .txt", "_CON .txt"),
+    ("con", "_con"),
+    ("CONIN$", "_CONIN$"), ("conout$.log", "_conout$.log"),
+    ("COM\u00b9", "_COM\u00b9"), ("lpt\u00b2.txt", "_lpt\u00b2.txt"), ("COM\u00b3.dat", "_COM\u00b3.dat"),
+    ("COM10.txt", "COM10.txt"), ("console.txt", "console.txt"),
+])
+def test_windows_reserved_names_and_trailing_dots(name, expected):
+    assert safe_upload_name(name) == expected
+
+
+def test_truncation_never_leaves_a_trailing_dot():
+    name = "a" * 179 + ". .bin"
+    out = safe_upload_name(name)
+    assert not out.endswith((".", " ")) and len(out) <= 180
+
+
+
+NEW_RISKY = (".scr", ".pif", ".cpl", ".jar", ".vbe", ".chm", ".msc", ".appref-ms", ".application",
+             ".settingcontent-ms", ".gadget", ".ps1xml", ".psm1", ".psd1", ".msp", ".mst", ".cab", ".appx",
+             ".msix", ".appxbundle", ".msixbundle", ".xll", ".wsh")
+
+
+@pytest.mark.parametrize("suffix", NEW_RISKY + (".exe", ".lnk", ".reg"))
+def test_risky_received_types_get_txt_appended(suffix):
+    """M6 follow-up: these open or run something when double-clicked, so they are saved as text."""
+    assert safe_upload_name("report" + suffix) == "report" + suffix + ".txt"
+    assert safe_upload_name("REPORT" + suffix.upper()) == "REPORT" + suffix.upper() + ".txt", "case-insensitive"
+
+
+@pytest.mark.parametrize("name", ["photo.jpg", "notes.txt", "archive.zip", "song.mp3", "script.jsx"])
+def test_safe_received_types_are_left_alone(name):
+    assert safe_upload_name(name) == name

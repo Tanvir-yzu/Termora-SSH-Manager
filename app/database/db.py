@@ -640,6 +640,35 @@ class Database:
             raise DatabaseError("Backup file is not a Termora database.")
         if version > SCHEMA_VERSION:
             raise DatabaseError("Backup was created by a newer version of Termora.")
+        Database._validate_backup_servers(src)
+
+    @staticmethod
+    def _validate_backup_servers(src: Path) -> None:
+        """Server rows end up on the ssh command line: a backup is only restored if every row passes the same
+        checks as the server dialog (a crafted backup could otherwise smuggle in options or hosts)."""
+        from app.core.errors import ValidationError
+        from app.security.validation import (parse_extra_options, validate_host, validate_port,
+                                             validate_username)
+        try:
+            conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
+            try:
+                rows = conn.execute("SELECT name, host, port, username, extra_options FROM servers").fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Not a valid Termora backup: {e}") from e
+        bad: list[str] = []
+        for name, host, port, username, extra in rows:
+            try:
+                validate_host(str(host or ""))
+                validate_port(port)
+                validate_username(str(username or ""))
+                parse_extra_options(str(extra or ""))
+            except ValidationError as e:
+                bad.append(f"{str(name)[:60]}: {e.user_message}")
+        if bad:
+            raise DatabaseError("The backup was not restored: these saved servers have settings Termora does not "
+                                "allow (" + "; ".join(bad[:5]) + (" …" if len(bad) > 5 else "") + ").")
 
     def restore(self, src: Path | str) -> None:
         """Replace the live database content with ``src`` (after validation).

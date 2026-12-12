@@ -9,3 +9,8 @@ data/
 portable.flag
 dist_staging/
 dist_release/
+
+# Local SQLite databases (diagnostics, test runs) never belong in git
+*.db
+*.db-wal
+*.db-shm

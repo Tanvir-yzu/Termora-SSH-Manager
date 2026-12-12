@@ -27,6 +27,7 @@ import secrets
 import socket
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,11 +35,17 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 MAX_VIEWERS = 8
+MAX_WAITING = 3                  # people asking to watch at the same time
+WAITING_TIMEOUT = 60             # seconds a waiting person may be without an open event stream
+JOINS_PER_MINUTE = 5             # per client IP (all internet visitors share one budget)
+REQUEST_BATCH_SECONDS = 3.0      # further "asking to watch" notifications are combined for this long
 MAX_BODY = 16 * 1024
 MAX_INPUT = 4000
 MAX_QUEUE = 3000                 # messages waiting for one slow viewer before it gets a fresh snapshot
 INPUT_PER_SECOND = 60
 KEEPALIVE_SECONDS = 15
+SOCKET_TIMEOUT = 30              # must stay above KEEPALIVE_SECONDS so the event stream never times out
+MAX_CONNECTIONS = 64
 STATIC = {"xterm.js": "application/javascript", "xterm.css": "text/css", "viewer.js": "application/javascript",
           "viewer.css": "text/css"}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
@@ -47,8 +54,17 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
 WAITING, WATCHING = "waiting", "watching"
 
 
+# Unicode categories that can disguise a name: format characters (bidi overrides such as U+202E, zero-width
+# joiners), controls and line/paragraph separators.
+_HIDDEN_CATEGORIES = {"Cf", "Cc", "Zl", "Zp"}
+
+
 def clean_name(name) -> str:
-    text = re.sub(r"[\x00-\x1f\x7f<>]", "", str(name or "")).strip()
+    """A viewer name safe to show: no markup, brackets (so nobody can fake "(internet, 1.2.3.4)" or
+    "[host]"), control, bidi or zero-width characters."""
+    text = "".join(c for c in str(name or "")
+                   if unicodedata.category(c) not in _HIDDEN_CATEGORIES and c not in "<>()[]")
+    text = re.sub(r"\s+", " ", text).strip()
     return text[:32] or "Guest"
 
 
@@ -94,12 +110,22 @@ class Viewer:
     stream_gen: int = 0
     public: bool = False            # came in through the internet tunnel
     joined: float = field(default_factory=time.time)
+    left: float = 0.0               # when the last event stream closed (0 = never connected)
     queue: queue.Queue = field(default_factory=queue.Queue)
     inputs: list = field(default_factory=lambda: [0.0, 0])      # [window start, count]
 
     @property
     def where(self) -> str:
         return f"internet, {self.ip}" if self.public else self.ip
+
+    @property
+    def origin(self) -> str:
+        return "INTERNET" if self.public else "LAN"
+
+    @property
+    def label(self) -> str:
+        """Origin first, so a name can never push it out of view or pretend to be something else."""
+        return f"{self.origin} · {self.name}"
 
     def describe(self) -> str:
         if self.state == WAITING:
@@ -115,7 +141,7 @@ class LiveShare:
     ``on_request(viewer)`` runs when someone asks to watch."""
 
     def __init__(self, snapshot: Callable[[], dict], write: Callable[[str], None], on_change: Callable[[], None],
-                 on_request: Callable[[Viewer], None] | None = None, web_dir: Path | None = None,
+                 on_request: Callable[[list[Viewer]], None] | None = None, web_dir: Path | None = None,
                  auto_admit: bool = False, title: str = "Terminal"):
         self._snapshot = snapshot
         self._write = write
@@ -127,6 +153,10 @@ class LiveShare:
         self.token = secrets.token_urlsafe(16)
         self.viewers: dict[str, Viewer] = {}
         self.lock = threading.RLock()
+        self._joins: dict[str, list[float]] = {}       # rate-limit key -> recent join times
+        self._requests_pending: list[Viewer] = []
+        self._requests_quiet_at = 0.0                   # monotonic time the notification window ends
+        self._requests_timer: threading.Timer | None = None
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self.url = ""
@@ -153,7 +183,23 @@ class LiveShare:
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.2},
                                        daemon=True, name="live-share-http")
         self.thread.start()
+        threading.Thread(target=self._sweeper, daemon=True, name="live-share-sweeper").start()
         return self.url
+
+    def _sweeper(self) -> None:
+        while self.running:
+            time.sleep(2)
+            self.sweep_waiting()
+
+    def sweep_waiting(self, now: float | None = None) -> int:
+        """Remove people still asking to watch who have had no open event stream for WAITING_TIMEOUT."""
+        now = time.time() if now is None else now
+        with self.lock:
+            stale = [v.id for v in self.viewers.values()
+                     if v.state == WAITING and not v.connected and now - max(v.joined, v.left) > WAITING_TIMEOUT]
+        for vid in stale:
+            self.remove(vid, "Your request to watch timed out.")
+        return len(stale)
 
     def start_public(self) -> int:
         """Open the listener the internet tunnel forwards to (127.0.0.1, a free port). Returns the port."""
@@ -279,19 +325,59 @@ class LiveShare:
 
     # -- viewer requests (HTTP threads) ---------------------------------------------------------------------
     def join(self, name: str, ip: str, public: bool = False) -> Viewer | None:
+        self.sweep_waiting()
+        # The reported IP of an internet visitor is a header (display only), so all of them share one budget.
+        rate_key = "internet" if public else ip
+        now = time.monotonic()
         with self.lock:
             if not self.running or len(self.viewers) >= MAX_VIEWERS:
+                return None
+            recent = [t for t in self._joins.get(rate_key, []) if now - t < 60]
+            if len(recent) >= JOINS_PER_MINUTE:
+                self._joins[rate_key] = recent
+                return None
+            self._joins[rate_key] = recent + [now]
+            waiting = sum(1 for x in self.viewers.values() if x.state == WAITING)
+            admit_now = self.auto_admit and not public      # people from the internet always wait for the host
+            if not admit_now and waiting >= MAX_WAITING:
                 return None
             v = Viewer(id=secrets.token_hex(4), key=secrets.token_urlsafe(18), name=clean_name(name), ip=ip,
                        public=public)
             self.viewers[v.id] = v
-        if self.auto_admit and not public:       # people from the internet always wait for the host
+        if admit_now:
             self.admit(v.id)
         else:
             self._send_status(v)
             self._on_change()
-            self._on_request(v)
+            self._request(v)
         return v
+
+    def _request(self, v: Viewer) -> None:
+        """Tell the host someone is asking to watch: at once, then at most one combined notice per window."""
+        now = time.monotonic()
+        with self.lock:
+            if now >= self._requests_quiet_at and not self._requests_pending:
+                self._requests_quiet_at = now + REQUEST_BATCH_SECONDS
+                immediate = True
+            else:
+                immediate = False
+                self._requests_pending.append(v)
+                if self._requests_timer is None:
+                    self._requests_timer = threading.Timer(max(0.05, self._requests_quiet_at - now),
+                                                           self._flush_requests)
+                    self._requests_timer.daemon = True
+                    self._requests_timer.start()
+        if immediate:
+            self._on_request([v])
+
+    def _flush_requests(self) -> None:
+        with self.lock:
+            batch = [v for v in self._requests_pending if self.viewers.get(v.id) is v and v.state == WAITING]
+            self._requests_pending = []
+            self._requests_timer = None
+            self._requests_quiet_at = time.monotonic() + REQUEST_BATCH_SECONDS
+        if batch and self.running:
+            self._on_request(batch)
 
     def viewer(self, vid, key) -> Viewer | None:
         if not isinstance(vid, str) or not isinstance(key, str):
@@ -327,12 +413,37 @@ class LiveShare:
             if v.stream_gen != gen:
                 return
             v.connected = False
+            v.left = time.time()
         self._on_change()
 
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+
+    # At most MAX_CONNECTIONS requests are handled at once; extra sockets are closed straight away, so a
+    # flood of idle connections cannot exhaust threads. (Handlers also have a socket timeout.)
+    max_connections = MAX_CONNECTIONS
+
+    def server_activate(self) -> None:
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().server_activate()
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
     def handle_error(self, request, client_address) -> None:      # a viewer that went away is not an error
         pass
@@ -341,6 +452,7 @@ class _Server(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     share: LiveShare
     public = False                  # True on the listener the internet tunnel forwards to
+    timeout = SOCKET_TIMEOUT
     protocol_version = "HTTP/1.1"
     server_version = "TermoraLiveShare"
     sys_version = ""

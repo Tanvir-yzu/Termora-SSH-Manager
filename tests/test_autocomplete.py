@@ -222,3 +222,24 @@ def test_view_popup_navigation_and_run(qtbot):
     qtbot.keyClicks(view, " /")
     qtbot.wait(100)
     assert not view.popup.isVisible()
+
+
+# ------------------------------------------------------------------------- L7: secrets never reach history
+def test_history_redacts_and_skips_commands_with_secrets(repo_db):
+    db, repo, a, _b = repo_db
+    for cmd in ("mysql -u root -pS3cret mydb", "sshpass -phunter2 ssh host", "curl -d password=abc https://x",
+                "export GITHUB_TOKEN=ghp_abc", "curl -H 'Authorization: Bearer xyz' https://api",
+                "app --password hunter2", "API_TOKEN=abc ./deploy.sh"):
+        repo.record(a, cmd)
+    for ok in ("find . -print", "ssh -p22 host", "mysql -u root -p mydb", "ls -la"):
+        repo.record(a, ok)
+    stored = [r["command"] for r in db.query("SELECT command FROM command_history")]
+    assert sorted(stored) == sorted(["find . -print", "ssh -p22 host", "mysql -u root -p mydb", "ls -la"])
+    assert not any(s in " ".join(stored) for s in ("S3cret", "hunter2", "ghp_abc", "xyz", "abc"))
+
+
+def test_history_keeps_the_redacted_form_of_a_passphrase_flag(repo_db):
+    db, repo, a, _b = repo_db
+    repo.record(a, "ssh-keygen -t ed25519 -N mypassphrase -f k")
+    stored = [r["command"] for r in db.query("SELECT command FROM command_history")]
+    assert stored == ["ssh-keygen -t ed25519 -N [REDACTED] -f k"]
