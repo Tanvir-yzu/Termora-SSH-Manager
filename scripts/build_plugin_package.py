@@ -32,7 +32,9 @@ SKIP_SUFFIXES = {".pyc", ".pyo", ".zip"}
 
 def package_files(folder: Path) -> list[Path]:
     out = []
-    for p in sorted(folder.rglob("*")):
+    # Sort by the relative POSIX path *string*: Path objects compare case-insensitively on Windows and
+    # case-sensitively on Linux, which would put README.md and plugin.py in a different order (other bytes).
+    for p in sorted(folder.rglob("*"), key=lambda x: x.relative_to(folder).as_posix()):
         rel = p.relative_to(folder)
         if any(part in SKIP_DIRS for part in rel.parts) or p.suffix in SKIP_SUFFIXES or p.is_symlink():
             continue
