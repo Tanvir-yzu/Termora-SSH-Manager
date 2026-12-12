@@ -45,7 +45,10 @@ MAX_PARALLEL_UPLOADS = 4
 MAX_CONNECTIONS = 64                        # requests handled at once per listener
 SOCKET_TIMEOUT = 30                         # seconds a client may stay silent mid-request
 CHUNK = 256 * 1024
-_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+             *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10)),
+             # Windows also treats the superscript digits as device numbers
+             *(f"{dev}{sup}" for dev in ("COM", "LPT") for sup in ("¹", "²", "³"))}
 # Received files with these endings run code or follow links when double-clicked in Explorer: ".txt" is
 # appended so opening one shows its text instead.
 RISKY_SUFFIXES = (".url", ".lnk", ".library-ms", ".scf", ".search-ms", ".exe", ".bat", ".cmd", ".com", ".ps1",
@@ -57,13 +60,14 @@ _ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n"     # 3 = Internet zone (Mar
 def safe_upload_name(name: str) -> str:
     """A safe Windows file name from a client-supplied one (no folders, no reserved names)."""
     name = name.replace("\\", "/").split("/")[-1]
-    name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip().strip(".")
+    # Windows drops trailing dots and spaces ("evil.exe. " opens as "evil.exe"), so they are removed here too.
+    name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip().strip(".").rstrip(" .")
     if not name:
         name = "file"
     stem, dot, ext = name.partition(".")
-    if stem.upper() in _RESERVED:
+    if stem.rstrip(" ").upper() in _RESERVED:      # "CON .txt" is the console device as well
         name = "_" + name
-    name = name[:180]
+    name = name[:180].rstrip(" .")
     lower = name.lower()
     if lower.endswith(RISKY_SUFFIXES) or lower in RISKY_NAMES:
         name += ".txt"

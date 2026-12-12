@@ -399,3 +399,23 @@ def test_lan_share_caps_concurrent_connections(tmp_path):
         srv.start(port=0, host="127.0.0.1")
         return srv
     _idle_connections_are_capped(lan_share._QuietServer, start, lambda s: s.port, lambda s: s.stop())
+
+
+# ----------------------------------------------------------------------------------------- L12: Windows names
+@pytest.mark.parametrize("name,expected", [
+    ("report.pdf. . ", "report.pdf"),
+    ("evil.exe. ", "evil.exe.txt"),                 # trailing dot/space would otherwise hide ".exe"
+    ("CON .txt", "_CON .txt"),
+    ("con", "_con"),
+    ("CONIN$", "_CONIN$"), ("conout$.log", "_conout$.log"),
+    ("COM\u00b9", "_COM\u00b9"), ("lpt\u00b2.txt", "_lpt\u00b2.txt"), ("COM\u00b3.dat", "_COM\u00b3.dat"),
+    ("COM10.txt", "COM10.txt"), ("console.txt", "console.txt"),
+])
+def test_windows_reserved_names_and_trailing_dots(name, expected):
+    assert safe_upload_name(name) == expected
+
+
+def test_truncation_never_leaves_a_trailing_dot():
+    name = "a" * 179 + ". .bin"
+    out = safe_upload_name(name)
+    assert not out.endswith((".", " ")) and len(out) <= 180
