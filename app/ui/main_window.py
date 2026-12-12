@@ -263,7 +263,7 @@ class MainWindow(QMainWindow):
                 sb.clicked.connect(lambda _=False, k=key: self.navigate(k))
                 sub_group.addButton(sb)
                 self.nav_sub_buttons[key] = sb
-                nav.addWidget(sb)
+                self._device_sub_layout.addWidget(sb)        # inside the collapsible Remote Devices box
                 continue
             b = QPushButton(text)
             b.setObjectName("NavButton")
@@ -275,6 +275,13 @@ class MainWindow(QMainWindow):
             self.nav_buttons[key] = b
             if key == "devices":
                 nav.addWidget(self._device_nav_row(b))
+                # The sub-items that follow in NAV go into this box, which folds open / closed.
+                self.device_sub_box = QWidget()
+                self.device_sub_box.setObjectName("NavSubBox")
+                self._device_sub_layout = QVBoxLayout(self.device_sub_box)
+                self._device_sub_layout.setContentsMargins(0, 0, 0, 0)
+                self._device_sub_layout.setSpacing(3)
+                nav.addWidget(self.device_sub_box)
             else:
                 nav.addWidget(b)
         nav.addStretch(1)
@@ -298,6 +305,7 @@ class MainWindow(QMainWindow):
         self.theme_btn = tool_button("sun", "Toggle light/dark theme", self.toggle_theme)
         fl.addWidget(self.theme_btn)
         v.addWidget(foot)
+        self.set_devices_expanded(self.devices_expanded, animate=False, remember=False)
         return side
 
     def _build_status_bar(self) -> QWidget:
@@ -386,6 +394,8 @@ class MainWindow(QMainWindow):
             set_icon(b, b.property("osmIconName"), "accent" if k == parent else "muted", 17)
         if previous is not page and previous is not None and key != "terminal":
             self._fade_in(page)
+        if key in DEVICE_SUB_KEYS and not self.devices_expanded:
+            self.set_devices_expanded(True)        # show the highlighted sub-item
         if key in self.nav_sub_buttons:
             self._set_sub_button_checked(key)
         elif key != "devices":
@@ -405,26 +415,78 @@ class MainWindow(QMainWindow):
         self._set_sub_button_checked(f"devices:{key}" if key else None)
 
     def _device_nav_row(self, nav_button: QPushButton) -> QWidget:
-        """Remote Devices nav entry with a small dropdown for adding a device."""
+        """Remote Devices nav entry: a "+" menu for adding a device and a chevron that folds the sub-items."""
         row = QWidget()
         row.setObjectName("NavDropRow")
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(nav_button, 1)
-        drop = QToolButton()
-        drop.setObjectName("NavDrop")
-        drop.setProperty("variant", "ghost")
-        drop.setAutoRaise(True)
-        drop.setCursor(Qt.PointingHandCursor)
-        drop.setToolTip("Add a remote device")
-        drop.setPopupMode(QToolButton.InstantPopup)
-        drop.setMenu(self._device_add_menu(drop))
-        drop.setFixedWidth(30)
-        drop.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        set_icon(drop, "chevron-down", "muted", 15)
-        lay.addWidget(drop)
+        add = QToolButton()
+        add.setObjectName("NavDrop")
+        add.setProperty("variant", "ghost")
+        add.setAutoRaise(True)
+        add.setCursor(Qt.PointingHandCursor)
+        add.setToolTip("Add a remote device")
+        add.setPopupMode(QToolButton.InstantPopup)
+        add.setMenu(self._device_add_menu(add))
+        add.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
+        add.setFixedWidth(26)
+        add.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        set_icon(add, "plus", "muted", 14)
+        lay.addWidget(add)
+        self.device_toggle = QToolButton()
+        self.device_toggle.setObjectName("NavDrop")
+        self.device_toggle.setProperty("variant", "ghost")
+        self.device_toggle.setAutoRaise(True)
+        self.device_toggle.setCursor(Qt.PointingHandCursor)
+        self.device_toggle.setFixedWidth(26)
+        self.device_toggle.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.device_toggle.clicked.connect(lambda: self.set_devices_expanded(not self.devices_expanded))
+        lay.addWidget(self.device_toggle)
+        self.devices_expanded = bool(self.ctx.settings.get("nav_devices_expanded", True))
+        self._update_device_toggle()
         return row
+
+    def _update_device_toggle(self) -> None:
+        set_icon(self.device_toggle, "chevron-down" if self.devices_expanded else "chevron-right", "muted", 15)
+        self.device_toggle.setToolTip("Hide device pages" if self.devices_expanded else "Show device pages")
+
+    def set_devices_expanded(self, expanded: bool, animate: bool = True, remember: bool = True) -> None:
+        """Fold the Remote Devices sub-items open or closed (state remembered between runs)."""
+        box = getattr(self, "device_sub_box", None)
+        if box is None:
+            return
+        self.devices_expanded = expanded
+        self._update_device_toggle()
+        if remember:
+            self.ctx.settings.set("nav_devices_expanded", expanded)
+        anim = getattr(self, "_device_anim", None)
+        if anim is not None:
+            anim.stop()
+        if not animate or not self.isVisible():
+            box.setMaximumHeight(16777215 if expanded else 0)
+            box.setVisible(expanded)
+            return
+        was_visible = box.isVisible()
+        start = box.height() if was_visible else 0
+        if expanded:
+            box.setMaximumHeight(start)
+            box.setVisible(True)
+        anim = QPropertyAnimation(box, b"maximumHeight", self)
+        anim.setDuration(170)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setStartValue(start)
+        anim.setEndValue(box.sizeHint().height() if expanded else 0)
+
+        def finished() -> None:
+            if self.devices_expanded:
+                box.setMaximumHeight(16777215)        # let the box grow again (e.g. bigger fonts)
+            else:
+                box.setVisible(False)
+        anim.finished.connect(finished)
+        self._device_anim = anim
+        anim.start()
 
     def _device_add_menu(self, parent) -> "QMenu":
         from PySide6.QtWidgets import QMenu

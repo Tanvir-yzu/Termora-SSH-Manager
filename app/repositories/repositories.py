@@ -495,6 +495,7 @@ class SettingsRepository:
         "plugin_store_show_unreviewed": True,
         "plugin_store_github_user": "",           # Developer Center → submission status
         "plugin_sandbox_enabled": True,           # use bubblewrap on Linux when it works
+        "nav_devices_expanded": True,             # sidebar: Remote Devices sub-items folded open
     }
 
     def __init__(self, db: Database):
