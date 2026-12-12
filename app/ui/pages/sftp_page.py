@@ -19,7 +19,13 @@ from PySide6.QtWidgets import (QToolButton, QStackedWidget, QListWidgetItem, QLi
 
 from app.core.errors import ValidationError
 from app.models.models import RemoteEntry, Server
-from app.services.sftp_service import TransferJob, remote_join
+from app.services.sftp_service import (  # noqa: F401 - safe_local_name is re-exported
+    TransferJob,
+    download_target,
+    remote_join,
+    safe_local_name,
+    unsafe_local_name,
+)
 from app.ui.components.widgets import (Card, IconLabel, PageHeader, Spinner, StatusDot, button, confirm,
                                        error_text, fmt_bytes, label, show_error, tool_button)
 from app.ui.components import icons
@@ -62,11 +68,7 @@ def _valid_name(name: str) -> None:
 THIS_PC = "This PC"
 
 
-def safe_local_name(name: str) -> str:
-    """A remote file name made safe for Windows: no path separators or reserved characters."""
-    import re
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
-    return cleaned or "file"
+# safe_local_name now lives in sftp_service (shared with the folder-download check); re-exported here.
 _DRIVE_TYPES = {2: "USB Drive", 3: "Local Disk", 4: "Network Drive", 5: "CD Drive", 6: "RAM Disk"}
 
 
@@ -2023,13 +2025,29 @@ class SftpPage(Page):
         if not local_dir:
             self.toast("Open a drive or folder on the left first (not “This PC”), then download.", "warning")
             return
-        clashes =[e.name for e in entries if (Path(local_dir) / e.name).exists()]
+        # Remote names are not trusted as local paths: "C:evil.dll" would leave the folder and "name:x" would
+        # write an NTFS alternate data stream. Folders must keep their exact name (get -r), so unsafe ones are
+        # skipped; their contents are checked again before the transfer (SFTPService.run_transfer).
+        planned: list[tuple[RemoteEntry, Path]] = []
+        skipped: list[str] = []
+        for e in entries:
+            dest = download_target(local_dir, e.name)
+            if dest is not None and e.is_dir:
+                dest = None if unsafe_local_name(e.name) else dest.parent / e.name
+            if dest is None:
+                skipped.append(e.name)
+            else:
+                planned.append((e, dest))
+        if skipped:
+            self.toast(f"Skipped {len(skipped)} item(s) whose names this PC cannot store safely: "
+                       + ", ".join(n[:40] for n in skipped[:5]), "warning")
+        clashes = [dest.name for _e, dest in planned if dest.exists()]
         if clashes and not confirm(self, "Overwrite local files?",
                                    f"{len(clashes)} item(s) already exist in {local_dir} and will be overwritten.",
                                    "Overwrite", danger=True, detail=", ".join(clashes[:8])):
             return
-        for e in entries:
-            self._add_job(TransferJob("download", str(Path(local_dir) / e.name), e.path, is_dir=e.is_dir, size=e.size))
+        for e, dest in planned:
+            self._add_job(TransferJob("download", str(dest), e.path, is_dir=e.is_dir, size=e.size))
 
     def _add_job(self, job: TransferJob) -> None:
         self._job_seq += 1

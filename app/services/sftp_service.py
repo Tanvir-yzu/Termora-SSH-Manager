@@ -30,7 +30,31 @@ from app.models.models import RemoteEntry, Server
 from app.services.ssh_command import SSHCommandBuilder
 from app.services.ssh_service import classify_error
 from app.security.validation import validate_permissions, validate_remote_path
-from config import runtime_dir
+from config import IS_WINDOWS, runtime_dir
+
+
+def safe_local_name(name: str) -> str:
+    """A remote file name made safe for Windows: no path separators or reserved characters."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return cleaned or "file"
+
+
+def unsafe_local_name(name: str, windows: bool | None = None) -> bool:
+    """True when a remote name would not be stored as exactly one plain local file name."""
+    if name in ("", ".", "..") or "/" in name or "\x00" in name:
+        return True
+    windows = IS_WINDOWS if windows is None else windows
+    return windows and safe_local_name(name) != name
+
+
+def download_target(local_dir: str, name: str, path_cls: type = Path):
+    """``local_dir / safe_local_name(name)``, or None when the result would leave ``local_dir``."""
+    base = path_cls(local_dir)
+    if hasattr(base, "resolve"):
+        base = base.resolve()
+    dest = base / safe_local_name(name)
+    return dest if dest.parent == base else None
+
 
 log = logging.getLogger(__name__)
 
@@ -239,6 +263,22 @@ class SFTPService:
                 commands.append(f"rm {sftp_quote(child.path)}")
         commands.append(f"rmdir {sftp_quote(path, glob_escape=False)}")
 
+    def unsafe_descendant(self, server: Server, folder: str, cancel_event: threading.Event | None = None,
+                          depth: int = 0) -> str:
+        """First name below ``folder`` that would not stay a plain file name locally ("" if none)."""
+        if depth > 32:
+            return "(folder tree too deep)"
+        if cancel_event is not None and cancel_event.is_set():
+            raise SSHError("Operation cancelled.", SSHError.CANCELLED)
+        for child in self.list_dir(server, folder):
+            if unsafe_local_name(child.name):
+                return child.name
+            if child.is_dir and not child.is_link:
+                bad = self.unsafe_descendant(server, child.path, cancel_event, depth + 1)
+                if bad:
+                    return bad
+        return ""
+
     # -- transfers --------------------------------------------------------------------
     def transfer_commands(self, job: TransferJob) -> list[str]:
         """Build the batch for a transfer.
@@ -270,6 +310,19 @@ class SFTPService:
         """Execute a transfer under a ConPTY to obtain progress. Blocks until done."""
         from app.terminal.ptyproc import PtyProcess  # imported lazily
 
+        if job.direction == "download" and job.is_dir:
+            # get -r writes every remote name below the folder as a local path: "C:evil.dll" or "a:b"
+            # would escape the folder or create an NTFS alternate data stream on Windows.
+            try:
+                bad = self.unsafe_descendant(server, job.remote_path, job.cancel_event)
+            except Exception as e:  # noqa: BLE001 - can't verify the names -> don't download
+                job.status, job.message = "failed", getattr(e, "user_message", str(e))
+                return
+            if bad:
+                job.status = "failed"
+                job.message = (f"The folder contains a name this PC cannot store safely ({bad[:80]}). "
+                               "Download the files individually.")
+                return
         batch = self._write_batch(self.transfer_commands(job))
         job.status, job.started = "running", time.monotonic()
         proc = None
