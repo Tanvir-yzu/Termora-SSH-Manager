@@ -419,3 +419,21 @@ def test_truncation_never_leaves_a_trailing_dot():
     name = "a" * 179 + ". .bin"
     out = safe_upload_name(name)
     assert not out.endswith((".", " ")) and len(out) <= 180
+
+
+
+NEW_RISKY = (".scr", ".pif", ".cpl", ".jar", ".vbe", ".chm", ".msc", ".appref-ms", ".application",
+             ".settingcontent-ms", ".gadget", ".ps1xml", ".psm1", ".psd1", ".msp", ".mst", ".cab", ".appx",
+             ".msix", ".appxbundle", ".msixbundle", ".xll", ".wsh")
+
+
+@pytest.mark.parametrize("suffix", NEW_RISKY + (".exe", ".lnk", ".reg"))
+def test_risky_received_types_get_txt_appended(suffix):
+    """M6 follow-up: these open or run something when double-clicked, so they are saved as text."""
+    assert safe_upload_name("report" + suffix) == "report" + suffix + ".txt"
+    assert safe_upload_name("REPORT" + suffix.upper()) == "REPORT" + suffix.upper() + ".txt", "case-insensitive"
+
+
+@pytest.mark.parametrize("name", ["photo.jpg", "notes.txt", "archive.zip", "song.mp3", "script.jsx"])
+def test_safe_received_types_are_left_alone(name):
+    assert safe_upload_name(name) == name

@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import quote, unquote, urlsplit, parse_qs
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +52,10 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
 # Received files with these endings run code or follow links when double-clicked in Explorer: ".txt" is
 # appended so opening one shows its text instead.
 RISKY_SUFFIXES = (".url", ".lnk", ".library-ms", ".scf", ".search-ms", ".exe", ".bat", ".cmd", ".com", ".ps1",
-                  ".vbs", ".js", ".jse", ".wsf", ".hta", ".msi", ".reg")
+                  ".vbs", ".js", ".jse", ".wsf", ".hta", ".msi", ".reg",
+                  ".scr", ".pif", ".cpl", ".jar", ".vbe", ".chm", ".msc", ".appref-ms", ".application",
+                  ".settingcontent-ms", ".gadget", ".ps1xml", ".psm1", ".psd1", ".msp", ".mst", ".cab", ".appx",
+                  ".msix", ".appxbundle", ".msixbundle", ".xll", ".wsh")
 RISKY_NAMES = ("desktop.ini",)
 _ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n"     # 3 = Internet zone (Mark of the Web)
 
