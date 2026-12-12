@@ -37,6 +37,7 @@ from app.ui.pages.share_page import SharePage
 from app.ui.pages.terminal_page import TerminalPage
 from app.ui.pages.tunnels_page import TunnelsPage
 from app.ui.themes import theme
+from app.ui import wheel_guard
 from app.workers.managers import MonitorManager, StatusMonitor
 from app.workers.tasks import run_task
 
@@ -99,6 +100,7 @@ def draw_logo(size: int) -> QPixmap:
 class MainWindow(QMainWindow):
     def __init__(self, ctx: AppContext):
         super().__init__()
+        wheel_guard.install()   # the wheel scrolls pages instead of changing values under the pointer
         self.ctx = ctx
         self.setWindowTitle(config.APP_WINDOW_TITLE)
         self.setWindowIcon(self.app_icon())

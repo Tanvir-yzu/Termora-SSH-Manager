@@ -71,3 +71,25 @@ def test_remote_devices_section_folds_and_remembers(qtbot, ctx):
         win.plugins.shutdown()
         for p in win.pages.values():
             p.shutdown()
+
+
+def test_scrolling_settings_does_not_change_the_theme(qtbot, ctx):
+    """Scrolling the Settings page over the Theme drop-down used to switch the app theme."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.main_window import MainWindow
+    ctx.settings.set("plugin_store_auto_refresh", False)
+    w = MainWindow(ctx)
+    qtbot.addWidget(w)
+    w.show()
+    w.navigate("settings")
+    combo = w.pages["settings"].theme
+    before = (combo.currentIndex(), ctx.settings.get("theme"))
+    pos = QPointF(combo.rect().center())
+    for dy in (-120, 120, -120):
+        QApplication.sendEvent(combo, QWheelEvent(pos, QPointF(combo.mapToGlobal(pos.toPoint())), QPoint(0, 0),
+                                                  QPoint(0, dy), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    assert (combo.currentIndex(), ctx.settings.get("theme")) == before
+    w.shutdown()

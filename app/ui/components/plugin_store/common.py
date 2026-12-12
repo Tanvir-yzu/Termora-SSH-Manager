@@ -159,6 +159,7 @@ class CardGrid(QWidget):
     def set_cards(self, cards: list[QWidget]) -> None:
         for c in self.cards:
             self.grid.removeWidget(c)
+            c.hide()          # deleteLater runs later; never let an old card show through
             c.deleteLater()
         self.cards = list(cards)
         self._cols = 0
@@ -185,6 +186,7 @@ def clear_layout(lay) -> None:
     while lay.count():
         item = lay.takeAt(0)
         if item.widget():
+            item.widget().hide()
             item.widget().deleteLater()
         elif item.layout():
             clear_layout(item.layout())
