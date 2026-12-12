@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "description": "Permissions a Termora plugin can request (plugin API 1). 'risk' drives review depth: high-risk permissions need a written reason in permission_details and a line-by-line maintainer review. Reviewers: an automated check never replaces reading the code.",
+  "permissions": {
+    "read_servers":         {"risk": "medium", "reason_required": false, "summary": "List saved servers (name, host, port, user, group). Never passwords, private keys or key paths."},
+    "execute_command":      {"risk": "high",   "reason_required": true,  "summary": "Run commands on servers through Termora's SSH service. Every run is shown to the user for approval."},
+    "read_terminal_output": {"risk": "high",   "reason_required": true,  "summary": "Terminal events and typed commands (obvious secrets masked, best effort)."},
+    "read_terminal_screen": {"risk": "high",   "reason_required": true,  "summary": "Live view of an open terminal: everything it shows."},
+    "send_terminal_input":  {"risk": "high",   "reason_required": true,  "summary": "Type into a terminal the user approved."},
+    "open_public_tunnel":   {"risk": "high",   "reason_required": true,  "summary": "Expose a local port of the plugin to the internet through the user's tunnel program, confirmed each time."},
+    "access_sftp":          {"risk": "medium", "reason_required": true,  "summary": "List directories on servers through Termora's SFTP."},
+    "access_network":       {"risk": "high",   "reason_required": true,  "summary": "Open network connections from the plugin process. List the hosts in permission_details.access_network.hosts."},
+    "access_filesystem":    {"risk": "high",   "reason_required": true,  "summary": "Use the folders listed in permission_details.access_filesystem.paths ($HOME/<sub>, $DOCUMENTS, $DOWNLOADS, $DESKTOP, $PICTURES)."},
+    "show_notifications":   {"risk": "low",    "reason_required": false, "summary": "Show notifications inside Termora."},
+    "register_menu":        {"risk": "low",    "reason_required": false, "summary": "Menu items, context-menu entries and commands."},
+    "register_sidebar":     {"risk": "low",    "reason_required": false, "summary": "Sidebar panels (declarative UI rendered by Termora)."},
+    "register_settings":    {"risk": "low",    "reason_required": false, "summary": "A settings page in Settings -> Plugins (declarative fields)."}
+  },
+  "official_publishers": ["Tanvir-yzu"],
+  "supported_api_versions": [1],
+  "limits": {"max_archive_bytes": 20971520, "max_files": 500, "max_file_bytes": 10485760}
+}

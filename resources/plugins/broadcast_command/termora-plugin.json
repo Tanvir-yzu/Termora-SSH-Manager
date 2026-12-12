@@ -1,12 +1,18 @@
 {
   "id": "com.termora.broadcast",
   "name": "Broadcast Command",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api_version": 1,
   "entry": "plugin.py",
   "author": "Termora",
+  "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
   "description": "Send the same command to several SSH servers at once and see each server's output and result separately. Every run is shown to you for approval first; runs can be cancelled.",
-  "permissions": ["read_servers", "execute_command", "register_sidebar", "register_menu", "show_notifications"],
+  "permissions": ["read_servers", "execute_command", "register_sidebar", "register_menu", "show_notifications", "register_settings"],
+  "permission_details": {
+    "read_servers": {"reason": "Lists your saved servers so you can choose where the command runs."},
+    "execute_command": {"reason": "Runs the single command you type on the servers you tick, after you approve each run in Termora's dialog."},
+    "show_notifications": {"reason": "Tells you when a broadcast has finished (can be turned off in its settings)."}
+  },
   "hooks": [],
   "contributes": {
     "sidebar_panels": [{"id": "broadcast", "title": "Broadcast", "icon": "users"}],

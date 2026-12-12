@@ -211,6 +211,10 @@ def _self_test_plugins() -> int:
         from app.plugins.manager import PluginManager
         ctx = AppContext(tmp / "t.db", openssh=detect(probe_version=False))
         pm = PluginManager(ctx, root=tmp / "plugins", bundled=config.resource_dir() / "plugins")
+        from app.plugins import sandbox as sb
+        from app.services.plugin_store.store_service import PluginStoreService
+        store = PluginStoreService(ctx, pm, cache_root=tmp / "store-cache")     # frozen imports + start policy
+        report.append(f"plugin store: registry {store.registry.slug}; isolation: {sb.detect().summary}")
         found = {d["manifest"].id: d for d in pm.discover()}
         report.append(f"bundled: {sorted(found)}")
         p = pm.install_bundled(found["com.termora.broadcast"]["path"])
@@ -225,7 +229,8 @@ def _self_test_plugins() -> int:
             time.sleep(0.05)
         state = pm.state(p.id)
         rt = pm.runtimes.get(p.id)
-        report.append(f"state: {state}; restricted: {bool(rt and rt.process and rt.process.restricted)}")
+        report.append(f"state: {state}; restricted: {bool(rt and rt.process and rt.process.restricted)}; "
+                      f"sandboxed: {bool(rt and rt.process and rt.process.sandboxed)}")
         ok = state[0] == "running" and pm.ping(p.id) and (p.id, "broadcast") in pm.panel_specs
         report.append(f"ping/panel: {ok}")
         report.extend(f"log: {e['level']} {e['message'][:300]}" for e in reversed(pm.logger.entries(p.id, 30)))

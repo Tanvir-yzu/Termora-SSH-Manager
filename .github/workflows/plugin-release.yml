@@ -1,0 +1,121 @@
+name: Plugin release
+
+# Publishes an Official plugin package as a GitHub Release asset of this repository.
+#
+#   git tag plugin-broadcast-command-v1.1.0 && git push origin plugin-broadcast-command-v1.1.0
+#
+# The tag names the plugin (folder resources/plugins/<name with _ instead of ->) and the version, which must
+# equal the version in its termora-plugin.json. The ZIP is built reproducibly by scripts/build_plugin_package.py,
+# validated with Termora's own plugin validator and plugin tests, and attached to the release together with a
+# .sha256 file. Afterwards a maintainer pins tag / asset / SHA-256 in Termora-Plugin-Registry
+# (catalog/v1/official.json). This workflow never edits the registry.
+
+on:
+  push:
+    tags: ["plugin-*-v*"]
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: "Plugin name (e.g. broadcast-command). Builds and uploads a workflow artifact only."
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      asset: ${{ steps.build.outputs.asset }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Parse tag
+        id: parse
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PLUGIN: ${{ inputs.plugin }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            name="$INPUT_PLUGIN"; version=""
+          else
+            rest="${REF_NAME#plugin-}"; name="${rest%-v*}"; version="${rest##*-v}"
+          fi
+          case "$name" in *[!a-z0-9-]*|"") echo "::error::invalid plugin name '$name'"; exit 1 ;; esac
+          folder="resources/plugins/$(echo "$name" | tr '-' '_')"
+          [ -f "$folder/termora-plugin.json" ] || { echo "::error::$folder/termora-plugin.json not found"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+      - name: Build the package (reproducible)
+        id: build
+        env:
+          NAME: ${{ steps.parse.outputs.name }}
+          FOLDER: ${{ steps.parse.outputs.folder }}
+          VERSION: ${{ steps.parse.outputs.version }}
+        run: |
+          python scripts/build_plugin_package.py "$FOLDER" --name "$NAME" --tag-prefix "plugin-$NAME-v" --out out > info.json
+          cat info.json
+          manifest_version=$(python -c "import json;print(json.load(open('info.json'))['version'])")
+          if [ -n "$VERSION" ] && [ "$VERSION" != "$manifest_version" ]; then
+            echo "::error::tag version $VERSION != manifest version $manifest_version"; exit 1
+          fi
+          asset=$(python -c "import json;print(json.load(open('info.json'))['release']['asset'])")
+          sha=$(python -c "import json;print(json.load(open('info.json'))['release']['sha256'])")
+          (cd out && sha256sum "$asset" > "$asset.sha256" && sha256sum -c "$asset.sha256")
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $asset"
+            echo ""
+            echo "SHA-256: \`$sha\`"
+            echo ""
+            echo '```json'; cat info.json; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rebuild and compare (reproducibility check)
+        env:
+          NAME: ${{ steps.parse.outputs.name }}
+          FOLDER: ${{ steps.parse.outputs.folder }}
+        run: |
+          python scripts/build_plugin_package.py "$FOLDER" --name "$NAME" --out out2 > /dev/null
+          cmp "out/${{ steps.build.outputs.asset }}" "out2/${{ steps.build.outputs.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-package
+          path: out/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write      # create the release and upload the asset
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-package
+          path: out
+      - name: Attach to the GitHub Release (never replaces an existing asset)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ASSET: ${{ needs.build.outputs.asset }}
+          SHA: ${{ needs.build.outputs.sha256 }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
+              --notes "Termora plugin package. SHA-256: \`$SHA\`" --verify-tag
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$ASSET"; then
+            echo "::error::$ASSET already exists on $TAG. Assets are never replaced; publish a new version."
+            exit 1
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "out/$ASSET" "out/$ASSET.sha256"

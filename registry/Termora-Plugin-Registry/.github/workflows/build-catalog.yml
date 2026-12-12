@@ -1,0 +1,51 @@
+name: Build catalog
+
+# Regenerates catalog/v1/index.json from official.json + community.json after a maintainer merges a
+# change to main, validates it, and commits it. Only runs on pushes to main (merged, reviewed content),
+# never on pull requests, so the write permission is never available to untrusted code.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "catalog/v1/official.json"
+      - "catalog/v1/community.json"
+      - "schemas/**"
+      - "policies/**"
+      - "tools/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-catalog
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write      # commit the regenerated index.json
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install jsonschema
+        run: python -m pip install --disable-pip-version-check "jsonschema==4.23.0"
+      - name: Regenerate index.json
+        run: python tools/registry_tools.py build-catalog
+      - name: Validate the catalog
+        run: python tools/registry_tools.py validate-catalog
+      - name: Commit index.json when it changed
+        run: |
+          if git diff --quiet -- catalog/v1/index.json; then
+            echo "index.json unchanged"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog/v1/index.json
+          git commit -m "catalog: regenerate index.json"
+          git push

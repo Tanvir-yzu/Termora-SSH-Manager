@@ -164,6 +164,17 @@ def main() -> int:
         tab = w.pages["terminal"].tabs_list()[0]
         tab.disconnect()
         check(not tab.running and w.pages["terminal"].active_count() == 0, "disconnect cleans up the session")
+        w.navigate("store")
+
+    @step(4000)
+    def plugin_store():
+        # The real registry may not exist yet: the page must show a catalog, an empty state or a clean
+        # "not reachable" state, never crash. The start policy must be installed before plugins start.
+        page = w.pages["store"]
+        shot("plugin_store_light")
+        check(page.isVisible(), "plugin store page opens")
+        check(w.plugins.start_policy is not None, "plugin store start policy installed")
+        check(page.discover.stack.currentIndex() in (0, 1, 2), "plugin store shows loading, results or a state")
 
     @step(800)
     def finish():

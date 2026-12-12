@@ -1,0 +1,69 @@
+name: Validate release
+
+# * Manually (Actions -> Validate release -> Run workflow): check one GitHub Release asset before you
+#   submit it — the release exists, is public and not a draft, the asset is present, its SHA-256 matches,
+#   and the ZIP is a well-formed Termora plugin. Prints the SHA-256 to put in the submission.
+# * Weekly: re-download every published package and verify it still matches the catalog (detects
+#   release assets that were replaced or deleted after review).
+# Read-only; no secrets. Packages are inspected as archives and never executed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Plugin repository (https://github.com/<owner>/<repo>)"
+        required: true
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+      asset:
+        description: "ZIP asset name (e.g. my-plugin-1.0.0.zip)"
+        required: true
+      sha256:
+        description: "Expected SHA-256 (64 hex characters)"
+        required: true
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  one-release:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Validate the release asset
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IN_REPOSITORY: ${{ inputs.repository }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_ASSET: ${{ inputs.asset }}
+          IN_SHA256: ${{ inputs.sha256 }}
+        # Inputs go through environment variables, never straight into the script (no injection).
+        run: |
+          python tools/registry_tools.py validate-release --repository "$IN_REPOSITORY" --tag "$IN_TAG" \
+            --asset "$IN_ASSET" --sha256 "$IN_SHA256"
+
+  all-published:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Re-verify every published package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/registry_tools.py verify-all

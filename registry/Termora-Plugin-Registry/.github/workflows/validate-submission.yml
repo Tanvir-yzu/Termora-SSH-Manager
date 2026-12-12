@@ -1,0 +1,90 @@
+name: Validate submission
+
+# Runs on every pull request. Security model:
+#  * `pull_request` (never `pull_request_target`): no repository secrets, read-only GITHUB_TOKEN.
+#  * Nothing from the pull request is executed. The validation tools, schemas and policy come from the
+#    BASE branch (checked out separately); the pull request checkout is only read as data.
+#  * Community pull requests may only touch submissions/<id>.json. Changes to the catalog, schemas,
+#    policies, tools or workflows are maintainer-only.
+#  * Plugin packages are downloaded, hashed and inspected as ZIP archives. They are never extracted into
+#    the workspace or run. The pattern scan is advisory, not a security review.
+#  * Passing these checks does NOT approve or publish anything: a maintainer reviews and merges.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the pull request (data only)
+        uses: actions/checkout@v5
+        with:
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out trusted tools from the base branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install jsonschema
+        run: python -m pip install --disable-pip-version-check "jsonschema==4.23.0"
+
+      - name: List changed files
+        id: changes
+        working-directory: pr
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only --diff-filter=ACMRD "$BASE_SHA"...HEAD > ../changed.txt
+          echo "Changed files:"; cat ../changed.txt
+          grep -E '^submissions/[^/]+\.json$' ../changed.txt > ../submissions.txt || true
+          echo "count=$(wc -l < ../submissions.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Restrict community pull requests to submissions/
+        env:
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+        run: |
+          case "$ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR) echo "Maintainer pull request ($ASSOCIATION)"; exit 0 ;;
+          esac
+          bad=$(grep -vE '^submissions/[^/]+\.json$' changed.txt || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Community pull requests may only add or change files in submissions/. Not allowed:"
+            echo "$bad"
+            exit 1
+          fi
+          deleted=$(cd pr && git diff --name-only --diff-filter=D "${{ github.event.pull_request.base.sha }}"...HEAD)
+          if [ -n "$deleted" ]; then
+            echo "::error::Community pull requests cannot delete files: $deleted"
+            exit 1
+          fi
+
+      - name: Validate submissions (schema, rules, release asset, SHA-256, ZIP, manifest)
+        if: steps.changes.outputs.count != '0'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # read-only; only used to raise the GitHub API rate limit
+        run: |
+          files=$(sed 's|^|pr/|' submissions.txt | while read -r f; do [ -f "$f" ] && echo "$f"; done)
+          if [ -z "$files" ]; then echo "No submission files left after the change."; exit 0; fi
+          python base/tools/registry_tools.py --root base validate-submission --download $files
+
+      - name: Validate the catalog of the pull request (rules from the base branch)
+        run: python base/tools/registry_tools.py --root pr --policy-root base validate-catalog

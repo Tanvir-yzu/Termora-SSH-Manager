@@ -25,6 +25,7 @@ from app.ui.pages.device_monitor_page import DeviceMonitorPage
 from app.ui.pages.devices_page import DevicesPage
 from app.ui.pages.media_page import MediaPage
 from app.ui.pages.notifications_page import NotificationsPage
+from app.ui.pages.plugin_store_page import PluginStorePage
 from app.ui.pages.transfers_page import TransfersPage
 from app.ui.pages.history_page import HistoryPage
 from app.ui.pages.keys_page import KeysPage
@@ -62,6 +63,7 @@ NAV = [
     ("media", "Media Studio", ""),
     ("automation", "Automation", ""),
     ("SYSTEM", None, None),
+    ("store", "Plugin Store", "package"),
     ("history", "History", "history"),
     ("settings", "Settings", "settings"),
     ("about", "About", "info"),
@@ -107,6 +109,8 @@ class MainWindow(QMainWindow):
         self.pages: dict[str, Page] = {}
         from app.plugins.manager import PluginManager
         self.plugins = PluginManager(ctx, parent=self)        # before _build: Settings → Plugins uses it
+        from app.services.plugin_store.store_service import PluginStoreService
+        self.store = PluginStoreService(ctx, self.plugins)     # sets the plugin start policy before plugins start
         self.plugin_pages: dict[str, Page] = {}
         self._build()
         self.toasts = ToastManager(self.centralWidget())
@@ -185,7 +189,7 @@ class MainWindow(QMainWindow):
         # Construction order matters: the dashboard reads other pages.
         for cls in (ServersPage, TerminalPage, SftpPage, TunnelsPage, SharePage, KeysPage, MonitoringPage, AIPage, HistoryPage,
                     DevicesPage, DeviceMonitorPage, TransfersPage, MediaPage, AutomationPage, NotificationsPage,
-                    SettingsPage, AboutPage, DashboardPage):
+                    PluginStorePage, SettingsPage, AboutPage, DashboardPage):
             page = cls(self)
             self.pages[page.key] = page
         for key, text, _ in NAV:
@@ -359,6 +363,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2000, self.ctx.apply_retention)
         QTimer.singleShot(800, self.pages["devices"].start)
         QTimer.singleShot(1500, self.plugins.start)
+        QTimer.singleShot(12000, self._store_auto_refresh)
         if not self.ctx.openssh.available:
             QTimer.singleShot(600, lambda: self.ctx.bus.toast.emit(
                 "OpenSSH Client not found. See Settings for installation guidance.", "error"))
@@ -543,8 +548,32 @@ class MainWindow(QMainWindow):
             a = m.addAction("No plugin menu items")
             a.setEnabled(False)
         m.addSeparator()
+        m.addAction(icons.icon("package", muted, 14), "Plugin Store…", lambda: self.navigate("store"))
         m.addAction(icons.icon("settings", muted, 14), "Manage plugins…", self._open_plugin_settings)
         m.exec(self.plugin_menu_btn.mapToGlobal(self.plugin_menu_btn.rect().topRight()))
+
+    def _store_auto_refresh(self) -> None:
+        """Background catalog refresh (when due): stops plugins the registry blocked, reports updates."""
+        store = self.store
+        if not store.needs_refresh():
+            return
+
+        def done(_result) -> None:
+            page = self.pages.get("store")
+            if page is not None:
+                page._show_result(_result)
+            for pid in store.blocked_running():
+                if self.plugins.state(pid)[0] in ("running", "starting"):
+                    self.plugins.stop_plugin(pid)
+                    self.ctx.bus.toast.emit(f"Plugin {pid} was stopped: the registry blocked it.", "error")
+            n = len(store.updates())
+            if n:
+                self.ctx.bus.toast.emit(f"{n} plugin update{'s' if n > 1 else ''} available in the Plugin Store.",
+                                        "info")
+
+        def failed(e: BaseException) -> None:
+            log.info("Plugin catalog refresh failed: %s", getattr(e, "user_message", e))
+        run_task(lambda cancel_event: store.refresh(False, cancel_event), on_done=done, on_error=failed, context=self)
 
     def _open_plugin_settings(self) -> None:
         self.navigate("settings")

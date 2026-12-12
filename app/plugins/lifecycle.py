@@ -87,8 +87,9 @@ class PluginLifecycleManager:
         mf.load_dir(staging)
         return m, staging
 
-    def commit(self, m: mf.Manifest, staging: Path) -> Path:
-        """Swap the staged folder in place of the installed one."""
+    def commit(self, m: mf.Manifest, staging: Path, keep_previous: bool = False) -> Path:
+        """Swap the staged folder in place of the installed one. With ``keep_previous`` the replaced version
+        is kept in ``previous/<id>`` (for rollback) instead of being deleted."""
         target = self.folder(m.id)
         backup = self.installed_dir / f".{m.id}.old"
         shutil.rmtree(backup, ignore_errors=True)
@@ -100,13 +101,60 @@ class PluginLifecycleManager:
             if backup.exists():
                 backup.rename(target)
             raise
+        if keep_previous and backup.exists():
+            prev = self.previous_folder(m.id)
+            shutil.rmtree(prev, ignore_errors=True)
+            prev.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                backup.rename(prev)
+            except OSError as e:
+                log.warning("Could not keep the previous version of %s: %s", m.id, e)
         shutil.rmtree(backup, ignore_errors=True)
         return target
 
     def discard(self, staging: Path) -> None:
         shutil.rmtree(staging, ignore_errors=True)
 
+    # -- previous version (rollback) ----------------------------------------------------------------------
+    def previous_folder(self, plugin_id: str) -> Path:
+        return self.root / "previous" / plugin_id
+
+    def previous_manifest(self, plugin_id: str) -> mf.Manifest | None:
+        prev = self.previous_folder(plugin_id)
+        if not prev.is_dir():
+            return None
+        try:
+            return mf.load_dir(prev)
+        except ValidationError as e:
+            log.warning("Previous version of %s is unusable: %s", plugin_id, e)
+            return None
+
+    def rollback(self, plugin_id: str) -> mf.Manifest:
+        """Swap the installed version with the kept previous one (the current one becomes "previous", so a
+        rollback can itself be undone). Raises ValidationError when there is nothing valid to roll back to."""
+        m = self.previous_manifest(plugin_id)
+        if m is None or m.id != plugin_id:
+            raise ValidationError("There is no previous version to roll back to.")
+        target, prev = self.folder(plugin_id), self.previous_folder(plugin_id)
+        swap = self.installed_dir / f".{plugin_id}.swap"
+        shutil.rmtree(swap, ignore_errors=True)
+        if target.exists():
+            target.rename(swap)
+        try:
+            prev.rename(target)
+        except OSError:
+            if swap.exists():
+                swap.rename(target)
+            raise
+        if swap.exists():
+            swap.rename(prev)
+        return m
+
+    def drop_previous(self, plugin_id: str) -> None:
+        shutil.rmtree(self.previous_folder(plugin_id), ignore_errors=True)
+
     def remove_files(self, plugin_id: str, keep_data: bool = False) -> None:
         shutil.rmtree(self.folder(plugin_id), ignore_errors=True)
+        self.drop_previous(plugin_id)
         if not keep_data:
             shutil.rmtree(self.data_dir(plugin_id), ignore_errors=True)

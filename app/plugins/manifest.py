@@ -51,7 +51,19 @@ PERMISSIONS: dict[str, str] = {
     "show_notifications": "Show notifications in Termora",
     "register_menu": "Add menu items, context-menu entries and commands",
     "register_sidebar": "Add a panel to the sidebar",
+    "access_filesystem": "Read or write the folders listed in the request (only those folders when Termora's OS "
+                         "sandbox is active)",
+    "register_settings": "Add a settings page to Settings → Plugins",
 }
+
+# Permissions that give a plugin access to data or actions outside Termora's own UI.
+SENSITIVE_PERMISSIONS = ("execute_command", "read_terminal_output", "read_terminal_screen", "send_terminal_input",
+                         "open_public_tunnel", "access_network", "access_filesystem", "access_sftp")
+
+# Folders a plugin may ask for with ``access_filesystem`` (``permission_details.access_filesystem.paths``).
+FS_ROOTS = ("$HOME", "$DOCUMENTS", "$DOWNLOADS", "$DESKTOP", "$PICTURES")
+FS_ACCESS = ("read", "read_write")
+MAX_FS_PATHS = 10
 
 HOOKS: dict[str, str | None] = {        # hook -> permission needed to receive it
     "on_server_connect": "read_servers",
@@ -82,7 +94,15 @@ class Manifest:
     permissions: list[str] = field(default_factory=list)
     hooks: list[str] = field(default_factory=list)
     contributes: dict = field(default_factory=dict)
+    permission_details: dict = field(default_factory=dict)
     raw: dict = field(default_factory=dict)
+
+    @property
+    def filesystem_paths(self) -> list[dict]:
+        return list((self.permission_details.get("access_filesystem") or {}).get("paths") or [])
+
+    def reason(self, permission: str) -> str:
+        return str((self.permission_details.get(permission) or {}).get("reason") or "")
 
     @property
     def version_tuple(self) -> tuple[int, int, int]:
@@ -211,6 +231,70 @@ def validate_contributions(c, permissions: list[str]) -> dict:
     return out
 
 
+def validate_permission_details(details, permissions: list[str]) -> dict:
+    """Validated ``permission_details``: a reason per permission, folders for ``access_filesystem`` and
+    host names for ``access_network``. Required for ``access_filesystem`` (the user must see which folders)."""
+    if details is None:
+        details = {}
+    if not isinstance(details, dict):
+        raise ValidationError("'permission_details' must be an object.")
+    out: dict = {}
+    for perm, d in details.items():
+        if perm not in permissions:
+            raise ValidationError(f"permission_details: '{perm}' is not a requested permission.")
+        if not isinstance(d, dict):
+            raise ValidationError(f"permission_details.{perm} must be an object.")
+        unknown = set(d) - {"reason", "paths", "hosts"}
+        if unknown:
+            raise ValidationError(f"permission_details.{perm}: unknown field(s) {', '.join(sorted(unknown))}.")
+        entry: dict = {"reason": _text(d, "reason", 300)}
+        if "paths" in d:
+            if perm != "access_filesystem":
+                raise ValidationError("'paths' is only allowed for access_filesystem.")
+            entry["paths"] = _fs_paths(d["paths"])
+        if "hosts" in d:
+            if perm != "access_network":
+                raise ValidationError("'hosts' is only allowed for access_network.")
+            hosts = d["hosts"]
+            if not isinstance(hosts, list) or len(hosts) > 20 or not all(
+                    isinstance(h, str) and _HOST.match(h) for h in hosts):
+                raise ValidationError("permission_details.access_network.hosts must be a list of host names.")
+            entry["hosts"] = list(dict.fromkeys(h.lower() for h in hosts))
+        out[perm] = entry
+    if "access_filesystem" in permissions and not (out.get("access_filesystem") or {}).get("paths"):
+        raise ValidationError("access_filesystem needs permission_details.access_filesystem.paths "
+                              "(the folders the plugin wants to use).")
+    return out
+
+
+_HOST = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$", re.IGNORECASE)
+
+
+def _fs_paths(paths) -> list[dict]:
+    if not isinstance(paths, list) or not paths or len(paths) > MAX_FS_PATHS:
+        raise ValidationError(f"access_filesystem.paths must list 1 to {MAX_FS_PATHS} folders.")
+    out = []
+    for item in paths:
+        if not isinstance(item, dict):
+            raise ValidationError("Each access_filesystem path must be an object with 'path' and 'access'.")
+        raw = item.get("path")
+        access = item.get("access", "read")
+        if access not in FS_ACCESS:
+            raise ValidationError(f"access_filesystem: access must be one of {', '.join(FS_ACCESS)}.")
+        if not isinstance(raw, str) or len(raw) > 200 or "\x00" in raw:
+            raise ValidationError("access_filesystem: invalid path.")
+        norm = raw.replace("\\", "/").rstrip("/")
+        root, _, rest = norm.partition("/")
+        parts = [x for x in rest.split("/") if x]
+        if root not in FS_ROOTS or any(x in (".", "..") or ":" in x for x in parts):
+            raise ValidationError(f"access_filesystem: '{raw}' must start with one of {', '.join(FS_ROOTS)} "
+                                  "and stay inside it.")
+        if root == "$HOME" and not parts:
+            raise ValidationError("access_filesystem: the whole home folder cannot be requested; name a subfolder.")
+        out.append({"path": "/".join([root, *parts]), "access": access})
+    return out
+
+
 def validate(data) -> Manifest:
     """Validate a parsed manifest. Raises :class:`ValidationError` with a readable message."""
     if not isinstance(data, dict):
@@ -248,7 +332,8 @@ def validate(data) -> Manifest:
     return Manifest(id=pid, name=_text(data, "name", 60, True), version=version, api_version=api,
                     entry=str(ep), description=_text(data, "description", 1000), author=_text(data, "author", 100),
                     homepage=homepage, permissions=list(dict.fromkeys(perms)), hooks=list(dict.fromkeys(hooks)),
-                    contributes=validate_contributions(data.get("contributes"), perms), raw=data)
+                    contributes=validate_contributions(data.get("contributes"), perms),
+                    permission_details=validate_permission_details(data.get("permission_details"), perms), raw=data)
 
 
 def parse(text: str | bytes) -> Manifest:

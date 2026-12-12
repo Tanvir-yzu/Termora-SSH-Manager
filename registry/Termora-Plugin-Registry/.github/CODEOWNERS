@@ -1,0 +1,7 @@
+# Changes to the catalog, rules, tools and workflows need a maintainer review.
+/catalog/          @Tanvir-yzu
+/schemas/          @Tanvir-yzu
+/policies/         @Tanvir-yzu
+/tools/            @Tanvir-yzu
+/.github/          @Tanvir-yzu
+/submissions/      @Tanvir-yzu

@@ -484,6 +484,17 @@ class SettingsRepository:
         "scrcpy_max_size": 0,
         "scrcpy_bitrate_mbps": 8,
         "scrcpy_max_fps": 0,
+        # Plugin Store (GitHub registry) and plugin isolation
+        "plugin_store_registry_url": "https://raw.githubusercontent.com/Tanvir-yzu/Termora-Plugin-Registry/main/"
+                                     "catalog/v1/index.json",
+        "plugin_store_auto_refresh": True,        # refresh the catalog when the store opens / every N hours
+        "plugin_store_refresh_hours": 12,
+        "plugin_store_timeout": 20,               # seconds per network request
+        "plugin_store_max_download_mb": 20,       # never above the plugin archive limit (20 MB)
+        "plugin_store_community_policy": "block",  # block | allow_reviewed | allow_all (when no OS sandbox)
+        "plugin_store_show_unreviewed": True,
+        "plugin_store_github_user": "",           # Developer Center → submission status
+        "plugin_sandbox_enabled": True,           # use bubblewrap on Linux when it works
     }
 
     def __init__(self, db: Database):

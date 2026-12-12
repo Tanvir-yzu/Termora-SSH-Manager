@@ -353,7 +353,9 @@ class ScreenToolbar(QFrame):
         self._cleaned = True
         self.timer.stop()
         self._queue.put(None)
-        if self._touches_original is not None and self.touches_on is not None:
+        # The original is captured in the worker *before* the setting is changed, so restore whenever it was
+        # captured — also when the screen closes before the toggle's GUI callback set ``touches_on``.
+        if self._touches_original is not None:
             original = self._touches_original
             ctl, serial = self.ctx.android.control, self.serial
             run_task(lambda: ctl._shell(serial, f"settings put system show_touches {original}"))

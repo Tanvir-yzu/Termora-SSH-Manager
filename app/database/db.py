@@ -365,10 +365,95 @@ MIGRATIONS: list[tuple[int, str]] = [
     );
     CREATE INDEX IF NOT EXISTS ix_plugin_logs ON plugin_logs(plugin_id, id);
     """),
+    # Plugin Store (GitHub registry). Additive only: the v10 plugin tables are untouched apart from a new
+    # nullable-default column. `plugins` stays the record of what is installed; `installed_plugins` adds the
+    # store provenance (registry, release, digest, previous version for rollback) for store installs.
+    (11, """
+    CREATE TABLE IF NOT EXISTS plugin_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        catalog_url TEXT NOT NULL UNIQUE,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        etag TEXT NOT NULL DEFAULT '',
+        catalog_generated_at TEXT NOT NULL DEFAULT '',
+        last_fetch_at TEXT,
+        last_success_at TEXT,
+        last_error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS plugin_catalog_cache (
+        source_id INTEGER NOT NULL REFERENCES plugin_sources(id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        verification TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT '',
+        data TEXT NOT NULL,
+        cached_at TEXT NOT NULL,
+        PRIMARY KEY (source_id, plugin_id)
+    );
+    CREATE INDEX IF NOT EXISTS ix_plugin_catalog_plugin ON plugin_catalog_cache(plugin_id);
+    CREATE INDEX IF NOT EXISTS ix_plugin_catalog_channel ON plugin_catalog_cache(channel, status);
+    CREATE TABLE IF NOT EXISTS installed_plugins (
+        plugin_id TEXT PRIMARY KEY REFERENCES plugins(id) ON DELETE CASCADE,
+        source_id INTEGER REFERENCES plugin_sources(id) ON DELETE SET NULL,
+        channel TEXT NOT NULL,
+        verification TEXT NOT NULL,
+        repository TEXT NOT NULL,
+        release_tag TEXT NOT NULL,
+        asset_name TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        files_digest TEXT NOT NULL DEFAULT '',
+        version TEXT NOT NULL,
+        previous_version TEXT NOT NULL DEFAULT '',
+        previous_sha256 TEXT NOT NULL DEFAULT '',
+        previous_release_tag TEXT NOT NULL DEFAULT '',
+        previous_files_digest TEXT NOT NULL DEFAULT '',
+        acknowledged_unsandboxed INTEGER NOT NULL DEFAULT 0,
+        installed_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_installed_plugins_source ON installed_plugins(source_id);
+    CREATE TABLE IF NOT EXISTS plugin_install_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plugin_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        from_version TEXT NOT NULL DEFAULT '',
+        to_version TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        sha256 TEXT NOT NULL DEFAULT '',
+        success INTEGER NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_plugin_install_history ON plugin_install_history(plugin_id, id);
+    CREATE TABLE IF NOT EXISTS plugin_runtime_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plugin_id TEXT NOT NULL,
+        event TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        sandbox TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_plugin_runtime_logs ON plugin_runtime_logs(plugin_id, id);
+    ALTER TABLE plugin_permissions ADD COLUMN scope TEXT NOT NULL DEFAULT '';
+    """),
 ]
 
 # Reverse migrations, where practical: version -> SQL that undoes it (see Database.downgrade).
 DOWNGRADES: dict[int, str] = {
+    11: """
+    ALTER TABLE plugin_permissions DROP COLUMN scope;
+    DROP TABLE IF EXISTS plugin_runtime_logs;
+    DROP TABLE IF EXISTS plugin_install_history;
+    DROP TABLE IF EXISTS installed_plugins;
+    DROP TABLE IF EXISTS plugin_catalog_cache;
+    DROP TABLE IF EXISTS plugin_sources;
+    """,
     10: """
     DROP TABLE IF EXISTS plugin_logs;
     DROP TABLE IF EXISTS plugin_settings;

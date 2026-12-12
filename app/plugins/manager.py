@@ -9,9 +9,11 @@ from PySide6.QtCore import QObject, Signal
 from app.core.errors import ValidationError
 from app.plugins import manifest as mf
 from app.plugins import rpc
+from app.plugins import sandbox as sb
 from app.plugins.api import PluginAPI
 from app.plugins.hooks import PluginHookDispatcher
 from app.plugins.lifecycle import PluginLifecycleManager
+from app.plugins.monitor import PluginCrashMonitor, PluginLogManager
 from app.plugins.registry import (
     InstalledPlugin,
     PluginLogger,
@@ -49,6 +51,10 @@ class PluginManager(QObject):
         self.api = PluginAPI(self)
         self.api.contributions_changed.connect(lambda _p: self.contributions_changed.emit())
         self.hooks = PluginHookDispatcher(self, ctx.bus)
+        self.monitor = PluginCrashMonitor(self, ctx.db, self)
+        self.logs = PluginLogManager(ctx.db, self.logger)
+        # Set by the Plugin Store: plugin id -> reason the plugin must not run (None = allowed).
+        self.start_policy = None
         self.registry_cache: dict[str, InstalledPlugin] = {}
         self.dynamic: dict[str, dict] = {}         # contributions added at runtime (validated)
         self.panel_specs: dict[tuple[str, str], dict] = {}
@@ -118,15 +124,21 @@ class PluginManager(QObject):
         return out
 
     # -- install / uninstall ------------------------------------------------------------------------------
-    def install_zip(self, archive: Path) -> InstalledPlugin:
+    def install_zip(self, archive: Path, source: str = "zip", keep_previous: bool = False,
+                    expected: mf.Manifest | None = None) -> InstalledPlugin:
+        """Install a plugin ZIP. ``expected``: the manifest a verifier already checked; the extracted copy
+        must be identical, otherwise nothing is installed."""
         m, staging = self.lifecycle.stage_zip(Path(archive))
-        return self._install(m, staging, "zip")
+        if expected is not None and m.raw != expected.raw:
+            self.lifecycle.discard(staging)
+            raise ValidationError("The extracted plugin differs from the verified package.")
+        return self._install(m, staging, source, keep_previous=keep_previous)
 
     def install_bundled(self, folder: Path) -> InstalledPlugin:
         m, staging = self.lifecycle.stage_dir(Path(folder))
         return self._install(m, staging, "bundled")
 
-    def _install(self, m: mf.Manifest, staging: Path, source: str) -> InstalledPlugin:
+    def _install(self, m: mf.Manifest, staging: Path, source: str, keep_previous: bool = False) -> InstalledPlugin:
         old = self.registry_cache.get(m.id)
         if old and m.version_tuple < old.manifest.version_tuple:
             self.lifecycle.discard(staging)
@@ -134,9 +146,19 @@ class PluginManager(QObject):
         was_running = self.state(m.id)[0] == RUNNING
         if was_running:
             self.stop_sync(m.id)
-        path = self.lifecycle.commit(m, staging)
-        self.registry.upsert(m, str(path), source)
-        self.permissions.sync_requested(m)
+        path = self.lifecycle.commit(m, staging, keep_previous=keep_previous and old is not None)
+        try:
+            with self.ctx.db.transaction():
+                self.registry.upsert(m, str(path), source)
+                self.permissions.sync_requested(m)
+        except Exception:
+            # Database failed after the files were swapped: put the old files back (or remove the new ones).
+            if old is not None and keep_previous and self.lifecycle.previous_manifest(m.id) is not None:
+                self.lifecycle.rollback(m.id)
+                self.lifecycle.drop_previous(m.id)
+            elif old is None:
+                self.lifecycle.remove_files(m.id, keep_data=True)
+            raise
         self.logger.write(m.id, "info", f"Installed {m.name} {m.version} ({source})")
         self.ctx.log_activity("plugin", f"Installed plugin {m.name} {m.version}")
         self.refresh()
@@ -144,6 +166,54 @@ class PluginManager(QObject):
         if was_running and self.registry_cache[m.id].enabled:
             self.start_plugin(m.id)
         return self.registry_cache[m.id]
+
+    def rollback(self, plugin_id: str) -> InstalledPlugin:
+        """Swap back to the version kept by the last update (files, manifest, requested permissions).
+        Grants the user already gave stay; permissions the older version does not request are dropped."""
+        p = self.registry_cache.get(plugin_id)
+        if p is None:
+            raise ValidationError("The plugin is not installed.")
+        was_running = self.state(plugin_id)[0] == RUNNING
+        self.stop_sync(plugin_id)
+        m = self.lifecycle.rollback(plugin_id)
+        try:
+            with self.ctx.db.transaction():
+                self.registry.upsert(m, str(self.lifecycle.folder(plugin_id)), p.source)
+                self.permissions.sync_requested(m)
+        except Exception:
+            self.lifecycle.rollback(plugin_id)            # swap the files back
+            raise
+        self.logger.write(plugin_id, "info", f"Rolled back from {p.version} to {m.version}")
+        self.ctx.log_activity("plugin", f"Rolled back plugin {m.name} to {m.version}")
+        self.refresh()
+        self.plugins_changed.emit()
+        if was_running and self.registry_cache[plugin_id].enabled:
+            self.start_plugin(plugin_id)
+        return self.registry_cache[plugin_id]
+
+    def blocked_reason(self, plugin_id: str) -> str | None:
+        policy = self.start_policy
+        if policy is None:
+            return None
+        try:
+            return policy(plugin_id)
+        except Exception as e:  # noqa: BLE001 - a broken policy must fail closed
+            log.warning("Plugin start policy failed for %s: %s", plugin_id, e)
+            return "The plugin security policy could not be evaluated."
+
+    def sandbox_plan(self, plugin_id: str) -> sb.SandboxPlan:
+        p = self.registry_cache.get(plugin_id)
+        enabled = bool(self.ctx.settings.get("plugin_sandbox_enabled", True))
+        fs = p.manifest.filesystem_paths if p else []
+        return sb.make_plan(sb.detect(), enabled=enabled, granted=self.granted(plugin_id), fs_requests=fs)
+
+    def settings_page_allowed(self, plugin_id: str) -> bool:
+        """Plugins that request ``register_settings`` show their settings page only once it is granted.
+        Older plugins that do not request it keep their page (plugin API 1 compatibility)."""
+        p = self.registry_cache.get(plugin_id)
+        if p is None:
+            return False
+        return "register_settings" not in p.manifest.permissions or "register_settings" in self.granted(plugin_id)
 
     def uninstall(self, plugin_id: str, keep_data: bool = False) -> None:
         p = self.registry_cache.get(plugin_id)
@@ -207,10 +277,20 @@ class PluginManager(QObject):
         p = self.registry_cache.get(plugin_id)
         if p is None:
             return
+        reason = self.blocked_reason(plugin_id)
+        if reason:
+            self.registry.set_error(plugin_id, reason)
+            self.logger.write(plugin_id, "warning", f"Not started: {reason}")
+            self.monitor.record(plugin_id, "blocked", reason)
+            self.state_changed.emit(plugin_id, FAILED, reason)
+            if on_done:
+                on_done(False)
+            return
         rt = self._runtime(p)
         granted = sorted(self.granted(plugin_id))
         settings = self.settings(plugin_id)
         network = "access_network" in granted
+        plan = self.sandbox_plan(plugin_id)
 
         def failed(e: BaseException) -> None:
             if self._closed:
@@ -225,13 +305,18 @@ class PluginManager(QObject):
             if self._closed:
                 return
             self.registry.set_error(plugin_id, "")
-            self.logger.write(plugin_id, "info", "Started" + (" (OS restrictions applied)"
-                                                              if rt.process and rt.process.restricted else ""))
+            if rt.process and rt.process.sandboxed:
+                note = " (bubblewrap sandbox)"
+            elif rt.process and rt.process.restricted:
+                note = " (OS resource limits, no sandbox)"
+            else:
+                note = ""
+            self.logger.write(plugin_id, "info", "Started" + note)
             self.contributions_changed.emit()
             if on_done:
                 on_done(True)
 
-        run_task(rt.start, granted, settings, network, on_done=done, on_error=failed, context=self)
+        run_task(rt.start, granted, settings, network, plan, on_done=done, on_error=failed, context=self)
 
     def stop_sync(self, plugin_id: str) -> None:
         rt = self.runtimes.get(plugin_id)

@@ -41,7 +41,7 @@ def test_main_window_builds_all_pages(qtbot, ctx):
     qtbot.addWidget(w)
     assert set(w.pages) == {"dashboard", "servers", "terminal", "sftp", "tunnels", "share", "keys", "monitoring", "ai", "history",
                             "devices", "devmonitor", "transfers", "media", "automation", "notifications",
-                            "settings", "about"}
+                            "store", "settings", "about"}
     for key in w.pages:
         w.navigate(key)
         assert w.stack.currentWidget() is w.pages[key]

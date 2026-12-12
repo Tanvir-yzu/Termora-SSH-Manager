@@ -12,7 +12,7 @@ on several servers. This guide covers using plugins, the security model, and wri
 | Tab / button | |
 |---|---|
 | **Installed** | every installed plugin: state (running, stopped, crashed, failed, disabled), details, version, permissions, its settings page, the plugin log, Enable/Disable, Restart, Uninstall |
-| **Discover** | plugins shipped with Termora (install / update). There is no online store. |
+| **Discover** | plugins shipped with Termora (install / update). Online plugins: sidebar → **Plugin Store** (see [PLUGIN_STORE.md](PLUGIN_STORE.md)) |
 | **Install from ZIP…** | install a plugin you downloaded (a `.zip` with `termora-plugin.json`) |
 | **Open plugins folder** | `%LOCALAPPDATA%\Termora\plugins` (Linux: `~/.local/share/termora/plugins`) |
 
@@ -72,6 +72,13 @@ secrets to plugins and checks every action they request through it. **Only insta
 | `show_notifications` | show notifications in Termora |
 | `register_menu` | menu items, context-menu entries, commands |
 | `register_sidebar` | sidebar panels |
+| `access_filesystem` | the folders listed in `permission_details.access_filesystem.paths` (`$HOME/<sub>`, `$DOCUMENTS`, `$DOWNLOADS`, `$DESKTOP`, `$PICTURES`; `read` or `read_write`). Enforced by the Linux bubblewrap sandbox; shown but not enforced on Windows |
+| `register_settings` | a settings page. Plugins that request it show their page only once it is granted; older plugins without it keep their page |
+
+Optional `permission_details` in the manifest give a `reason` per permission (shown in the permission review;
+required by the registry for sensitive permissions), `paths` for `access_filesystem` and `hosts` for
+`access_network`. See [PLUGIN_DEVELOPER_GUIDE.md](PLUGIN_DEVELOPER_GUIDE.md) and
+[PLUGIN_SECURITY.md](PLUGIN_SECURITY.md) (OS sandbox: bubblewrap on Linux; Windows has a Job Object only).
 
 ---
 
@@ -243,6 +250,7 @@ Hook sources (EventBus): `server_connected` / `server_disconnected` (terminal SS
 `terminal_opened`, `command_run` (terminal Enter), `server_selected` (Server Manager).
 
 Database (migration v10, reversible): `plugins`, `plugin_permissions`, `plugin_settings`, `plugin_logs`.
+Plugin Store (migration v11): see [PLUGIN_SYSTEM.md](PLUGIN_SYSTEM.md).
 
 Tests: `tests/plugins/` (real plugin processes; SSH execution stubbed). The packaged build runs
 `Termora --self-test-plugins` (bundled Broadcast plugin through the frozen host).

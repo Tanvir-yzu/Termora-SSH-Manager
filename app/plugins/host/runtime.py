@@ -33,12 +33,14 @@ class _ImportBlocker(importlib.abc.MetaPathFinder):
             raise ImportError(f"Plugins may not import '{fullname}'. Use the termora_plugin API instead.")
 
 
-def _install_network_guard(allowed_port: int) -> None:
+def _install_network_guard(allowed_port: int, allowed_socket: str = "") -> None:
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex
 
     def allowed(address) -> bool:
-        return isinstance(address, tuple) and address[:2] in (("127.0.0.1", allowed_port),)
+        if allowed_socket and address == allowed_socket:
+            return True
+        return isinstance(address, tuple) and allowed_port > 0 and address[:2] in (("127.0.0.1", allowed_port),)
 
     def connect(self, address):
         if not allowed(address):
@@ -60,7 +62,8 @@ class Host:
         self.folder = os.environ["TERMORA_PLUGIN_DIR"]
         self.entry = os.environ["TERMORA_PLUGIN_ENTRY"]
         self.data_dir = os.environ.get("TERMORA_PLUGIN_DATA", "")
-        self.port = int(os.environ["TERMORA_PLUGIN_PORT"])
+        self.port = int(os.environ.get("TERMORA_PLUGIN_PORT") or 0)
+        self.socket_path = os.environ.get("TERMORA_PLUGIN_SOCKET", "")     # set inside the bubblewrap sandbox
         self.token = os.environ.pop("TERMORA_PLUGIN_TOKEN")       # not visible to the plugin's os.environ
         self.network = os.environ.get("TERMORA_PLUGIN_NETWORK") == "1"
         self.ctx = None
@@ -70,7 +73,12 @@ class Host:
 
     # -- startup ------------------------------------------------------------------------------------------
     def connect(self) -> None:
-        sock = socket.create_connection(("127.0.0.1", self.port), timeout=rpc.AUTH_TIMEOUT)
+        if self.socket_path:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)       # type: ignore[attr-defined]
+            sock.settimeout(rpc.AUTH_TIMEOUT)
+            sock.connect(self.socket_path)
+        else:
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=rpc.AUTH_TIMEOUT)
         sock.settimeout(None)
         rpc.send_frame(sock, {"jsonrpc": "2.0", "id": 0, "method": "auth",
                               "params": {"token": self.token, "plugin": self.plugin_id}})
@@ -86,7 +94,7 @@ class Host:
         from app.plugins.host import sdk
         sys.meta_path.insert(0, _ImportBlocker())
         if not self.network:
-            _install_network_guard(self.port)
+            _install_network_guard(self.port, self.socket_path)
         sys.modules["termora_plugin"] = sdk
         self.ctx = sdk.PluginContext(self.peer, self.plugin_id, self.data_dir)
         self.ctx.permissions = set(granted)

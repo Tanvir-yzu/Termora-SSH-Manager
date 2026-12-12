@@ -132,16 +132,35 @@ def _linux_preexec() -> None:   # pragma: no cover - runs in the forked child on
     libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
 
 
+def _linux_preexec_sandboxed() -> None:   # pragma: no cover - runs in the forked child on Linux
+    """For a bubblewrap launch: bwrap sets no_new_privs for the sandboxed process itself (and a setuid bwrap
+    would refuse to start with it already set); the rlimits and parent-death signal stay."""
+    import ctypes
+    import resource
+    import signal
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (2 * MEMORY_LIMIT, 2 * MEMORY_LIMIT))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ValueError, OSError):
+        pass
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL, 0, 0, 0)
+
+
 # ------------------------------------------------------------------------------------------------ process
 class PluginProcess:
     def __init__(self, plugin_id: str, folder: Path, entry: str, data_dir: Path, port: int, token: str,
-                 network_allowed: bool, on_output: Callable[[str, str], None]):
+                 network_allowed: bool, on_output: Callable[[str, str], None], sandbox=None):
         self.plugin_id = plugin_id
         self.proc: subprocess.Popen | None = None
         self.job = None
         self.restricted = False
+        self.sandbox = sandbox                    # app.plugins.sandbox.SandboxPlan or None
         self._on_output = on_output
         self._args = (folder, entry, data_dir, port, token, network_allowed)
+
+    @property
+    def sandboxed(self) -> bool:
+        return bool(self.sandbox is not None and self.sandbox.active)
 
     def start(self) -> None:
         folder, entry, data_dir, port, token, network = self._args
@@ -152,13 +171,18 @@ class PluginProcess:
             "TERMORA_PLUGIN_PORT": str(port), "TERMORA_PLUGIN_TOKEN": token,
             "TERMORA_PLUGIN_NETWORK": "1" if network else "0",
         })
+        cmd = host_command()
+        if self.sandboxed:
+            env["TERMORA_PLUGIN_SOCKET"] = self.sandbox.socket_path_child
+            env["TERMORA_PLUGIN_SANDBOX"] = "bubblewrap"
+            cmd = self.sandbox.wrap(cmd, Path(folder), Path(data_dir))
         kwargs: dict = {}
         if IS_WINDOWS:
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | 0x00000200  # NEW_PROCESS_GROUP
         else:
-            kwargs["preexec_fn"] = _linux_preexec
+            kwargs["preexec_fn"] = _linux_preexec_sandboxed if self.sandboxed else _linux_preexec
             kwargs["start_new_session"] = True
-        self.proc = subprocess.Popen(host_command(), cwd=str(data_dir), env=env, stdin=subprocess.DEVNULL,
+        self.proc = subprocess.Popen(cmd, cwd=str(data_dir), env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                      errors="replace", **kwargs)
         if IS_WINDOWS:

@@ -94,6 +94,11 @@ QToolTip {{ background: {p.surface2}; color: {p.text}; border: 1px solid {p.bord
 QLabel[role="muted"] {{ color: {p.muted}; }}
 QLabel[role="subtle"] {{ color: {p.subtle}; font-size: 9pt; }}
 QLabel[role="h2"] {{ font-size: 11.5pt; font-weight: 650; }}
+QLabel[role="h1"] {{ font-size: 16pt; font-weight: 700; }}
+QLabel[role="h3"] {{ font-size: 10pt; font-weight: 650; color: {p.text}; }}
+#StoreBanner {{ background: {_soft(p.accent, 0.08)}; border: 1px solid {_soft(p.accent, 0.30)}; border-radius: 12px; }}
+#StoreBanner[level="warning"] {{ background: {_soft(p.warning, 0.10)}; border-color: {_soft(p.warning, 0.35)}; }}
+#StoreBanner[level="danger"] {{ background: {p.danger_soft}; border-color: {_soft(p.danger, 0.35)}; }}
 QLabel[role="mono"] {{ font-family: "Cascadia Mono", Consolas, monospace; }}
 QLabel[role="badge"] {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 9px; padding: 2px 9px; color: {p.muted}; font-size: 8.5pt; }}
 QLabel[role="badge-success"] {{ background: {success_soft}; border-radius: 9px; padding: 2px 9px; color: {p.success}; font-size: 8.5pt; font-weight: 600; }}

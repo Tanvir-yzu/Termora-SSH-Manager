@@ -38,8 +38,7 @@ from app.ui.components.widgets import (
     label,
 )
 
-SENSITIVE = ("execute_command", "read_terminal_output", "read_terminal_screen", "send_terminal_input",
-             "open_public_tunnel", "access_network")
+SENSITIVE = mf.SENSITIVE_PERMISSIONS
 STATE_ROLE = {"running": "badge-success", "starting": "badge-accent", "stopping": "badge-accent",
               "stopped": "badge", "crashed": "badge-warning", "failed": "badge-danger"}
 SECURITY_NOTE = ("Each plugin runs in its own process and can only reach Termora through the permissions you grant. "
@@ -179,6 +178,8 @@ class PluginsSettingsPanel(QWidget):
         facts = [f"Plugin API {m.api_version}", f"Installed {p.installed_at.replace('T', ' ')}",
                  f"Updated {p.updated_at.replace('T', ' ')}", f"Source: {p.source}"]
         cv.addWidget(label(" · ".join(facts), "subtle", wrap=True))
+        from app.plugins import sandbox as sb
+        cv.addWidget(label("Isolation: " + sb.detect().summary, "subtle", wrap=True))
         if m.homepage:
             link = label(f"<a href='{m.homepage}'>{m.homepage}</a>", "subtle")
             link.setOpenExternalLinks(True)
@@ -196,7 +197,7 @@ class PluginsSettingsPanel(QWidget):
         self.dv.addWidget(card)
         self.dv.addWidget(self._permissions_box(p))
         page = m.contributes.get("settings_page")
-        if page and page.get("fields"):
+        if page and page.get("fields") and self.pm.settings_page_allowed(pid):
             self.dv.addWidget(self._settings_box(p, page))
         self.dv.addWidget(self._contrib_box(p))
         self.dv.addWidget(self._logs_box(p))
@@ -246,7 +247,13 @@ class PluginsSettingsPanel(QWidget):
                 c.setToolTip("Sensitive permission")
             self.perm_checks[perm] = c
             rv.addWidget(c)
-            desc = label(mf.PERMISSIONS[perm], "subtle", wrap=True)
+            text = mf.PERMISSIONS[perm]
+            if m_reason := p.manifest.reason(perm):
+                text += f"\nWhy: {m_reason}"
+            if perm == "access_filesystem":
+                from app.plugins import sandbox as sb
+                text += "\nFolders: " + "; ".join(sb.describe_paths(p.manifest.filesystem_paths))
+            desc = label(text, "subtle", wrap=True)
             desc.setIndent(24)
             rv.addWidget(desc)
             v.addWidget(row)
@@ -407,7 +414,7 @@ class PluginsSettingsPanel(QWidget):
         bv = QVBoxLayout(body)
         bv.setContentsMargins(0, 10, 4, 0)
         bv.addWidget(label("Plugins shipped with Termora. Other plugins are installed from a ZIP file "
-                           "(“Install from ZIP…”). Termora has no online plugin store.", "subtle", wrap=True))
+                           "(“Install from ZIP…”). More plugins: sidebar → Plugin Store.", "subtle", wrap=True))
         self.discover_box = QVBoxLayout()
         bv.addLayout(self.discover_box)
         bv.addStretch(1)

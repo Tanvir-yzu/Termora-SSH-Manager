@@ -60,27 +60,43 @@ class PluginRuntime(QObject):
         return self.state == RUNNING and self.peer is not None and not self.peer.closed
 
     # -- start (blocking: call from a worker thread) ------------------------------------------------------
-    def start(self, granted: list[str], settings: dict, network: bool) -> dict:
+    def start(self, granted: list[str], settings: dict, network: bool, sandbox=None) -> dict:
+        """``sandbox``: an ``app.plugins.sandbox.SandboxPlan``. When it is active (bubblewrap) the plugin has its
+        own network namespace and cannot reach 127.0.0.1, so the channel is a UNIX socket in a private (0700)
+        folder that is bind-mounted into the sandbox; the token handshake is the same."""
         with self._lock:
             if self.state in (STARTING, RUNNING):
                 return self.declared
             self._stopping = False
             self._set(STARTING)
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        unix = bool(sandbox is not None and sandbox.active)
+        if unix:
+            sandbox.prepare()
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)    # type: ignore[attr-defined]
+        else:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            listener.bind(("127.0.0.1", 0))
+            if unix:
+                listener.bind(sandbox.socket_path_host)
+            else:
+                listener.bind(("127.0.0.1", 0))
             listener.listen(1)
             listener.settimeout(rpc.AUTH_TIMEOUT)
             token = secrets.token_hex(32)
             self.process = PluginProcess(self.plugin_id, self.folder, self.entry, self.data_dir,
-                                         listener.getsockname()[1], token, network, self._output)
+                                         0 if unix else listener.getsockname()[1], token, network, self._output,
+                                         sandbox=sandbox)
             self.process.start()
-            sock = self._accept(listener, token)
+            sock = self._accept(listener, token, unix)
         except Exception as e:
             listener.close()
+            if sandbox is not None:
+                sandbox.cleanup()
             self._fail_start(f"Could not start: {e}")
             raise
         listener.close()                          # exactly one connection per launch
+        if sandbox is not None:
+            sandbox.cleanup()                     # the socket file is not needed once connected
         self.peer = rpc.Peer(sock, self._request_in, self._notification_in, self._closed, name=self.plugin_id)
         self.peer.start()
         threading.Thread(target=self._watch, args=(self.process,), daemon=True,
@@ -91,10 +107,11 @@ class PluginRuntime(QObject):
         except rpc.RpcError as e:
             self._fail_start(f"Activation failed: {e.message}")
             raise
-        self._set(RUNNING, "restricted" if self.process.restricted else "")
+        self._set(RUNNING, "sandboxed" if self.process.sandboxed else
+                  ("restricted" if self.process.restricted else ""))
         return self.declared
 
-    def _accept(self, listener: socket.socket, token: str) -> socket.socket:
+    def _accept(self, listener: socket.socket, token: str, unix: bool = False) -> socket.socket:
         deadline = time.monotonic() + rpc.AUTH_TIMEOUT
         while True:
             remaining = deadline - time.monotonic()
@@ -107,7 +124,7 @@ class PluginRuntime(QObject):
                 hello = rpc.recv_frame(sock)
                 params = hello.get("params") or {}
                 ok = (hello.get("method") == "auth" and rpc.check_token(token, params.get("token"))
-                      and params.get("plugin") == self.plugin_id and addr[0] == "127.0.0.1")
+                      and params.get("plugin") == self.plugin_id and (unix or addr[0] == "127.0.0.1"))
             except (rpc.ConnectionClosed, OSError, ValueError):
                 ok = False
             if not ok:

@@ -68,7 +68,7 @@ Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phon
 | 🕘 | **History** | Connection history and audit log with filters and CSV export |
 | 🤖 | **Remote Devices (Android)** | USB and Wi-Fi (Wireless debugging) devices via ADB: dashboard with search, groups, tags and favourites, live **screen control** (scrcpy), dual-pane **file manager** with transfer queue, **APK manager**, Android shell tabs, logcat, device monitor, screenshots and **screen recording**, notifications |
 | ⚙️ | **Automation Center** | Reusable multi-device tasks (device info, screenshots, logcat export, APK install, file copy, shell commands) — run only on click, with confirmation and history |
-| 🧩 | **Plugins** | Extend Termora with plugins that run in their own process, talk to Termora over authenticated JSON-RPC and only get the permissions you grant (never passwords or keys). Ships with **Broadcast Command**: one command on many servers, separate outputs, approval and cancel |
+| 🧩 | **Plugins** | Extend Termora with plugins that run in their own process, talk to Termora over authenticated JSON-RPC and only get the permissions you grant (never passwords or keys). Ships with **Broadcast Command**: one command on many servers, separate outputs, approval and cancel. The **Plugin Store** installs more from the GitHub plugin registry (SHA-256 verified, permission review, updates and rollback) |
 
 ## 📸 Screenshots
 
@@ -210,6 +210,12 @@ non-destructive hardware checks run with `set TERMORA_REAL_DEVICE=<serial>` and
 | [REMOTE_DEVICES_README.md](docs/remote_devices/REMOTE_DEVICES_README.md) | Android devices: USB, Wi-Fi, screen, files, apps, media |
 | [AUTOMATION_GUIDE.md](docs/remote_devices/AUTOMATION_GUIDE.md) | Automation Center tasks and steps |
 | [PLUGINS.md](docs/PLUGINS.md) | Using plugins, the security model, writing your own |
+| [PLUGIN_STORE.md](docs/PLUGIN_STORE.md) | The Plugin Store: browse, install, update, roll back, permissions |
+| [PLUGIN_SECURITY.md](docs/PLUGIN_SECURITY.md) | What protects you from plugins (and what does not), sandbox status per OS |
+| [PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md) | Plugin Store architecture, install workflow, database |
+| [PLUGIN_DEVELOPER_GUIDE.md](docs/PLUGIN_DEVELOPER_GUIDE.md) | Writing a plugin for the store |
+| [PLUGIN_PUBLISHING_GUIDE.md](docs/PLUGIN_PUBLISHING_GUIDE.md) | Publishing Official and community plugins |
+| [PLUGIN_REGISTRY_SETUP.md](docs/PLUGIN_REGISTRY_SETUP.md) | Creating the GitHub plugin registry repository |
 | [Remote Devices installation](docs/remote_devices/INSTALLATION.md) · [architecture](docs/remote_devices/ARCHITECTURE.md) · [troubleshooting](docs/remote_devices/TROUBLESHOOTING.md) | ADB / scrcpy setup, design, fixes |
 | [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Status and known limitations |
 
