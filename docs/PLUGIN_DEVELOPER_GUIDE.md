@@ -61,7 +61,7 @@ my-plugin/
 | `read_terminal_output` | ✓ | terminal hooks |
 | `read_terminal_screen` | ✓ | watch shared terminals |
 | `send_terminal_input` | ✓ | type into approved terminals |
-| `open_public_tunnel` | ✓ | expose a local port through the user's tunnel program |
+| `open_public_tunnel` | ✓ | expose a local port (in the Linux sandbox: the Unix socket at `ctx.tunnel.socket_path()`, no network) through the user's tunnel program |
 | `access_sftp` | ✓ | list remote folders |
 | `access_network` | ✓ | open connections (list hosts in `permission_details.access_network.hosts`) |
 | `access_filesystem` | ✓ | **requires** `permission_details.access_filesystem.paths` |

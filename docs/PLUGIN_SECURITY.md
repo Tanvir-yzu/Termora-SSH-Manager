@@ -37,9 +37,20 @@ starts inside bubblewrap:
   the plugin folder (read-only), its own data folder (read-write), a private `/tmp`, and only the folders you
   granted through `access_filesystem`. Your home folder, `~/.ssh`, Termora's database and the credential store
   are not mounted.
-* **network**: a new network namespace without interfaces, unless `access_network` (or `open_public_tunnel`)
-  is granted. Termora reaches the plugin through a UNIX socket in a private (0700) folder that is mounted into
-  the sandbox, with the same token check.
+* **network**: a new network namespace without interfaces, unless `access_network` is granted. Termora reaches
+  the plugin through a UNIX socket in a private (0700) folder that is mounted into the sandbox, with the same
+  token check.
+* **internet tunnels**: `open_public_tunnel` alone gives **no** network. The plugin serves on a Unix socket in a
+  second private (0700) folder mounted at `/run/termora-tunnel` (`ctx.tunnel.socket_path()`); Termora listens
+  on a random `127.0.0.1` port, points the tunnel program at it and forwards each connection to that socket
+  (`app/plugins/tunnel_forwarder.py`). Before every connection Termora checks that the socket is a plain socket
+  (not a link to another program's socket) and, with `SO_PEERCRED`, that the plugin's own process serves it.
+  So the plugin can only put online what it serves itself, never a proxy to another local service. The
+  forwarder stops with the tunnel, when the permission is taken back and when the plugin exits.
+  With `access_network` too, or without bubblewrap (Windows, Linux without bubblewrap), Termora can only check
+  that the port belongs to the plugin's process; a plugin could still forward other services through it, so the
+  confirm dialog says: "This plugin also has network access, so Termora cannot fully check what it puts online.
+  Only allow this for plugins you trust."
 * **processes**: separate PID/IPC/UTS namespaces, `--die-with-parent`, `--new-session`, no capabilities,
   `no_new_privs`, 1 GB address-space limit.
 

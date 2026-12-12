@@ -22,6 +22,7 @@ is checked against the permissions the user granted (``PermissionDenied`` otherw
 """
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -265,14 +266,29 @@ class _Tunnel:
         """Installed tunnel programs: [{key, name, note}] (empty when none is installed)."""
         return list(self._ctx._request("tunnel.providers", {}))
 
-    def start(self, port: int, provider: str = "", minutes: int = 60, reason: str = "",
+    def socket_path(self) -> str:
+        """Where to serve when sharing from the Linux sandbox without ``access_network`` ("" otherwise).
+
+        In that case the plugin has no network, so Termora cannot reach a TCP port it opens. Listen with an
+        ``AF_UNIX`` stream socket on this path instead and call ``start()`` without a port; Termora forwards the
+        internet traffic to it. When this returns "", listen on 127.0.0.1 and pass the port to ``start()``."""
+        return os.environ.get("TERMORA_TUNNEL_SOCKET", "")
+
+    def start(self, port: int | None = None, provider: str = "", minutes: int = 60, reason: str = "",
               on_state: Callable[[str, str, str], None] | None = None) -> dict:
         """Ask the user, then start. Blocks until the user decides (UserDenied on no). ``on_state(state, url,
-        message)`` then runs for "starting", "running" (url = the public https link), "failed" and "stopped"."""
+        message)`` then runs for "starting", "running" (url = the public https link), "failed" and "stopped".
+
+        ``port``: the 127.0.0.1 port the plugin listens on, or None to share the Unix socket at
+        ``socket_path()`` (Linux sandbox without access_network)."""
         with self._ctx._lock:
             self._ctx._tunnel_handler = on_state
-        return self._ctx._request("tunnel.start", {"port": int(port), "provider": provider, "minutes": int(minutes),
-                                                   "reason": reason}, timeout=600)
+        params = {"provider": provider, "minutes": int(minutes), "reason": reason}
+        if port is None:
+            params["socket"] = True
+        else:
+            params["port"] = int(port)
+        return self._ctx._request("tunnel.start", params, timeout=600)
 
     def stop(self) -> bool:
         return bool(self._ctx._request("tunnel.stop", {}))
