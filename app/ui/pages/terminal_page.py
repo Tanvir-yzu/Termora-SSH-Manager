@@ -10,33 +10,41 @@ import logging
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QTabBar,
-    QVBoxLayout,
     QHBoxLayout,
-    QPushButton,
     QLabel,
     QMenu,
+    QPushButton,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QTabWidget,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
+from app.terminal.paste_guard import has_controls
 from app.terminal.profiles import (
     LOCAL_TITLES,
     TerminalProfile,
     available_local_profiles,
 )
-from app.terminal.paste_guard import has_controls
 from app.terminal.session_manager import TerminalSessionManager
 from app.ui.components import icons
 from app.ui.components.ai_assistant import AIAssistant
 from app.ui.components.snippets import SnippetPanel
+from app.ui.components.terminal_pane import PaneArea, TerminalSession
 from app.ui.components.terminal_tabs import TerminalTabBar, session_icon
 from app.ui.components.theme_picker import ThemePicker
-from app.ui.components.terminal_pane import PaneArea, TerminalSession
-from app.ui.components.widgets import SearchEdit, StatusDot, button, confirm, fmt_pct, label, tool_button
+from app.ui.components.widgets import (
+    SearchEdit,
+    StatusDot,
+    button,
+    confirm,
+    fmt_pct,
+    label,
+    tool_button,
+)
 from app.ui.pages.base import Page
 from app.ui.themes import theme
 
