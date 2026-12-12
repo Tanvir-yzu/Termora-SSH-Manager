@@ -55,6 +55,18 @@ def is_portable() -> bool:
     return (app_base_dir() / "portable.flag").exists()
 
 
+def _private_dir(path: Path) -> Path:
+    """Create ``path`` readable only by the current user (0700) on Linux/macOS, and tighten an existing one.
+    (On Windows the per-user profile folders already carry user-only ACLs.)"""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not IS_WINDOWS:
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+    return path
+
+
 def data_dir() -> Path:
     override = os.environ.get("OSM_DATA_DIR")
     if override:
@@ -67,8 +79,7 @@ def data_dir() -> Path:
     else:
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         path = _migrate_legacy_dir(Path(base) / LEGACY_APP_ID, Path(base) / APP_ID)
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return _private_dir(path)
 
 
 def _migrate_legacy_dir(old: Path, new: Path) -> Path:
@@ -109,22 +120,16 @@ def database_path() -> Path:
 
 
 def log_dir() -> Path:
-    p = data_dir() / "logs"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _private_dir(data_dir() / "logs")
 
 
 def backup_dir() -> Path:
-    p = data_dir() / "backups"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _private_dir(data_dir() / "backups")
 
 
 def runtime_dir() -> Path:
     """Holds generated helper files (askpass wrapper, temp batch files)."""
-    p = data_dir() / "runtime"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _private_dir(data_dir() / "runtime")
 
 
 def default_ssh_dir() -> Path:

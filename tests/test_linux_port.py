@@ -155,3 +155,20 @@ def test_sampler_reports_real_numbers():
     assert s.mem_total > 0 and 0 <= s.mem_used <= s.mem_total
     assert s.cpu is not None and 0 <= s.cpu <= 100
     assert s.uptime > 0 and s.disk_total > 0
+
+
+def test_data_folders_are_private_on_posix(tmp_path, monkeypatch):
+    """L7: data, logs, backups and runtime folders are 0700 (and existing ones are tightened)."""
+    import os
+    import stat
+    import sys
+
+    import config
+    if sys.platform == "win32":
+        pytest.skip("POSIX permissions (Windows profile folders have user-only ACLs)")
+    root = tmp_path / "data"
+    root.mkdir(mode=0o755)
+    os.chmod(root, 0o755)
+    monkeypatch.setenv("OSM_DATA_DIR", str(root))
+    for fn in (config.data_dir, config.log_dir, config.backup_dir, config.runtime_dir):
+        assert stat.S_IMODE(os.stat(fn()).st_mode) == 0o700, fn.__name__
