@@ -3,12 +3,214 @@
   "channel": "official",
   "plugins": [
     {
+      "id": "com.tanvir.live_share",
+      "name": "Live Share Terminal",
+      "description": "Let a friend watch one of your terminals from a browser, on your network or over the internet, like Google Docs. Watch-only until you allow typing for a person.",
+      "version": "1.2.3",
+      "author": "Tanvir",
+      "publisher": {
+        "name": "Tanvir",
+        "github": "Tanvir-yzu"
+      },
+      "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
+      "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager/tree/main/plugins/live_share",
+      "release": {
+        "tag": "plugin-live-share-v1.2.3",
+        "asset": "live-share-1.2.3.zip",
+        "sha256": "26f08020c0d8098f32cf91c5816bc429d6af9845f91dac98a07977d0a2cd3861",
+        "size": 96802
+      },
+      "category": "productivity",
+      "tags": [
+        "terminal",
+        "sharing",
+        "collaboration",
+        "browser"
+      ],
+      "icon": "",
+      "screenshots": [],
+      "changelog": "1.2.3: explains each sensitive permission. Watch-only sharing of one terminal to browsers on your network or over the internet; typing only per person, approved by you and by Termora.",
+      "license": "Termora Source-Available",
+      "min_termora_version": "1.0.0",
+      "api_version": 1,
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "register_sidebar",
+        "read_terminal_screen",
+        "send_terminal_input",
+        "access_network",
+        "show_notifications",
+        "open_public_tunnel"
+      ],
+      "permission_details": {
+        "read_terminal_screen": {
+          "reason": "Streams only the one terminal you choose to share to the viewers you let in. The pane shows 'Shared with Live Share' while it is watched."
+        },
+        "send_terminal_input": {
+          "reason": "Lets a viewer type only after you allow that person and Termora's own dialog approves typing into that terminal. You can take it back at any time."
+        },
+        "access_network": {
+          "reason": "Runs a small web server on the address you pick (your LAN by default) so viewers can open the share link in a browser. It does not connect anywhere by itself."
+        },
+        "open_public_tunnel": {
+          "reason": "Optional internet sharing through your ngrok, Cloudflare or LocalXpose program. Termora asks you each time and stops it on a timer."
+        },
+        "show_notifications": {
+          "reason": "Tells you when someone asks to watch your terminal."
+        }
+      },
+      "hooks": [],
+      "dependencies": [],
+      "verification": "reviewed",
+      "channel": "official",
+      "status": "active",
+      "featured": true,
+      "updated_at": "2026-12-12"
+    },
+    {
+      "id": "com.tanvir.number_game",
+      "name": "Number Guess Game",
+      "description": "A simple number-guessing game in the Termora Plugins sidebar.",
+      "version": "1.0.1",
+      "author": "Tanvir",
+      "publisher": {
+        "name": "Tanvir",
+        "github": "Tanvir-yzu"
+      },
+      "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
+      "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager/tree/main/plugins/number_game",
+      "release": {
+        "tag": "plugin-number-game-v1.0.1",
+        "asset": "number-game-1.0.1.zip",
+        "sha256": "bc851504cf9aff92790d475760cd71f550397361cc6bcc1948ab1a812656d584",
+        "size": 2746
+      },
+      "category": "fun",
+      "tags": [
+        "game"
+      ],
+      "icon": "",
+      "screenshots": [],
+      "changelog": "1.0.1: requests register_settings for its settings page.",
+      "license": "Termora Source-Available",
+      "min_termora_version": "1.0.0",
+      "api_version": 1,
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "register_sidebar",
+        "register_settings"
+      ],
+      "hooks": [],
+      "dependencies": [],
+      "verification": "reviewed",
+      "channel": "official",
+      "status": "active",
+      "featured": false,
+      "updated_at": "2026-12-12"
+    },
+    {
+      "id": "com.tanvir.tic_tac_toe",
+      "name": "Tic Tac Toe",
+      "description": "Play Tic Tac Toe against an unbeatable computer opponent.",
+      "version": "1.0.0",
+      "author": "Tanvir",
+      "publisher": {
+        "name": "Tanvir",
+        "github": "Tanvir-yzu"
+      },
+      "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
+      "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager/tree/main/plugins/tic_tac_toe",
+      "release": {
+        "tag": "plugin-tic-tac-toe-v1.0.0",
+        "asset": "tic-tac-toe-1.0.0.zip",
+        "sha256": "f8fa5add478bcbeb9e014d7736f955f2b099e5c35537518dcaa947c1e4be97e2",
+        "size": 2968
+      },
+      "category": "fun",
+      "tags": [
+        "game"
+      ],
+      "icon": "",
+      "screenshots": [],
+      "changelog": "1.0.0: first version.",
+      "license": "Termora Source-Available",
+      "min_termora_version": "1.0.0",
+      "api_version": 1,
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "register_sidebar"
+      ],
+      "hooks": [],
+      "dependencies": [],
+      "verification": "reviewed",
+      "channel": "official",
+      "status": "active",
+      "featured": false,
+      "updated_at": "2026-12-12"
+    },
+    {
+      "id": "com.tanvir.typing_speed",
+      "name": "Typing Speed Challenge",
+      "description": "A retro terminal typing test that measures WPM, accuracy and elapsed time.",
+      "version": "1.0.0",
+      "author": "Tanvir",
+      "publisher": {
+        "name": "Tanvir",
+        "github": "Tanvir-yzu"
+      },
+      "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
+      "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager/tree/main/plugins/typing_speed",
+      "release": {
+        "tag": "plugin-typing-speed-v1.0.0",
+        "asset": "typing-speed-1.0.0.zip",
+        "sha256": "01d3ecbd90fff2dba1b43796243aefac2eb3347fe96f03d9e2d6d0a283a8c1f0",
+        "size": 4386
+      },
+      "category": "fun",
+      "tags": [
+        "game",
+        "typing"
+      ],
+      "icon": "",
+      "screenshots": [],
+      "changelog": "1.0.0: first version.",
+      "license": "Termora Source-Available",
+      "min_termora_version": "1.0.0",
+      "api_version": 1,
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "register_sidebar"
+      ],
+      "hooks": [],
+      "dependencies": [],
+      "verification": "reviewed",
+      "channel": "official",
+      "status": "active",
+      "featured": false,
+      "updated_at": "2026-12-12"
+    },
+    {
       "id": "com.termora.broadcast",
       "name": "Broadcast Command",
       "description": "Send the same command to several SSH servers at once and see each server's output and result separately. Every run is shown to you for approval first; runs can be cancelled.",
       "version": "1.1.0",
       "author": "Termora",
-      "publisher": {"name": "Termora", "github": "Tanvir-yzu"},
+      "publisher": {
+        "name": "Termora",
+        "github": "Tanvir-yzu"
+      },
       "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
       "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
       "release": {
@@ -18,19 +220,40 @@
         "size": 4410
       },
       "category": "productivity",
-      "tags": ["ssh", "multi-server", "commands", "broadcast"],
+      "tags": [
+        "ssh",
+        "multi-server",
+        "commands",
+        "broadcast"
+      ],
       "icon": "",
       "screenshots": [],
       "changelog": "1.1.0: declares register_settings for its settings page and explains each permission. 1.0.0: first version.",
       "license": "Termora Source-Available",
       "min_termora_version": "1.0.0",
       "api_version": 1,
-      "platforms": ["windows", "linux"],
-      "permissions": ["read_servers", "execute_command", "register_sidebar", "register_menu", "show_notifications", "register_settings"],
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "read_servers",
+        "execute_command",
+        "register_sidebar",
+        "register_menu",
+        "show_notifications",
+        "register_settings"
+      ],
       "permission_details": {
-        "read_servers": {"reason": "Lists your saved servers so you can choose where the command runs."},
-        "execute_command": {"reason": "Runs the single command you type on the servers you tick, after you approve each run in Termora's dialog."},
-        "show_notifications": {"reason": "Tells you when a broadcast has finished (can be turned off in its settings)."}
+        "read_servers": {
+          "reason": "Lists your saved servers so you can choose where the command runs."
+        },
+        "execute_command": {
+          "reason": "Runs the single command you type on the servers you tick, after you approve each run in Termora's dialog."
+        },
+        "show_notifications": {
+          "reason": "Tells you when a broadcast has finished (can be turned off in its settings)."
+        }
       },
       "hooks": [],
       "dependencies": [],
@@ -38,6 +261,50 @@
       "channel": "official",
       "status": "active",
       "featured": true,
+      "updated_at": "2026-12-12"
+    },
+    {
+      "id": "com.termora.helloworld",
+      "name": "Hello World",
+      "description": "A minimal plugin that displays Hello World in a Termora plugin panel.",
+      "version": "1.0.1",
+      "author": "Termora Team",
+      "publisher": {
+        "name": "Termora",
+        "github": "Tanvir-yzu"
+      },
+      "repository": "https://github.com/Tanvir-yzu/Termora-SSH-Manager",
+      "homepage": "https://github.com/Tanvir-yzu/Termora-SSH-Manager/tree/main/plugins/hello_world",
+      "release": {
+        "tag": "plugin-hello-world-v1.0.1",
+        "asset": "hello-world-1.0.1.zip",
+        "sha256": "96832358f602d636f985aec092544ea9e9367dce17fed43f77cf56bdb8a2ea44",
+        "size": 1108
+      },
+      "category": "utilities",
+      "tags": [
+        "example",
+        "starter"
+      ],
+      "icon": "",
+      "screenshots": [],
+      "changelog": "1.0.1: minimal example plugin (a panel that says Hello World).",
+      "license": "Termora Source-Available",
+      "min_termora_version": "1.0.0",
+      "api_version": 1,
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "register_sidebar"
+      ],
+      "hooks": [],
+      "dependencies": [],
+      "verification": "reviewed",
+      "channel": "official",
+      "status": "active",
+      "featured": false,
       "updated_at": "2026-12-12"
     }
   ]

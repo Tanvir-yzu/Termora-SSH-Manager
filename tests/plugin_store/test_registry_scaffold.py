@@ -64,19 +64,39 @@ def test_catalogs_valid_for_termora():
     assert tools.cmd_build_catalog(type("A", (), {"check": True})()) == 0       # index.json is up to date
 
 
-def test_official_broadcast_entry_matches_reproducible_build(tmp_path):
+def official_sources() -> dict[str, Path]:
+    """Plugin id → source folder for Official plugins in this repository (store-only first, then bundled)."""
+    out: dict[str, Path] = {}
+    for base in (ROOT / "resources" / "plugins", ROOT / "plugins"):
+        for folder in sorted(p for p in base.iterdir() if (p / mf.MANIFEST_NAME).is_file()):
+            out[mf.load_dir(folder).id] = folder
+    return out
+
+
+OFFICIAL_IDS = [e["id"] for e in read("catalog/v1/official.json")["plugins"]]
+
+
+@pytest.mark.parametrize("plugin_id", OFFICIAL_IDS)
+def test_official_entry_matches_reproducible_build(plugin_id, tmp_path):
+    """Every Official entry pins exactly the ZIP that scripts/build_plugin_package.py builds from the sources in
+    this repository (the same bytes plugin-release.yml publishes), and that ZIP passes Termora's verifier."""
     import sys
     sys.path.insert(0, str(ROOT / "scripts"))
     try:
         from build_plugin_package import build
     finally:
         sys.path.pop(0)
-    zip_path, m = build(ROOT / "resources" / "plugins" / "broadcast_command", "broadcast-command", tmp_path)
-    entry = cs.validate_catalog(read("catalog/v1/official.json"), official_owners=OFFICIAL_OWNERS).get(m.id)
-    assert entry is not None and entry.version == m.version and entry.asset_name == zip_path.name
+    entry = cs.validate_catalog(read("catalog/v1/official.json"), official_owners=OFFICIAL_OWNERS).get(plugin_id)
+    folder = official_sources().get(plugin_id)
+    assert entry is not None and folder is not None, f"no source folder for {plugin_id}"
+    name = entry.asset_name.removesuffix(f"-{entry.version}.zip")
+    assert entry.release_tag == f"plugin-{name}-v{entry.version}"
+    zip_path, m = build(folder, name, tmp_path)
+    assert entry.version == m.version and entry.asset_name == zip_path.name
     assert entry.size == zip_path.stat().st_size
     verified = verify_package(zip_path, entry)          # SHA-256 + structure + manifest == registry entry
     assert verified.sha256 == entry.sha256
+    assert not any(n.startswith("tests/") for n in __import__("zipfile").ZipFile(zip_path).namelist())
 
 
 def write_submission(root: Path, data: dict) -> Path:
@@ -126,7 +146,7 @@ def test_tools_promote_and_rebuild(reg_copy):
     assert not sub.exists()
     assert tools.cmd_build_catalog(type("A", (), {"check": False})()) == 0
     index = json.loads((reg_copy / "catalog/v1/index.json").read_text("utf-8"))
-    assert {e["id"] for e in index["plugins"]} == {"com.termora.broadcast", "com.alice.uptime"}
+    assert {e["id"] for e in index["plugins"]} == set(OFFICIAL_IDS) | {"com.alice.uptime"}
     assert index["counts"]["community"] == 1
     cat = cs.validate_catalog(index, official_owners=OFFICIAL_OWNERS, strict=True)
     assert cat.get("com.alice.uptime").verification == "reviewed"
