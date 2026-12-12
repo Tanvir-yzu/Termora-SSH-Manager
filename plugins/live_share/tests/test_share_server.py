@@ -26,7 +26,7 @@ def term():
 @pytest.fixture
 def share(term):
     s = ls.LiveShare(term.snapshot, term.written.append, lambda: setattr(term, "changes", term.changes + 1),
-                     on_request=lambda v: term.requests.append(v.name), title="SSH: web1")
+                     on_request=lambda vs: term.requests.extend(v.name for v in vs), title="SSH: web1")
     s.start("127.0.0.1", 0)
     yield s
     s.stop()
@@ -114,9 +114,10 @@ def test_remove_and_stop_end_the_stream_and_kill_the_link(share):
         request(url)
 
 
-def test_viewer_limit_and_name_cleaning(share):
+def test_viewer_limit_and_name_cleaning(share, monkeypatch):
+    monkeypatch.setattr(ls, "JOINS_PER_MINUTE", 100)
     for i in range(ls.MAX_VIEWERS):
-        join(share, f"<b>{i}</b>")
+        share.admit(join(share, f"<b>{i}</b>")["id"])
     assert request(share.url + "join", "POST", {"name": "one too many"})[0] == 429
     assert all("<" not in v.name for v in share.list())
     assert ls.clean_name("\x1b[31mx" + "y" * 50) == "[31mx" + "y" * 27
@@ -213,3 +214,64 @@ def test_live_share_caps_concurrent_connections(term):
         return s
     _idle_connections_are_capped(ls._Server, start, lambda s: int(s.url.split(":")[2].split("/")[0]),
                                  lambda s: s.stop())
+
+
+
+# ----------------------------------------------------------------------------------------- L4: waiting room
+def test_waiting_room_is_capped(share):
+    for i in range(ls.MAX_WAITING):
+        join(share, f"w{i}")
+    assert ls.MAX_WAITING == 3
+    assert request(share.url + "join", "POST", {"name": "fourth"})[0] == 429
+    share.admit(share.list()[0].id)                    # a place frees up once the host lets someone in
+    join(share, "now ok")
+
+
+def test_joins_are_rate_limited_per_ip(share):
+    for i in range(ls.JOINS_PER_MINUTE):
+        v = join(share, f"j{i}")
+        share.remove(v["id"])                           # keep the waiting room empty
+    assert ls.JOINS_PER_MINUTE == 5
+    assert request(share.url + "join", "POST", {"name": "sixth"})[0] == 429
+    assert share.join("other", "192.168.0.9") is not None, "another IP has its own budget"
+
+
+def test_internet_visitors_share_one_join_budget(share):
+    for i in range(ls.JOINS_PER_MINUTE):
+        v = share.join(f"i{i}", f"203.0.113.{i}", public=True)    # reported IPs differ (headers)
+        assert v is not None
+        share.remove(v.id)
+    assert share.join("spoofed", "198.51.100.1", public=True) is None
+
+
+def test_waiting_people_without_a_stream_are_dropped_after_a_minute(share):
+    v = join(share)
+    viewer = share.viewers[v["id"]]
+    assert share.sweep_waiting(now=viewer.joined + ls.WAITING_TIMEOUT - 1) == 0
+    assert share.sweep_waiting(now=viewer.joined + ls.WAITING_TIMEOUT + 1) == 1
+    assert v["id"] not in share.viewers
+    w = join(share, "connected")
+    s = Stream(share.url, w["id"], w["key"])
+    s.wait_for(lambda m: m["type"] == "status")
+    assert share.sweep_waiting(now=share.viewers[w["id"]].joined + 3600) == 0, "an open stream keeps the place"
+    s.close()
+
+
+def test_several_quick_joins_give_one_combined_notification(term, monkeypatch):
+    import time
+    monkeypatch.setattr(ls, "REQUEST_BATCH_SECONDS", 0.5)
+    calls = []
+    share = ls.LiveShare(term.snapshot, term.written.append, lambda: None,
+                         on_request=lambda vs: calls.append([v.name for v in vs]))
+    share.start("127.0.0.1", 0)
+    try:
+        share.join("A", "10.0.0.1")
+        share.join("B", "10.0.0.2")
+        share.join("C", "10.0.0.3")
+        assert calls == [["A"]], "the first one is announced at once"
+        deadline = time.time() + 5
+        while len(calls) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        assert calls == [["A"], ["B", "C"]]
+    finally:
+        share.stop()

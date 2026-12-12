@@ -372,9 +372,19 @@ class LiveSharePlugin:
         self.input_granted = False
         self.stop("The host closed the terminal.", "Stopped: the shared terminal was closed.")
 
-    def on_request(self, viewer) -> None:
+    def on_request(self, viewers) -> None:
+        """One notification per batch of people asking to watch (the server combines quick joins)."""
+        if not viewers:
+            return
+        if len(viewers) == 1:
+            v = viewers[0]
+            text = f"{v.name} ({v.where}) is asking to watch your terminal."
+        else:
+            names = ", ".join(f"{v.name} ({v.where})" for v in viewers[:3])
+            more = f" and {len(viewers) - 3} more" if len(viewers) > 3 else ""
+            text = f"{len(viewers)} people are asking to watch your terminal: {names}{more}."
         try:
-            self.ctx.notify("Live Share", f"{viewer.name} ({viewer.where}) is asking to watch your terminal.")
+            self.ctx.notify("Live Share", text)
         except tp.PluginError:
             pass
 
