@@ -418,7 +418,7 @@ class SharePage(Page):
             return ""
         host = self.address.currentData() or "localhost"
         if host == "public" and self.tunnel.url:
-            return f"{self.tunnel.url}/{self.server.token}/"
+            return f"{self.tunnel.url}/{self.server.public_token}/"     # never the LAN secret
         return self.server.url(host)
 
     def _refresh_link(self) -> None:

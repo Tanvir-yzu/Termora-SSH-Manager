@@ -346,6 +346,9 @@ class LanShareServer:
         self.received_bytes = 0
         self._upload_slots = threading.BoundedSemaphore(MAX_PARALLEL_UPLOADS)
         self.token = secrets.token_urlsafe(12)
+        # The internet link has its own secret (new each time internet sharing starts), so the LAN link
+        # never travels through the tunnel provider and an old internet link stops working.
+        self.public_token = secrets.token_urlsafe(12)
         self._files: dict[str, SharedFile] = {}
         self._lock = threading.Lock()
         self._httpd: ThreadingHTTPServer | None = None
@@ -432,6 +435,7 @@ class LanShareServer:
         """Open the loopback-only listener the internet tunnel points at; returns its port."""
         if self._public_httpd:
             return self.public_port
+        self.public_token = secrets.token_urlsafe(12)
         handler = type("PublicHandler", (_Handler,), {"share": self, "public": True})
         httpd = _QuietServer(("127.0.0.1", 0), handler)
         httpd.daemon_threads = True
@@ -457,8 +461,9 @@ class LanShareServer:
             log.info("LAN share stopped")
 
     def new_link(self) -> None:
-        """Invalidate the current link (devices that had it lose access)."""
+        """Invalidate the current links, LAN and internet (devices that had them lose access)."""
         self.token = secrets.token_urlsafe(12)
+        self.public_token = secrets.token_urlsafe(12)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -469,15 +474,20 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args) -> None:   # the token never reaches the log
-        msg = (fmt % args).replace(self.share.token, "<token>")
+    @property
+    def _token(self) -> str:
+        """The secret of the listener this request came in on (the internet link has its own)."""
+        return self.share.public_token if self.public else self.share.token
+
+    def log_message(self, fmt: str, *args) -> None:   # the tokens never reach the log
+        msg = (fmt % args).replace(self.share.token, "<token>").replace(self.share.public_token, "<token>")
         log.debug("share %s %s", self.client_address[0], msg)
 
     # -- routing ----------------------------------------------------------------------------------------
     def _route(self) -> tuple[str, list[str], dict]:
         parts = urlsplit(self.path)
         segs = [unquote(s) for s in parts.path.split("/") if s]
-        if not segs or not secrets.compare_digest(segs[0].encode(), self.share.token.encode()):
+        if not segs or not secrets.compare_digest(segs[0].encode(), self._token.encode()):
             return "", [], {}
         return "ok", segs[1:], parse_qs(parts.query)
 
@@ -532,7 +542,7 @@ class _Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").lower()
         segs = [s for s in parts.path.split("/") if s]
         if (parts.netloc.lower() == host and segs
-                and secrets.compare_digest(unquote(segs[0]).encode(), self.share.token.encode())):
+                and secrets.compare_digest(unquote(segs[0]).encode(), self._token.encode())):
             return parts.path + (f"?{parts.query}" if parts.query else "")
         return None
 
@@ -776,7 +786,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- pages ------------------------------------------------------------------------------------------
     def _base(self) -> str:
-        return "/" + quote(self.share.token) + "/"
+        return "/" + quote(self._token) + "/"
 
     def _index_page(self) -> str:
         base = self._base()
