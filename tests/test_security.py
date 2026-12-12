@@ -88,7 +88,8 @@ def test_credential_store(memory_keyring):
 
 def test_askpass_answers_only_password_prompts(memory_keyring):
     memory_keyring.set_password("Svc", "server:7", "pw7")
-    env = {askpass.ENV_KEY: "server:7", askpass.ENV_SERVICE: "Svc"}
+    # M2: the target "user@host" must now be named; without it nothing is answered (see the test below).
+    env = {askpass.ENV_KEY: "server:7", askpass.ENV_SERVICE: "Svc", askpass.ENV_EXPECT: "bob@host"}
     assert askpass.answer("bob@host's password: ", env) == "pw7"
     assert askpass.answer("Are you sure you want to continue connecting (yes/no/[fingerprint])?", env) is None
     assert askpass.answer("Enter passphrase for key 'C:/k':", env) is None
@@ -100,3 +101,18 @@ def test_askpass_helper_wrapper_created():
     p = askpass.helper_command()
     assert p.exists()
     assert "askpass.py" in p.read_text()
+
+
+def test_askpass_answers_only_the_target_servers_prompt(memory_keyring):
+    """M2: a ProxyJump host's (or any other) password prompt never receives the target's password."""
+    memory_keyring.set_password("Svc", "server:7", "pw7")
+    env = {askpass.ENV_KEY: "server:7", askpass.ENV_SERVICE: "Svc", askpass.ENV_EXPECT: "root@web.example.com"}
+    assert askpass.answer("root@web.example.com's password: ", env) == "pw7"
+    assert askpass.answer("ROOT@Web.Example.com's password:", env) == "pw7"
+    for prompt in ("user@bastion's password:", "(user@bastion) Password:", "Enter your password",
+                   "(root@web.example.com) Password:", "root@web.example.com's password: again",
+                   "x root@web.example.com's password:"):
+        assert askpass.answer(prompt, env) is None, prompt
+    missing = {askpass.ENV_KEY: "server:7", askpass.ENV_SERVICE: "Svc"}
+    assert askpass.answer("root@web.example.com's password: ", missing) is None
+    assert askpass.answer("root@web.example.com's password: ", {**missing, askpass.ENV_EXPECT: ""}) is None

@@ -102,6 +102,7 @@ class SSHCommandBuilder:
                     "SSH_ASKPASS_REQUIRE": "force",
                     askpass.ENV_KEY: server_key(server.id),  # type: ignore[arg-type]
                     askpass.ENV_SERVICE: self.credentials.service,
+                    askpass.ENV_EXPECT: f"{server.username}@{server.host}",
                 })
                 use_askpass = True
             elif interactive:

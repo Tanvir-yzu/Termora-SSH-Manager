@@ -67,6 +67,7 @@ def test_password_auth_uses_askpass_only_with_saved_password(builder, make_serve
     assert inv.uses_askpass
     assert inv.env["SSH_ASKPASS_REQUIRE"] == "force" and inv.env["OSM_ASKPASS_KEY"] == "server:42"
     assert inv.env["OSM_ASKPASS_SERVICE"] == "BuilderTest"
+    assert inv.env["OSM_ASKPASS_EXPECT"] == f"{s.username}@{s.host}"
     assert _opt(inv.args, "PreferredAuthentications") == ["password"]
     assert _opt(inv.args, "BatchMode") == ["no"]
     assert "pw" not in " ".join(inv.args) and "pw" not in inv.env.values()
