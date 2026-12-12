@@ -30,6 +30,8 @@ FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 SKIP_DIRS = {"__pycache__", ".git", ".mypy_cache", ".pytest_cache", "tests"}
 SKIP_NAMES = {"TEST_RESULTS.txt", ".DS_Store", "Thumbs.db"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".zip"}
+TEXT_SUFFIXES = {".py", ".json", ".md", ".txt", ".js", ".css", ".html", ".htm", ".svg", ".toml", ".cfg", ".ini",
+                 ".yml", ".yaml", ".csv"}
 
 
 def package_files(folder: Path) -> list[Path]:
@@ -57,7 +59,8 @@ def build(folder: Path, name: str, out_dir: Path) -> tuple[Path, mf.Manifest]:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o100644 << 16)
             info.create_system = 3                          # "Unix": same bytes on every build machine
-            zf.writestr(info, p.read_bytes().replace(b"\r\n", b"\n") if p.suffix in (".py", ".json", ".md")
+            # Text files get LF line endings, so a Windows checkout (core.autocrlf) builds the same bytes as CI.
+            zf.writestr(info, p.read_bytes().replace(b"\r\n", b"\n") if p.suffix.lower() in TEXT_SUFFIXES
                         else p.read_bytes())
     tmp.replace(target)
     mf.inspect_zip(target)                                  # same checks Termora runs before installing
