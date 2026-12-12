@@ -74,13 +74,20 @@ def test_password_auth_uses_askpass_only_with_saved_password(builder, make_serve
 
 
 def test_security_options_precede_custom_options(builder, make_server):
-    s = make_server(extra_options="ConnectTimeout=99\nCompression=yes\nStrictHostKeyChecking=accept-new")
+    # L1: StrictHostKeyChecking is no longer an allowed custom option at all (see test below); the ordering
+    # guarantee is still checked with an allowed option that Termora also sets itself.
+    s = make_server(extra_options="ConnectTimeout=99\nCompression=yes")
     a = builder.ssh_exec(s, "x").args
     ct = [i for i, v in enumerate(a) if v.startswith("ConnectTimeout=")]
     assert a[ct[0]] == "ConnectTimeout=10"  # first one wins in OpenSSH
     shk = [v for v in a if v.startswith("StrictHostKeyChecking=")]
     assert shk[0] == "StrictHostKeyChecking=yes"
     assert "Compression=yes" in a
+
+
+def test_custom_strict_host_key_checking_is_refused(builder, make_server):
+    with pytest.raises(ValidationError):
+        builder.ssh_exec(make_server(extra_options="StrictHostKeyChecking=accept-new"), "x")
 
 
 def test_strict_mode_setting_and_known_hosts(builder, settings, make_server):

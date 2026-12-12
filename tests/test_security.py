@@ -116,3 +116,70 @@ def test_askpass_answers_only_the_target_servers_prompt(memory_keyring):
     missing = {askpass.ENV_KEY: "server:7", askpass.ENV_SERVICE: "Svc"}
     assert askpass.answer("root@web.example.com's password: ", missing) is None
     assert askpass.answer("root@web.example.com's password: ", {**missing, askpass.ENV_EXPECT: ""}) is None
+
+
+
+# ------------------------------------------------------------------------------- L1: option allowlist
+@pytest.mark.parametrize("text", [
+    "ForwardAgent=yes", "RemoteCommand=id", "PKCS11Provider=/tmp/x.so", "SecurityKeyProvider=x.dll",
+    "ControlPath=/tmp/c", "ControlMaster=auto", "LocalForward=1:a:2", "DynamicForward=1080", "Tunnel=yes",
+    "CertificateFile=/tmp/c", "RevokedHostKeys=/tmp/r", "VerifyHostKeyDNS=yes", "AddKeysToAgent=yes",
+    "IdentityAgent=/tmp/a", "StrictHostKeyChecking=accept-new", "CanonicalizeHostname=always",
+])
+def test_options_outside_the_allowlist_are_refused(text):
+    with pytest.raises(ValidationError, match="not supported|not allowed|managed|Use the|Configure"):
+        parse_extra_options(text)
+
+
+def test_allowlisted_options_are_accepted_with_canonical_names():
+    text = "\n".join(["compression yes", "Ciphers=aes256-gcm@openssh.com", "MACs=hmac-sha2-256",
+                      "KexAlgorithms=curve25519-sha256", "HostKeyAlgorithms=ssh-ed25519",
+                      "PubkeyAcceptedAlgorithms=ssh-ed25519", "ServerAliveInterval=30", "ServerAliveCountMax=3",
+                      "ConnectTimeout=5", "TCPKeepAlive=yes", "ProxyJump=bastion", "SetEnv=LANG=C",
+                      "SendEnv=LC_*", "LogLevel=ERROR", "AddressFamily=inet", "IPQoS=lowdelay"])
+    keys = [k for k, _v in parse_extra_options(text)]
+    assert keys[0] == "Compression" and "IPQoS" in keys and len(keys) == 16
+
+
+@pytest.mark.parametrize("value", ["bastion", "admin@bastion", "admin@bastion:2222", "a@j1,b@j2:22",
+                                   "[2001:db8::1]:2200", "user@[::1]", "10.0.0.5", "none"])
+def test_proxy_jump_accepts_user_host_port_lists(value):
+    assert parse_extra_options(f"ProxyJump={value}") == [("ProxyJump", value)]
+
+
+@pytest.mark.parametrize("value", ["-oProxyCommand=calc", "bastion,-x", "-user@host", "user@-host",
+                                   "ssh://user@host", "host:99999", "host:abc", "bad host", "a@,b",
+                                   "[::1", "[::1]x"])
+def test_proxy_jump_rejects_bad_values(value):
+    with pytest.raises(ValidationError):
+        parse_extra_options(f"ProxyJump={value}")
+
+
+def test_restore_refuses_a_backup_with_unsafe_server_rows(tmp_path):
+    import sqlite3
+
+    from app.core.errors import DatabaseError
+    from app.database.db import Database
+    good = Database(tmp_path / "good.db")
+    good.execute("INSERT INTO servers (name, host, port, username, auth_method, extra_options, created_at, updated_at)"
+                 " VALUES ('web', 'web.example.com', 22, 'root', 'agent', 'Compression=yes', '', '')")
+    good.close()
+    bad_path = tmp_path / "bad.db"
+    import shutil
+    shutil.copy(tmp_path / "good.db", bad_path)
+    conn = sqlite3.connect(bad_path)
+    conn.execute("INSERT INTO servers (name, host, port, username, auth_method, extra_options, created_at, updated_at)"
+                 " VALUES ('evil', 'x.example.com', 22, 'root', 'agent', 'ProxyCommand=calc.exe', '', '')")
+    conn.execute("INSERT INTO servers (name, host, port, username, auth_method, extra_options, created_at, updated_at)"
+                 " VALUES ('evil2', '-oProxyCommand=calc', 22, 'root', 'agent', '', '', '')")
+    conn.commit()
+    conn.close()
+    live = Database(tmp_path / "live.db")
+    try:
+        with pytest.raises(DatabaseError, match="evil.*evil2"):
+            live.restore(bad_path)
+        assert live.query("SELECT COUNT(*) AS n FROM servers")[0]["n"] == 0, "nothing was restored"
+        live.restore(tmp_path / "good.db")
+        assert [r["name"] for r in live.query("SELECT name FROM servers")] == ["web"]
+    finally:
+        live.close()
