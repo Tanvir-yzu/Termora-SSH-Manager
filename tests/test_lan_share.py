@@ -78,6 +78,7 @@ def test_streaming_supports_range_requests(share, tmp_path):
 
 
 def test_uploads_are_sanitised_unique_and_limited(share, tmp_path):
+    share.allow_uploads = True          # off by default since M6
     up = f"/{share.token}/upload?name="
     r, data = req(share, "POST", up + quote("../../evil.txt"), body=b"one")
     assert r.status == 200 and json.loads(data) == {"saved": "evil.txt"}
@@ -237,3 +238,67 @@ def test_photo_thumbnails_are_small_and_follow_the_same_rules(qapp, share, tree)
     assert f"/t/{f.id}/Day%201/photo.jpg" in page, "grid uses thumbnails"
     r, _ = req(share, "GET", f"/{share.token}/")
     assert "default-src 'none'" in r.getheader("Content-Security-Policy")
+
+
+
+# ----------------------------------------------------------------------------------------- M6: received files
+def test_uploads_are_off_by_default(tmp_path, memory_keyring):
+    from app.core.context import AppContext
+    from app.core.openssh import detect
+    from app.security.credentials import CredentialStore
+    srv = LanShareServer(tmp_path / "received")
+    assert srv.allow_uploads is False
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        assert req(srv, "POST", f"/{srv.token}/upload?name=a.txt", body=b"x")[0].status == 403
+    finally:
+        srv.stop()
+    ctx = AppContext(tmp_path / "s.db", credentials=CredentialStore("ShareDefault"), openssh=detect(probe_version=False))
+    try:
+        assert ctx.settings.get("share_allow_uploads") is False          # new install
+        ctx.settings.set("share_allow_uploads", True)                    # an existing user's saved choice
+        ctx.settings.reload()
+        assert ctx.settings.get("share_allow_uploads") is True
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("evil.lnk", "evil.lnk.txt"), ("Report.PDF.exe", "Report.PDF.exe.txt"), ("a.URL", "a.URL.txt"),
+    ("x.library-ms", "x.library-ms.txt"), ("y.search-ms", "y.search-ms.txt"), ("s.scf", "s.scf.txt"),
+    ("run.ps1", "run.ps1.txt"), ("b.bat", "b.bat.txt"), ("c.cmd", "c.cmd.txt"), ("d.com", "d.com.txt"),
+    ("v.vbs", "v.vbs.txt"), ("j.js", "j.js.txt"), ("j.jse", "j.jse.txt"), ("w.wsf", "w.wsf.txt"),
+    ("h.hta", "h.hta.txt"), ("i.msi", "i.msi.txt"), ("r.reg", "r.reg.txt"), ("desktop.ini", "desktop.ini.txt"),
+    ("Desktop.INI", "Desktop.INI.txt"), ("evil.exe.", "evil.exe.txt"), ("photo.jpg", "photo.jpg"),
+    ("notes.json", "notes.json"),
+])
+def test_risky_received_names_get_txt(name, expected):
+    assert safe_upload_name(name) == expected
+
+
+def test_received_file_is_saved_with_txt_and_mark_of_the_web(share, tmp_path):
+    import sys
+    share.allow_uploads = True
+    r, data = req(share, "POST", f"/{share.token}/upload?name=invoice.lnk", body=b"payload")
+    assert r.status == 200 and json.loads(data) == {"saved": "invoice.lnk.txt"}
+    target = tmp_path / "received" / "invoice.lnk.txt"
+    assert target.read_bytes() == b"payload"
+    if sys.platform == "win32":
+        with open(f"{target}:Zone.Identifier", encoding="ascii", newline="") as f:
+            assert f.read() == "[ZoneTransfer]\r\nZoneId=3\r\n"
+
+
+def test_mark_of_the_web_failure_is_ignored(tmp_path, monkeypatch):
+    import builtins
+
+    from app.services import lan_share
+    real_open = builtins.open
+
+    def no_streams(path, *a, **k):
+        if str(path).endswith(":Zone.Identifier"):
+            raise OSError("no alternate data streams on this drive")
+        return real_open(path, *a, **k)
+    monkeypatch.setattr(builtins, "open", no_streams)
+    f = tmp_path / "x.txt"
+    f.write_text("x")
+    lan_share.mark_from_internet(f)          # must not raise

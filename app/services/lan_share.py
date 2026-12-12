@@ -40,6 +40,12 @@ DEFAULT_PORT = 8765
 DEFAULT_MAX_UPLOAD = 8 * 1024 ** 3          # 8 GB
 CHUNK = 256 * 1024
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+# Received files with these endings run code or follow links when double-clicked in Explorer: ".txt" is
+# appended so opening one shows its text instead.
+RISKY_SUFFIXES = (".url", ".lnk", ".library-ms", ".scf", ".search-ms", ".exe", ".bat", ".cmd", ".com", ".ps1",
+                  ".vbs", ".js", ".jse", ".wsf", ".hta", ".msi", ".reg")
+RISKY_NAMES = ("desktop.ini",)
+_ZONE_IDENTIFIER = "[ZoneTransfer]\r\nZoneId=3\r\n"     # 3 = Internet zone (Mark of the Web)
 
 
 def safe_upload_name(name: str) -> str:
@@ -51,7 +57,24 @@ def safe_upload_name(name: str) -> str:
     stem, dot, ext = name.partition(".")
     if stem.upper() in _RESERVED:
         name = "_" + name
-    return name[:180]
+    name = name[:180]
+    lower = name.lower()
+    if lower.endswith(RISKY_SUFFIXES) or lower in RISKY_NAMES:
+        name += ".txt"
+    return name
+
+
+def mark_from_internet(path: Path) -> None:
+    """Windows: add the Mark of the Web (Zone.Identifier stream, Internet zone) to a received file, so
+    SmartScreen and Office Protected View treat it like a download. Ignored where streams don't exist."""
+    import sys
+    if sys.platform != "win32":
+        return
+    try:
+        with open(f"{path}:Zone.Identifier", "w", encoding="ascii", newline="") as f:
+            f.write(_ZONE_IDENTIFIER)
+    except OSError as e:          # FAT32 / exFAT / network shares without alternate data streams
+        log.debug("Could not mark %s as downloaded from the internet: %s", path, e)
 
 
 def unique_path(folder: Path, name: str) -> Path:
@@ -282,7 +305,7 @@ class LanShareServer:
     def __init__(self, receive_dir: str | Path, on_event: Callable[[str, dict], None] | None = None):
         self.receive_dir = Path(receive_dir)
         self.on_event = on_event or (lambda *_: None)
-        self.allow_uploads = True
+        self.allow_uploads = False              # off unless the user turns "Receive files" on
         self.allow_public_uploads = False       # visitors arriving through an internet tunnel (ngrok …)
         self.max_upload = DEFAULT_MAX_UPLOAD
         self.token = secrets.token_urlsafe(12)
@@ -569,6 +592,7 @@ class _Handler(BaseHTTPRequestHandler):
             with self.share._lock:                 # unique name + rename atomically w.r.t. other uploads
                 target = unique_path(folder, name)
                 os.replace(part, target)
+            mark_from_internet(target)
         except OSError as e:
             log.warning("LAN share upload failed: %s", e)
             return self._send_simple(500, b"Could not save the file on the PC")

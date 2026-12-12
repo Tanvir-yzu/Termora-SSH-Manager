@@ -96,6 +96,7 @@ def _post(port, path, xff=None):
 def test_internet_visitors_cannot_upload_unless_allowed(tmp_path):
     events = []
     srv = LanShareServer(tmp_path / "in", lambda k, i: events.append(i))
+    srv.allow_uploads = True            # off by default since M6
     srv.start(port=0, host="127.0.0.1")
     try:
         # M5: internet visitors are whoever arrives through the tunnel's own loopback listener
@@ -248,6 +249,7 @@ def test_visit_notice_redirect_back_to_secret_link(tmp_path):
 def test_internet_decision_is_by_listener_never_by_headers(tmp_path):
     """M5: X-Forwarded-For neither makes a LAN visitor public nor a tunnel visitor local."""
     srv = LanShareServer(tmp_path / "in")
+    srv.allow_uploads = True
     srv.start(port=0, host="127.0.0.1")
     try:
         up = f"/{srv.token}/upload?name=a.txt"

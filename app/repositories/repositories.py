@@ -442,7 +442,7 @@ class SettingsRepository:
         "sftp_remote_visible": True,             # Remote pane shown next to the Local pane
         "sftp_pinned_folders": [],
         "share_files": [],                       # LAN Share: files offered to other devices
-        "share_allow_uploads": True,
+        "share_allow_uploads": False,    # new installs; a saved choice is kept
         "share_receive_dir": "",                 # "" = Downloads\Termora Received
         "share_port": 8765,
         "share_loclx_path": "",                  # loclx.exe chosen in Settings → Internet Sharing
