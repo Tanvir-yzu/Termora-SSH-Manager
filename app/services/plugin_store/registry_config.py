@@ -29,6 +29,11 @@ CATALOG_PATH = "catalog/v1/index.json"
 DEFAULT_CATALOG_URL = (f"https://raw.githubusercontent.com/{DEFAULT_OWNER}/{DEFAULT_REPO}/{DEFAULT_REF}/"
                        f"{CATALOG_PATH}")
 
+# ed25519 public key (base64, 32 bytes) that signs catalog/v1/index.json (signature: index.json.sig).
+# TODO(L9-CATALOG-SIGNING-KEY): set once the registry signs its catalog AND the ed25519 verifier in
+# signature.py is implemented. While empty, catalogs are reported as "signature not checked".
+CATALOG_SIGNING_PUBLIC_KEY = ""
+
 # GitHub accounts whose repositories may carry the "Official" badge. A catalog entry that claims the
 # official channel from any other owner is rejected (also for custom registries).
 OFFICIAL_OWNERS = frozenset({DEFAULT_OWNER})
