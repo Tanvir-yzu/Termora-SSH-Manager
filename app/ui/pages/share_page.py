@@ -308,7 +308,9 @@ class SharePage(Page):
             self.toggle()
             if not self.server.running:
                 return
-        self.tunnel.start(provider, self.server.port)
+        # The tunnel points at a separate 127.0.0.1-only listener: everyone arriving there is an internet
+        # visitor, whatever headers the request carries.
+        self.tunnel.start(provider, self.server.start_public())
         self.ctx.log_activity("share", f"Internet sharing started via {provider.name} ({n} items)", "warning")
         self._refresh_public()
 
@@ -325,10 +327,12 @@ class SharePage(Page):
             self.toast("Internet link ready — share the link or QR code", "success")
             self._select_public = True
         elif state == FAILED:
+            self.server.stop_public()
             self._net_timer.stop()
             self._log("Internet sharing failed")
             show_error(self, "Internet sharing failed", text)
         elif state == STOPPED:
+            self.server.stop_public()
             self._net_timer.stop()
             self._log("Internet sharing stopped")
             self.ctx.log_activity("share", "Internet sharing stopped")

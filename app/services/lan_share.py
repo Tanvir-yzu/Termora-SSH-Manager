@@ -290,6 +290,9 @@ class LanShareServer:
         self._lock = threading.Lock()
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        # Second listener, 127.0.0.1 only, for the internet tunnel agent. Whether a visitor counts as
+        # "internet" is decided by which listener accepted the connection, never by request headers.
+        self._public_httpd: ThreadingHTTPServer | None = None
 
     # -- files ------------------------------------------------------------------------------------------
     def add(self, path: str | Path) -> SharedFile:
@@ -356,7 +359,36 @@ class LanShareServer:
         log.info("LAN share started on port %s", self.port)
         return self.port
 
+    @property
+    def public_running(self) -> bool:
+        return self._public_httpd is not None
+
+    @property
+    def public_port(self) -> int:
+        return self._public_httpd.server_address[1] if self._public_httpd else 0
+
+    def start_public(self) -> int:
+        """Open the loopback-only listener the internet tunnel points at; returns its port."""
+        if self._public_httpd:
+            return self.public_port
+        handler = type("PublicHandler", (_Handler,), {"share": self, "public": True})
+        httpd = _QuietServer(("127.0.0.1", 0), handler)
+        httpd.daemon_threads = True
+        self._public_httpd = httpd
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True,
+                         name="lan-share-public").start()
+        log.info("LAN share internet listener started on 127.0.0.1:%s", self.public_port)
+        return self.public_port
+
+    def stop_public(self) -> None:
+        httpd, self._public_httpd = self._public_httpd, None
+        if httpd:
+            httpd.shutdown()
+            httpd.server_close()
+            log.info("LAN share internet listener stopped")
+
     def stop(self) -> None:
+        self.stop_public()
         httpd, self._httpd = self._httpd, None
         if httpd:
             httpd.shutdown()
@@ -370,6 +402,7 @@ class LanShareServer:
 
 class _Handler(BaseHTTPRequestHandler):
     share: LanShareServer
+    public = False          # True on the loopback listener the internet tunnel connects to
     server_version = "Termora"
     sys_version = ""
     protocol_version = "HTTP/1.1"
@@ -387,13 +420,17 @@ class _Handler(BaseHTTPRequestHandler):
         return "ok", segs[1:], parse_qs(parts.query)
 
     def _is_public(self) -> bool:
-        """True for requests relayed by an internet tunnel agent (they arrive from loopback with
-        X-Forwarded-For). LAN visitors connect directly from their own address."""
-        return self.client_address[0] in ("127.0.0.1", "::1") and bool(self.headers.get("X-Forwarded-For"))
+        """True for internet visitors: everything accepted by the tunnel's loopback listener. Headers such
+        as X-Forwarded-For are never trusted for this. While internet sharing is on, loopback clients of the
+        LAN listener count as internet visitors too (a tunnel agent pointed at the wrong port)."""
+        if self.public:
+            return True
+        return self.client_address[0] in ("127.0.0.1", "::1") and self.share.public_running
 
     def _client(self) -> str:
         if self._is_public():
-            return self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64] + " (internet)"
+            reported = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64]   # display only
+            return (reported or "visitor") + " (internet)"
         return self.client_address[0]
 
     def _uploads_allowed(self) -> bool:

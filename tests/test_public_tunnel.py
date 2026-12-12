@@ -98,15 +98,19 @@ def test_internet_visitors_cannot_upload_unless_allowed(tmp_path):
     srv = LanShareServer(tmp_path / "in", lambda k, i: events.append(i))
     srv.start(port=0, host="127.0.0.1")
     try:
+        # M5: internet visitors are whoever arrives through the tunnel's own loopback listener
+        public = srv.start_public()
         up = f"/{srv.token}/upload?name=a.txt"
-        assert _post(srv.port, up, xff="203.0.113.50")[0] == 403, "internet visitor (via tunnel agent)"
-        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+        assert _post(public, up, xff="203.0.113.50")[0] == 403, "internet visitor (via tunnel agent)"
+        c = http.client.HTTPConnection("127.0.0.1", public, timeout=10)
         c.request("GET", f"/{srv.token}/", headers={"X-Forwarded-For": "203.0.113.50"})
         page = c.getresponse().read().decode()
         assert 'id="fab"' not in page, "no Send button for internet visitors"
+        srv.stop_public()
         assert _post(srv.port, up)[0] == 200, "LAN visitors still can"
+        public = srv.start_public()
         srv.allow_public_uploads = True
-        status, body = _post(srv.port, up, xff="203.0.113.50")
+        status, body = _post(public, up, xff="203.0.113.50")
         assert status == 200 and events[-1]["client"] == "203.0.113.50 (internet)"
     finally:
         srv.stop()
@@ -219,21 +223,57 @@ def test_visit_notice_redirect_back_to_secret_link(tmp_path):
     srv = LanShareServer(tmp_path / "in")
     srv.start(port=0, host="127.0.0.1")
     try:
-        def get(path, headers):
-            c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+        def get(path, headers, port=None):
+            c = http.client.HTTPConnection("127.0.0.1", port or srv.port, timeout=10)
             c.request("GET", path, headers=headers)
             r = c.getresponse()
             body = r.read().decode()
             c.close()
             return r, body
         host = "abc.loclx.io"
+        public = srv.start_public()            # internet visitors arrive on the tunnel's listener (M5)
         tunnel = {"Host": host, "X-Forwarded-For": "203.0.113.9"}
-        r, _ = get("/", {**tunnel, "Referer": f"https://{host}/{srv.token}/d/xyz/"})
+        r, _ = get("/", {**tunnel, "Referer": f"https://{host}/{srv.token}/d/xyz/"}, public)
         assert r.status == 302 and r.getheader("Location") == f"/{srv.token}/d/xyz/"
         for bad_ref in (f"https://evil.example/{srv.token}/", f"https://{host}/wrongtoken/", ""):
-            r, body = get("/", {**tunnel, "Referer": bad_ref} if bad_ref else tunnel)
+            r, body = get("/", {**tunnel, "Referer": bad_ref} if bad_ref else tunnel, public)
             assert r.status == 200 and "Almost there" in body and srv.token not in body
+        srv.stop_public()
         r, _ = get("/", {"Host": "192.168.0.103:8765"})
         assert r.status == 404, "LAN visitors without the link still get a bare 404"
+    finally:
+        srv.stop()
+
+
+def test_internet_decision_is_by_listener_never_by_headers(tmp_path):
+    """M5: X-Forwarded-For neither makes a LAN visitor public nor a tunnel visitor local."""
+    srv = LanShareServer(tmp_path / "in")
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        up = f"/{srv.token}/upload?name=a.txt"
+        public = srv.start_public()
+        assert srv.public_running and public != srv.port
+        for xff in (None, "192.168.0.50", "127.0.0.1"):
+            assert _post(public, up, xff=xff)[0] == 403, f"public listener, XFF={xff}"
+        # while internet sharing is on, loopback clients of the LAN listener count as internet visitors too
+        assert _post(srv.port, up)[0] == 403
+        srv.stop_public()
+        assert not srv.public_running
+        assert _post(srv.port, up, xff="203.0.113.7")[0] == 200, "a forged header doesn't make a LAN visitor public"
+        with pytest.raises(OSError):
+            c = http.client.HTTPConnection("127.0.0.1", public, timeout=2)
+            c.request("GET", "/")
+            c.getresponse()
+    finally:
+        srv.stop()
+    assert not srv.public_running
+
+
+def test_public_listener_is_loopback_only(tmp_path):
+    srv = LanShareServer(tmp_path / "in")
+    srv.start(port=0, host="127.0.0.1")
+    try:
+        srv.start_public()
+        assert srv._public_httpd.server_address[0] == "127.0.0.1"
     finally:
         srv.stop()
