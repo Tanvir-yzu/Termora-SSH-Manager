@@ -169,3 +169,47 @@ def test_lan_addresses_are_private_ipv4():
     for ip in ls.lan_addresses():
         addr = ipaddress.ip_address(ip)
         assert addr.version == 4 and addr.is_private and not addr.is_loopback
+
+
+def _idle_connections_are_capped(server_cls, start, port_of, stop):
+    """L3: with every slot taken by idle sockets, the next connection is closed at once."""
+    import socket
+    import time
+    old = server_cls.max_connections
+    server_cls.max_connections = 2
+    try:
+        srv = start()
+        try:
+            idle = [socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5) for _ in range(2)]
+            time.sleep(0.3)                                    # let the server accept both
+            extra = socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5)
+            extra.settimeout(5)
+            assert extra.recv(1) == b"", "the extra connection was closed by the server"
+            extra.close()
+            for s in idle:
+                s.close()
+            time.sleep(0.3)                                    # slots come back when requests end
+            ok = socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5)
+            ok.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            ok.settimeout(5)
+            assert ok.recv(12).startswith(b"HTTP/1."), "a free slot serves requests again"
+            ok.close()
+        finally:
+            stop(srv)
+    finally:
+        server_cls.max_connections = old
+
+
+def test_handler_timeout_is_longer_than_the_keepalive():
+    """L3: a silent client is dropped after 30 s, but the event stream (keep-alive every 15 s) survives."""
+    assert ls._Handler.timeout == ls.SOCKET_TIMEOUT == 30
+    assert ls.KEEPALIVE_SECONDS < ls.SOCKET_TIMEOUT
+
+
+def test_live_share_caps_concurrent_connections(term):
+    def start():
+        s = ls.LiveShare(term.snapshot, term.written.append, lambda: None, title="t")
+        s.start("127.0.0.1", 0)
+        return s
+    _idle_connections_are_capped(ls._Server, start, lambda s: int(s.url.split(":")[2].split("/")[0]),
+                                 lambda s: s.stop())

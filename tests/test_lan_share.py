@@ -354,3 +354,48 @@ def test_concurrent_uploads_are_capped(share):
         for _ in range(MAX_PARALLEL_UPLOADS):
             share._upload_slots.release()
     assert req(share, "POST", f"/{share.token}/upload?name=x.bin", body=b"x")[0].status == 200
+
+
+def _idle_connections_are_capped(server_cls, start, port_of, stop):
+    """L3: with every slot taken by idle sockets, the next connection is closed at once."""
+    import socket
+    import time
+    old = server_cls.max_connections
+    server_cls.max_connections = 2
+    try:
+        srv = start()
+        try:
+            idle = [socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5) for _ in range(2)]
+            time.sleep(0.3)                                    # let the server accept both
+            extra = socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5)
+            extra.settimeout(5)
+            assert extra.recv(1) == b"", "the extra connection was closed by the server"
+            extra.close()
+            for s in idle:
+                s.close()
+            time.sleep(0.3)                                    # slots come back when requests end
+            ok = socket.create_connection(("127.0.0.1", port_of(srv)), timeout=5)
+            ok.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            ok.settimeout(5)
+            assert ok.recv(12).startswith(b"HTTP/1."), "a free slot serves requests again"
+            ok.close()
+        finally:
+            stop(srv)
+    finally:
+        server_cls.max_connections = old
+
+
+# ----------------------------------------------------------------------------------- L3: timeouts and connection cap
+def test_handlers_have_a_socket_timeout():
+    from app.services import lan_share
+    assert lan_share._Handler.timeout == 30
+
+
+def test_lan_share_caps_concurrent_connections(tmp_path):
+    from app.services import lan_share
+
+    def start():
+        srv = LanShareServer(tmp_path / "in")
+        srv.start(port=0, host="127.0.0.1")
+        return srv
+    _idle_connections_are_capped(lan_share._QuietServer, start, lambda s: s.port, lambda s: s.stop())

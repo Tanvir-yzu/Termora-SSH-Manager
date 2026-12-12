@@ -39,6 +39,8 @@ MAX_INPUT = 4000
 MAX_QUEUE = 3000                 # messages waiting for one slow viewer before it gets a fresh snapshot
 INPUT_PER_SECOND = 60
 KEEPALIVE_SECONDS = 15
+SOCKET_TIMEOUT = 30              # must stay above KEEPALIVE_SECONDS so the event stream never times out
+MAX_CONNECTIONS = 64
 STATIC = {"xterm.js": "application/javascript", "xterm.css": "text/css", "viewer.js": "application/javascript",
           "viewer.css": "text/css"}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
@@ -334,6 +336,30 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
+    # At most MAX_CONNECTIONS requests are handled at once; extra sockets are closed straight away, so a
+    # flood of idle connections cannot exhaust threads. (Handlers also have a socket timeout.)
+    max_connections = MAX_CONNECTIONS
+
+    def server_activate(self) -> None:
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().server_activate()
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
     def handle_error(self, request, client_address) -> None:      # a viewer that went away is not an error
         pass
 
@@ -341,6 +367,7 @@ class _Server(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     share: LiveShare
     public = False                  # True on the listener the internet tunnel forwards to
+    timeout = SOCKET_TIMEOUT
     protocol_version = "HTTP/1.1"
     server_version = "TermoraLiveShare"
     sys_version = ""

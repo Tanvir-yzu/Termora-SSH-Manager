@@ -42,6 +42,8 @@ DEFAULT_MAX_UPLOAD = 8 * 1024 ** 3          # 8 GB
 DEFAULT_UPLOAD_QUOTA = 20 * 1024 ** 3       # total received per sharing session
 MIN_FREE_SPACE = 1024 ** 3                  # never fill the disk: keep at least 1 GB free
 MAX_PARALLEL_UPLOADS = 4
+MAX_CONNECTIONS = 64                        # requests handled at once per listener
+SOCKET_TIMEOUT = 30                         # seconds a client may stay silent mid-request
 CHUNK = 256 * 1024
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 # Received files with these endings run code or follow links when double-clicked in Explorer: ".txt" is
@@ -293,6 +295,30 @@ class _ZipSink:
 class _QuietServer(ThreadingHTTPServer):
     daemon_threads = True
 
+    # At most MAX_CONNECTIONS requests are handled at once; extra sockets are closed straight away, so a
+    # flood of idle connections cannot exhaust threads. (Handlers also have a socket timeout.)
+    max_connections = MAX_CONNECTIONS
+
+    def server_activate(self) -> None:
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().server_activate()
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
     def handle_error(self, request, client_address) -> None:
         """Phones and tunnel agents drop connections all the time (seeking, closing a tab): log quietly."""
         import sys
@@ -434,6 +460,7 @@ class LanShareServer:
 class _Handler(BaseHTTPRequestHandler):
     share: LanShareServer
     public = False          # True on the loopback listener the internet tunnel connects to
+    timeout = SOCKET_TIMEOUT
     server_version = "Termora"
     sys_version = ""
     protocol_version = "HTTP/1.1"
