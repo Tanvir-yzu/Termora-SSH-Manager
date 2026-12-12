@@ -26,8 +26,8 @@
       "release": {
         "tag": "plugin-live-share-v1.2.4",
         "asset": "live-share-1.2.4.zip",
-        "sha256": "d120c03a3623b4517acfbd20856e6c224886e4b9f64675a34aefc452a7ca3ed4",
-        "size": 98114
+        "sha256": "442c8bb2fb6da932f2978e90555603a92ece7a76d7df923df86aa274b7b74d39",
+        "size": 98457
       },
       "category": "productivity",
       "tags": [

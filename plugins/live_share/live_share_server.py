@@ -27,6 +27,7 @@ import secrets
 import socket
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -53,8 +54,17 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
 WAITING, WATCHING = "waiting", "watching"
 
 
+# Unicode categories that can disguise a name: format characters (bidi overrides such as U+202E, zero-width
+# joiners), controls and line/paragraph separators.
+_HIDDEN_CATEGORIES = {"Cf", "Cc", "Zl", "Zp"}
+
+
 def clean_name(name) -> str:
-    text = re.sub(r"[\x00-\x1f\x7f<>]", "", str(name or "")).strip()
+    """A viewer name safe to show: no markup, brackets (so nobody can fake "(internet, 1.2.3.4)" or
+    "[host]"), control, bidi or zero-width characters."""
+    text = "".join(c for c in str(name or "")
+                   if unicodedata.category(c) not in _HIDDEN_CATEGORIES and c not in "<>()[]")
+    text = re.sub(r"\s+", " ", text).strip()
     return text[:32] or "Guest"
 
 
@@ -107,6 +117,15 @@ class Viewer:
     @property
     def where(self) -> str:
         return f"internet, {self.ip}" if self.public else self.ip
+
+    @property
+    def origin(self) -> str:
+        return "INTERNET" if self.public else "LAN"
+
+    @property
+    def label(self) -> str:
+        """Origin first, so a name can never push it out of view or pretend to be something else."""
+        return f"{self.origin} · {self.name}"
 
     def describe(self) -> str:
         if self.state == WAITING:

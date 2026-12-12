@@ -177,7 +177,7 @@ class LiveSharePlugin:
     def show_viewers(self) -> None:
         share = self.share
         viewers = share.list() if share else []
-        items = [{"value": v.id, "label": f"{v.name} ({v.where})", "detail": v.describe(), "checked": False}
+        items = [{"value": v.id, "label": v.label, "detail": f"{v.describe()} · {v.ip}", "checked": False}
                  for v in viewers]
         self.panel.update("viewers", items=items)
         on = bool(share and share.running)
@@ -378,9 +378,9 @@ class LiveSharePlugin:
             return
         if len(viewers) == 1:
             v = viewers[0]
-            text = f"{v.name} ({v.where}) is asking to watch your terminal."
+            text = f"{v.label} ({v.ip}) is asking to watch your terminal."
         else:
-            names = ", ".join(f"{v.name} ({v.where})" for v in viewers[:3])
+            names = ", ".join(f"{v.label} ({v.ip})" for v in viewers[:3])
             more = f" and {len(viewers) - 3} more" if len(viewers) > 3 else ""
             text = f"{len(viewers)} people are asking to watch your terminal: {names}{more}."
         try:

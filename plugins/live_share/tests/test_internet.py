@@ -67,8 +67,9 @@ def test_internet_viewer_waits_even_with_auto_admit_and_the_host_sees_where_from
     v = json.loads(body)
     assert status == 200 and v["state"] == "waiting"              # never auto-admitted from the internet
     item = panel.get("viewers")["items"][0]
-    assert item["label"] == "Karim (internet, 203.0.113.9)"
-    assert "internet" in ctx.notifications[-1][1]
+    # L5: the origin comes first; the reported address is in the detail line
+    assert item["label"] == "INTERNET · Karim" and "203.0.113.9" in item["detail"]
+    assert "INTERNET" in ctx.notifications[-1][1]
     s = Stream(url, v["id"], v["key"])
     assert s.response.getheader("Cache-Control") == "no-store, no-transform"
     assert s.response.getheader("X-Accel-Buffering") == "no"
@@ -84,7 +85,7 @@ def test_internet_viewer_waits_even_with_auto_admit_and_the_host_sees_where_from
     panel.click("internet_stop")
     s.wait_for(lambda m: m["type"] == "ended" and "internet" in m["reason"])
     assert ctx.tunnel.stops == 1 and not ctx.tunnel.active
-    assert [i["label"] for i in panel.get("viewers")["items"]] == ["Rahim (127.0.0.1)"]
+    assert [i["label"] for i in panel.get("viewers")["items"]] == ["LAN · Rahim"]          # L5: origin first
     assert panel.get("public_link")["value"] == "" and panel.get("internet")["enabled"]
     with pytest.raises(OSError):
         request(url)

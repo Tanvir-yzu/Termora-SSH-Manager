@@ -120,7 +120,7 @@ def test_viewer_limit_and_name_cleaning(share, monkeypatch):
         share.admit(join(share, f"<b>{i}</b>")["id"])
     assert request(share.url + "join", "POST", {"name": "one too many"})[0] == 429
     assert all("<" not in v.name for v in share.list())
-    assert ls.clean_name("\x1b[31mx" + "y" * 50) == "[31mx" + "y" * 27
+    assert ls.clean_name("\x1b[31mx" + "y" * 50) == "31mx" + "y" * 28
 
 
 def test_auto_admit_and_output_already_in_the_snapshot_is_skipped(term):
@@ -275,3 +275,21 @@ def test_several_quick_joins_give_one_combined_notification(term, monkeypatch):
         assert calls == [["A"], ["B", "C"]]
     finally:
         share.stop()
+
+
+
+# ----------------------------------------------------------------------------------------- L5: names and origin
+def test_clean_name_removes_disguising_characters():
+    assert ls.clean_name("Rahim\u202e moc.evil") == "Rahim moc.evil"          # bidi override (Cf)
+    assert ls.clean_name("a\u200bb\u200dc\ufeffd") == "abcd"               # zero-width (Cf)
+    assert ls.clean_name("x\u2028y\u2029z\x85w") == "xyzw"                  # Zl, Zp, C1 control
+    assert ls.clean_name("Bob (LAN, 192.168.0.2) [host]") == "Bob LAN, 192.168.0.2 host"
+    assert ls.clean_name("\u202e\u200b") == "Guest"
+    assert ls.clean_name("Café 日本") == "Café 日本"
+
+
+def test_origin_is_shown_first(share):
+    lan = share.join("Rahim", "192.168.0.5")
+    web = share.join("INTERNET-looking LAN", "203.0.113.4", public=True)
+    assert lan.label == "LAN · Rahim"
+    assert web.label == "INTERNET · INTERNET-looking LAN"

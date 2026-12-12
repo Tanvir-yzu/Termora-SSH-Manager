@@ -56,7 +56,8 @@ def test_full_flow_watch_let_in_type_and_stop(env):
     assert v["state"] == "waiting"
     assert ctx.notifications and "Rahim" in ctx.notifications[0][1]
     items = panel.get("viewers")["items"]
-    assert items[0]["label"].startswith("Rahim (127.0.0.1)") and "asking" in items[0]["detail"]
+    # L5: origin first, the address moved to the detail line
+    assert items[0]["label"] == "LAN · Rahim" and "asking" in items[0]["detail"] and "127.0.0.1" in items[0]["detail"]
     assert panel.get("admit")["enabled"]
     s = Stream(url, v["id"], v["key"])
     s.wait_for(lambda m: m["type"] == "status" and m["state"] == "waiting")
@@ -132,7 +133,7 @@ def test_remove_and_late_joiner_gets_the_current_screen(env):
     sb = Stream(url, b["id"], b["key"])
     sb.wait_for(lambda m: m["type"] == "snapshot")
     panel.click("remove", viewers=[a["id"]])
-    assert [i["label"].split(" ")[0] for i in panel.get("viewers")["items"]] == ["B"]
+    assert [i["label"].split(" · ")[1] for i in panel.get("viewers")["items"]] == ["B"]
     assert request(url + "input", "POST", {"id": a["id"], "key": a["key"], "data": "x"})[0] == 403
 
 
