@@ -313,3 +313,11 @@ def test_internet_link_has_its_own_token_rotated_each_time(tmp_path):
         assert status(public, srv.public_token) == 200
     finally:
         srv.stop()
+
+
+def test_ngrok_start_never_carries_the_authtoken(monkeypatch):
+    """Info item: the token is stored once by `ngrok config add-authtoken`; starting a tunnel never passes it."""
+    monkeypatch.setenv("NGROK_AUTHTOKEN", "2abcDEFghiJKLmnoPQRstuVWXyz_0123456789ABCDEFGH")
+    args = Provider("ngrok", "ngrok", "ngrok", "").args(8765)
+    assert args[:3] == ["ngrok", "http", "127.0.0.1:8765"]
+    assert not any("authtoken" in a.lower() or "2abcDEF" in a for a in args)
