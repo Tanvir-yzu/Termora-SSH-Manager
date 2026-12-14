@@ -212,7 +212,8 @@ class TerminalSession(QWidget):
         self.term = TerminalWidget(
             self, font_family=s.get("terminal_font_family"), font_size=int(s.get("terminal_font_size")),
             scrollback=int(s.get("terminal_scrollback")), scheme=page.color_scheme(),
-            copy_on_select=bool(s.get("terminal_copy_on_select")))
+            copy_on_select=bool(s.get("terminal_copy_on_select")),
+            emulator="rust" if self.engine == "rust" else "pyte")      # the engine's own VT emulator
         view = self.term.view
         view.send.connect(self._send)
         view.suggestions_enabled = bool(s.get("terminal_suggestions"))

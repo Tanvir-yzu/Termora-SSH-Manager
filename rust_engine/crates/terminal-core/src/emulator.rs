@@ -242,6 +242,40 @@ impl Emulator {
             .join("\n")
     }
 
+    /// One entry per column, pyte-style: a wide character's second column has empty text.
+    /// `flags` bits: 1 bold, 2 italic, 4 underline, 8 reverse, 16 strikethrough, 32 dim.
+    pub fn line_cells(&self, line: i32) -> Vec<(String, String, String, u8)> {
+        let Some(l) = self.checked(line) else {
+            return Vec::new();
+        };
+        let row = &self.term.grid()[l];
+        (0..self.columns())
+            .map(|x| {
+                let cell = &row[Column(x)];
+                if is_spacer(cell) {
+                    return (String::new(), "default".into(), "default".into(), 0);
+                }
+                let f = cell.flags;
+                let mut bits = 0u8;
+                for (flag, bit) in [
+                    (Flags::BOLD, 1),
+                    (Flags::ITALIC, 2),
+                    (Flags::ALL_UNDERLINES, 4),
+                    (Flags::INVERSE, 8),
+                    (Flags::STRIKEOUT, 16),
+                    (Flags::DIM, 32),
+                ] {
+                    if f.intersects(flag) {
+                        bits |= bit;
+                    }
+                }
+                let mut text = String::new();
+                cell_text(cell, &mut text);
+                (text, color_name(cell.fg), color_name(cell.bg), bits)
+            })
+            .collect()
+    }
+
     pub fn line_runs(&self, line: i32) -> Vec<CellRun> {
         let Some(l) = self.checked(line) else {
             return Vec::new();
@@ -351,6 +385,19 @@ mod tests {
         assert_eq!(e.cursor(), (5, 0));
         let runs = e.line_runs(0);
         assert_eq!(runs[0].width, 10);
+        let cells = e.line_cells(0);
+        assert_eq!(cells.len(), 10);
+        assert_eq!((cells[0].0.as_str(), cells[1].0.as_str(), cells[2].0.as_str()), ("世", "", "界"));
+        assert_eq!(cells[4].0, "e\u{301}");
+    }
+
+    #[test]
+    fn cell_flags() {
+        let mut e = Emulator::new(10, 2, 10);
+        e.feed(b"\x1b[1;3;4;7;9mX\x1b[0mY");
+        let cells = e.line_cells(0);
+        assert_eq!(cells[0].3, 1 | 2 | 4 | 8 | 16);
+        assert_eq!((cells[1].0.as_str(), cells[1].3), ("Y", 0));
     }
 
     #[test]

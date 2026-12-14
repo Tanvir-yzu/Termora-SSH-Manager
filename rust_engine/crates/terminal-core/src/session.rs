@@ -21,7 +21,7 @@ use portable_pty::{ChildKiller, MasterPty};
 use crate::error::{EngineError, Result};
 use crate::process::{exit_info, ExitInfo, ExitState};
 use crate::pty::{self, clamp_size, PtyConfig};
-use crate::terminal_io::{has_text, ConptyHandshake, OutputBuffer, Pop, Utf8Stream, DEFAULT_CAPACITY};
+use crate::terminal_io::{ConptyHandshake, OutputBuffer, Pop, Utf8Stream, DEFAULT_CAPACITY};
 
 const READ_CHUNK: usize = 64 * 1024;
 /// After the child exits, ConPTY may still be rendering its last output. The console is closed once
@@ -29,19 +29,6 @@ const READ_CHUNK: usize = 64 * 1024;
 /// any progress at all (a consumer that stopped reading).
 const EXIT_QUIET: Duration = Duration::from_millis(200);
 const EXIT_STALL: Duration = Duration::from_secs(30);
-
-/// Windows: user input is held back until ConPTY's start-up handshake is answered (conhost mishandles
-/// keystrokes that arrive before it: a typed line ran and then reappeared at the next prompt). The
-/// cap covers Windows builds that never send the queries.
-const INPUT_GATE_TIMEOUT: Duration = Duration::from_millis(500);
-
-/// Items for the writer thread.
-enum Input {
-    /// Keystrokes from the user / application (held while the start-up gate is closed).
-    User(Vec<u8>),
-    /// Handshake replies: always written immediately.
-    Reply(&'static [u8]),
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadOutcome<T> {
@@ -58,7 +45,7 @@ pub struct Session {
     pid: Option<u32>,
     output: Arc<OutputBuffer>,
     exit: Arc<ExitState>,
-    input: Mutex<Option<Sender<Input>>>,
+    input: Mutex<Option<Sender<Vec<u8>>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
     decoder: Mutex<Utf8Stream>,
     closed: AtomicBool,
@@ -95,14 +82,12 @@ impl Session {
         let exit = Arc::new(ExitState::default());
         let mut threads = Vec::with_capacity(3);
 
-        let (tx, rx) = mpsc::channel::<Input>();
-        let gate_open = Arc::new(AtomicBool::new(!cfg!(windows)));
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
         let bytes_read = Arc::new(AtomicU64::new(0));
         let (out, counter) = (Arc::clone(&output), Arc::clone(&bytes_read));
         // Windows: answer ConPTY's start-up queries ourselves (see `ConptyHandshake`). The
         // reader keeps a sender only until the handshake window has passed.
         let mut handshake = cfg!(windows).then(|| (ConptyHandshake::default(), tx.clone()));
-        let gate = Arc::clone(&gate_open);
         threads.push(spawn_thread("termora-pty-reader", move || {
             let mut buf = vec![0u8; READ_CHUNK];
             loop {
@@ -115,18 +100,13 @@ impl Session {
                         if let Some((hs, reply)) = handshake.as_mut() {
                             let (data, answers) = hs.filter(chunk);
                             for answer in answers {
-                                let _ = reply.send(Input::Reply(answer));
+                                let _ = reply.send(answer.to_vec());
                             }
                             filtered = data;
                             chunk = &filtered;
                             if hs.done() {
                                 handshake = None; // drops the extra sender
                             }
-                        }
-                        // Open the input gate once the handshake is over and the program has
-                        // drawn real text (it is running and reading its console by then).
-                        if handshake.is_none() && !gate.load(Ordering::Relaxed) && has_text(chunk) {
-                            gate.store(true, Ordering::SeqCst);
                         }
                         if !chunk.is_empty() && !out.push(chunk) {
                             break;
@@ -139,36 +119,10 @@ impl Session {
             out.set_eof();
         })?);
 
-        let gate = Arc::clone(&gate_open);
         threads.push(spawn_thread("termora-pty-writer", move || {
-            let mut write = |data: &[u8]| writer.write_all(data).and_then(|_| writer.flush()).is_ok();
-            let deadline = Instant::now() + INPUT_GATE_TIMEOUT;
-            let mut held: Vec<Vec<u8>> = Vec::new();
-            let mut open = gate.load(Ordering::SeqCst);
-            loop {
-                if !open && (gate.load(Ordering::SeqCst) || Instant::now() >= deadline) {
-                    open = true;
-                    if !held.drain(..).all(|d| write(&d)) {
-                        return;
-                    }
-                }
-                let msg = if open {
-                    rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-                } else {
-                    rx.recv_timeout(Duration::from_millis(10))
-                };
-                let ok = match msg {
-                    Ok(Input::Reply(d)) => write(d),
-                    Ok(Input::User(d)) if open => write(&d),
-                    Ok(Input::User(d)) => {
-                        held.push(d);
-                        true
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => true,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => false,
-                };
-                if !ok {
-                    return;
+            for data in rx {
+                if writer.write_all(&data).and_then(|_| writer.flush()).is_err() {
+                    break;
                 }
             }
         })?);
@@ -243,7 +197,7 @@ impl Session {
             return Ok(());
         }
         match lock(&self.input).as_ref() {
-            Some(tx) if self.is_alive() => tx.send(Input::User(data.to_vec())).map_err(|_| EngineError::Closed),
+            Some(tx) if self.is_alive() => tx.send(data.to_vec()).map_err(|_| EngineError::Closed),
             _ => Err(EngineError::Closed),
         }
     }

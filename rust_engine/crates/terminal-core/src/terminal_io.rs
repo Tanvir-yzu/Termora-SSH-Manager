@@ -131,9 +131,11 @@ impl OutputBuffer {
 /// * `ESC[c`  (DA1, device attributes): recent conhost builds wait for this answer before letting the
 ///   child finish; without it a short `cmd /c echo` takes ~3.2 s instead of ~0.2 s (measured on
 ///   Windows 11 build 26300). The reply is `ESC[?6c`, the same one Termora's pyte screen gives.
-/// * `ESC[6n` (DSR, cursor position): sent because portable-pty sets `PSEUDOCONSOLE_INHERIT_CURSOR`.
-///   A fresh console's cursor is at row 1, column 1.
-pub const HANDSHAKE_REPLIES: [(&[u8], &[u8]); 2] = [(b"\x1b[c", b"\x1b[?6c"), (b"\x1b[6n", b"\x1b[1;1R")];
+/// * `ESC[6n` (DSR, cursor position, from `PSEUDOCONSOLE_INHERIT_CURSOR`): removed but **not answered**
+///   (empty reply). conhost does not consume an answer here; it is passed to the program as input,
+///   and `ESC[1;1R` is the F3 key: cmd then repeated the last command and PowerShell lost the first
+///   typed character. Removing the query also stops the screen layer from answering it.
+pub const HANDSHAKE_REPLIES: [(&[u8], &[u8]); 2] = [(b"\x1b[c", b"\x1b[?6c"), (b"\x1b[6n", b"")];
 /// The handshake is only looked for at the very start of the output.
 const HANDSHAKE_WINDOW: usize = 16 * 1024;
 
@@ -162,7 +164,9 @@ impl ConptyHandshake {
             if let Some(pos) = out.windows(query.len()).position(|w| w == *query) {
                 out.drain(pos..pos + query.len());
                 self.answered[i] = true;
-                replies.push(*reply);
+                if !reply.is_empty() {
+                    replies.push(*reply);
+                }
             }
         }
         (out, replies)
@@ -171,36 +175,6 @@ impl ConptyHandshake {
     pub fn done(&self) -> bool {
         self.answered.iter().all(|a| *a) || self.seen >= HANDSHAKE_WINDOW
     }
-}
-
-/// True when `chunk` contains printable text outside escape sequences (CSI, OSC, two-byte ESC).
-pub fn has_text(chunk: &[u8]) -> bool {
-    let mut i = 0;
-    while i < chunk.len() {
-        match chunk[i] {
-            0x1b => {
-                i += 1;
-                match chunk.get(i) {
-                    Some(b'[') => {
-                        i += 1;
-                        while i < chunk.len() && !(0x40..=0x7e).contains(&chunk[i]) {
-                            i += 1;
-                        }
-                    }
-                    Some(b']') => {
-                        while i < chunk.len() && chunk[i] != 0x07 && !(chunk[i] == b'\\' && chunk[i - 1] == 0x1b) {
-                            i += 1;
-                        }
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            b if b > 0x20 && b != 0x7f => return true,
-            _ => i += 1,
-        }
-    }
-    false
 }
 
 /// Incremental UTF-8 decoder: invalid bytes become U+FFFD, but a code point split across two
@@ -283,18 +257,10 @@ mod tests {
         assert_eq!(h.filter(b"\x1b[?25l"), (b"\x1b[?25l".to_vec(), vec![]));
         let (out, replies) = h.filter(b"\x1b[1t\x1b[6n\x1b[c\x1b[?1004h");
         assert_eq!(out, b"\x1b[1t\x1b[?1004h".to_vec());
-        assert_eq!(replies, vec![&b"\x1b[?6c"[..], &b"\x1b[1;1R"[..]]);
+        assert_eq!(replies, vec![&b"\x1b[?6c"[..]]); // the cursor query is stripped, never answered
         assert!(h.done());
         // A program's own queries later on are passed through untouched.
         assert_eq!(h.filter(b"\x1b[6n\x1b[c"), (b"\x1b[6n\x1b[c".to_vec(), vec![]));
-    }
-
-    #[test]
-    fn text_detection_ignores_escape_sequences() {
-        assert!(!has_text(b"\x1b[1t\x1b[?1004h\x1b[?9001h\x1b[?7l\r\n "));
-        assert!(!has_text(b"\x1b]0;C:\\cmd.exe\x07\x1b]0;t\x1b\\"));
-        assert!(has_text(b"\x1b[?25lMicrosoft Windows"));
-        assert!(has_text("\x1b[0m世界".as_bytes()));
     }
 
     #[test]

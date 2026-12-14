@@ -115,6 +115,22 @@ fn short_command_exits_promptly() {
     assert!(!out.contains("\x1b[6n"), "start-up query leaked: {out:?}");
 }
 
+/// Regression: answering ConPTY's start-up cursor query leaked `ESC[1;1R` (the F3 key) into the
+/// program's input, so PowerShell lost the first typed character ("rite-Output").
+#[cfg(windows)]
+#[test]
+fn powershell_receives_first_keystroke() {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let ps = format!(r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe");
+    let s = Session::spawn(&config(vec![ps, "-NoLogo".into(), "-NoProfile".into()])).unwrap();
+    let (_, eof) = read_until(&s, 30, |o| o.contains("PS "));
+    assert!(!eof, "powershell exited");
+    s.write(b"Write-Output (\"FIRST\" + (40+2))\r").unwrap();
+    let (out, _) = read_until(&s, 30, |o| o.contains("FIRST42") || o.contains("CommandNotFound"));
+    assert!(plain(&out).contains("FIRST42"), "first keystroke lost: {out:?}");
+    s.close(Duration::from_secs(5));
+}
+
 #[test]
 fn nonzero_exit_code() {
     let s = Session::spawn(&config(shell_c("exit 7"))).unwrap();

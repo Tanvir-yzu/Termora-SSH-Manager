@@ -1996,6 +1996,9 @@ dependencies = [
 [[package]]
 name = "termora-shell"
 version = "0.1.0"
+dependencies = [
+ "terminal-core",
+]
 
 [[package]]
 name = "thiserror"

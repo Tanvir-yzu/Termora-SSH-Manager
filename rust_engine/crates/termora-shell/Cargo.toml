@@ -11,3 +11,6 @@ name = "termora-shell"
 path = "src/main.rs"
 
 [dependencies]
+
+[dev-dependencies]
+terminal-core.workspace = true

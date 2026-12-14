@@ -5,6 +5,9 @@
 * ``pwsh``       – PowerShell 7+, only offered when installed
 * ``ssh``        – a saved server, through native OpenSSH (built by ``SSHCommandBuilder``)
 * ``adb``        – an Android device shell (``adb -s <serial> shell``); commands run on the phone
+* ``bash`` ``zsh`` ``fish`` ``nu`` – other installed shells (Windows: Git Bash for ``bash``), offered
+  only when found and, on Linux, only when they differ from the login shell already shown as ``cmd``
+* ``termora``    – Termora Shell, the built-in Rust shell (``termora-shell``), when it is bundled/built
 
 On Linux the ``cmd`` kind is the user's login shell (``$SHELL``, usually bash), so every "new terminal"
 action works unchanged; ``powershell`` does not exist there and ``pwsh`` is offered when installed.
@@ -21,7 +24,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-LOCAL_KINDS = ("cmd", "powershell", "pwsh")
+LOCAL_KINDS = ("cmd", "powershell", "pwsh", "bash", "zsh", "fish", "nu", "termora")
+EXTRA_SHELLS = ("bash", "zsh", "fish", "nu")
 ADB_KIND = "adb"
 _PRIVATE_ENV_PREFIXES = ("OSM_", "SSH_ASKPASS", "PYINSTALLER_", "_MEIPASS", "_PYI_")
 _PRIVATE_ENV = {"PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"}
@@ -66,7 +70,48 @@ def _shell_title() -> str:
     return {"bash": "Bash", "zsh": "Zsh", "fish": "Fish", "sh": "Shell"}.get(name, name.capitalize() or "Terminal")
 
 
-LOCAL_TITLES = {"cmd": _shell_title(), "powershell": "PowerShell", "pwsh": "PowerShell 7"}
+LOCAL_TITLES = {"cmd": _shell_title(), "powershell": "PowerShell", "pwsh": "PowerShell 7", "bash": "Bash",
+                "zsh": "Zsh", "fish": "Fish", "nu": "Nushell", "termora": "Termora Shell"}
+TERMORA_SHELL_ENV = "TERMORA_SHELL_BIN"      # override the termora-shell executable (development)
+
+
+def termora_shell_executable() -> str | None:
+    """The bundled ``termora-shell`` next to the application, or a development build in rust_engine/."""
+    name = "termora-shell.exe" if IS_WINDOWS else "termora-shell"
+    override = os.environ.get(TERMORA_SHELL_ENV)
+    if override:
+        return override if Path(override).is_file() else None
+    import config
+
+    base = config.app_base_dir()
+    for cand in (base / name, base / "rust_engine" / "target" / "release" / name,
+                 base / "rust_engine" / "target" / "debug" / name):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _git_bash() -> str | None:
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramW6432", ""),
+                 str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs")):
+        if base:
+            exe = Path(base, "Git", "bin", "bash.exe")
+            if exe.is_file():
+                return str(exe)
+    return None
+
+
+def _extra_shell(kind: str) -> str | None:
+    if IS_WINDOWS:
+        if kind == "bash":
+            return _git_bash()          # System32\bash.exe is the WSL launcher, not a local shell
+        found = shutil.which(f"{kind}.exe")
+        return found
+    found = shutil.which(kind)
+    login = _posix_shell()
+    if found and login and Path(found).resolve() == Path(login).resolve():
+        return None                     # already offered as the default "cmd" entry
+    return found
 
 
 def _system32() -> Path:
@@ -74,6 +119,10 @@ def _system32() -> Path:
 
 
 def local_executable(kind: str) -> str | None:
+    if kind == "termora":
+        return termora_shell_executable()
+    if kind in EXTRA_SHELLS:
+        return _extra_shell(kind)
     if not IS_WINDOWS:
         if kind == "cmd":
             return _posix_shell()
@@ -109,6 +158,12 @@ def local_command(kind: str) -> list[str]:
         raise FileNotFoundError(f"{LOCAL_TITLES.get(kind, kind)} is not installed on this computer.")
     if kind in ("powershell", "pwsh"):
         return [exe, "-NoLogo"]
+    if kind == "termora":
+        return [exe]
+    if kind == "bash":
+        return [exe, "--login", "-i"]
+    if kind in ("zsh", "fish", "nu"):
+        return [exe, "-l"]
     if not IS_WINDOWS:
         return [exe, "-l"]      # a login shell reads ~/.profile, like a desktop terminal does
     return [exe]
@@ -120,6 +175,13 @@ def local_environment(base: dict[str, str] | None = None) -> dict[str, str]:
         if key.upper().startswith(_PRIVATE_ENV_PREFIXES) or key.upper() in _PRIVATE_ENV:
             env.pop(key)
     env.setdefault("TERM_PROGRAM", "Termora")
+    if "TERMORA_SHELL_HISTORY" not in env:
+        try:
+            import config
+
+            env["TERMORA_SHELL_HISTORY"] = str(config.data_dir() / "termora_shell_history")
+        except Exception:  # noqa: BLE001 - history is optional
+            pass
     if not IS_WINDOWS:
         env["TERM"] = "xterm-256color"
     return env

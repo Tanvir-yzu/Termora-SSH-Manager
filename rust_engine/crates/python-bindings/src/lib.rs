@@ -257,6 +257,12 @@ impl PyEmulator {
         self.inner.line_text(line)
     }
 
+    /// One (text, fg, bg, flags) tuple per column; flags: 1 bold, 2 italic, 4 underline, 8 reverse,
+    /// 16 strikethrough, 32 dim. A wide character's second column has text "".
+    fn line_cells(&self, line: i32) -> Vec<(String, String, String, u8)> {
+        self.inner.line_cells(line)
+    }
+
     fn screen_text(&self) -> String {
         self.inner.screen_text()
     }

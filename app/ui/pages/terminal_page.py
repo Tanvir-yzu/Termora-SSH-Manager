@@ -305,7 +305,8 @@ class TerminalPage(Page):
         keys = {"cmd": SHORTCUTS["new_cmd"], "powershell": SHORTCUTS["new_powershell"], "pwsh": SHORTCUTS["new_pwsh"]}
         for prof in available_local_profiles():
             a = m.addAction(icons.icon("terminal", muted, 16), prof.title, lambda k=prof.kind: self.open_local(k))
-            a.setShortcut(QKeySequence(keys[prof.kind]))
+            if prof.kind in keys:
+                a.setShortcut(QKeySequence(keys[prof.kind]))
         m.addSeparator()
         servers = self.ctx.servers.list()
         if servers:
