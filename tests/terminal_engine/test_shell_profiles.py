@@ -34,6 +34,19 @@ def test_termora_shell_override(monkeypatch, tmp_path):
     assert profiles.termora_shell_executable() is None
 
 
+def test_termora_shell_found_in_pyinstaller_bundle(monkeypatch, tmp_path):
+    """Packaged builds: PyInstaller 6 puts termora-shell in _internal (sys._MEIPASS), not next to the exe."""
+    monkeypatch.delenv(profiles.TERMORA_SHELL_ENV, raising=False)
+    bundle = tmp_path / "_internal"
+    bundle.mkdir()
+    exe = bundle / ("termora-shell.exe" if sys.platform == "win32" else "termora-shell")
+    exe.write_bytes(b"")
+    import config
+    monkeypatch.setattr(config, "app_base_dir", lambda: tmp_path)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    assert profiles.termora_shell_executable() == str(exe)
+
+
 def test_commands_for_extra_shells(monkeypatch):
     monkeypatch.setattr(profiles, "_extra_shell", lambda kind: f"/x/{kind}")
     assert local_command("bash") == ["/x/bash", "--login", "-i"]

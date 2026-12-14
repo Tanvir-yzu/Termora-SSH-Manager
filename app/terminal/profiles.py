@@ -84,7 +84,8 @@ def termora_shell_executable() -> str | None:
     import config
 
     base = config.app_base_dir()
-    for cand in (base / name, base / "rust_engine" / "target" / "release" / name,
+    bundle = Path(getattr(sys, "_MEIPASS", base))      # PyInstaller 6 puts binaries in _internal\
+    for cand in (bundle / name, base / name, base / "rust_engine" / "target" / "release" / name,
                  base / "rust_engine" / "target" / "debug" / name):
         if cand.is_file():
             return str(cand)
@@ -176,12 +177,12 @@ def local_environment(base: dict[str, str] | None = None) -> dict[str, str]:
             env.pop(key)
     env.setdefault("TERM_PROGRAM", "Termora")
     if "TERMORA_SHELL_HISTORY" not in env:
-        try:
-            import config
+        import contextlib
 
+        import config
+
+        with contextlib.suppress(OSError):           # no data dir: Termora Shell keeps history in memory
             env["TERMORA_SHELL_HISTORY"] = str(config.data_dir() / "termora_shell_history")
-        except Exception:  # noqa: BLE001 - history is optional
-            pass
     if not IS_WINDOWS:
         env["TERM"] = "xterm-256color"
     return env
