@@ -20,6 +20,9 @@ use pyo3::types::{PyBytes, PyDict, PyString};
 
 use terminal_core::{Emulator, EmulatorEvent, EngineError, PtyConfig, ReadOutcome, Session};
 
+#[cfg(feature = "ssh")]
+mod ssh;
+
 create_exception!(termora_engine, TerminalEngineError, PyException, "Base error of the native terminal engine.");
 create_exception!(termora_engine, SpawnError, TerminalEngineError, "The program could not be started in a PTY.");
 create_exception!(termora_engine, SessionClosed, TerminalEngineError, "The session has ended or was closed.");
@@ -33,7 +36,7 @@ fn to_py(err: EngineError) -> PyErr {
     }
 }
 
-fn as_bytes(data: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+pub(crate) fn as_bytes(data: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
     if let Ok(s) = data.cast::<PyString>() {
         return Ok(s.to_str()?.as_bytes().to_vec());
     }
@@ -47,7 +50,7 @@ fn dim(v: i64) -> u16 {
     v.clamp(0, u16::MAX as i64) as u16
 }
 
-fn millis(ms: i64) -> Duration {
+pub(crate) fn millis(ms: i64) -> Duration {
     Duration::from_millis(ms.max(0) as u64)
 }
 
@@ -296,7 +299,7 @@ fn health_check(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("arch", std::env::consts::ARCH)?;
     d.set_item("pty", if cfg!(windows) { "conpty" } else { "openpty" })?;
     d.set_item("emulator", "alacritty_terminal")?;
-    d.set_item("ssh", false)?;
+    d.set_item("ssh", cfg!(feature = "ssh"))?;
     Ok(d)
 }
 
@@ -315,5 +318,7 @@ fn termora_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("TerminalEngineError", m.py().get_type::<TerminalEngineError>())?;
     m.add("SpawnError", m.py().get_type::<SpawnError>())?;
     m.add("SessionClosed", m.py().get_type::<SessionClosed>())?;
+    #[cfg(feature = "ssh")]
+    ssh::register(m)?;
     Ok(())
 }

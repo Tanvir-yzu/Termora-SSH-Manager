@@ -88,6 +88,10 @@ class EngineSession(QObject):
     def start(self, args: list[str], env: dict[str, str], cols: int, rows: int, cwd: str | None = None) -> None:
         if self._inner is None:
             raise EngineUnavailableError(self.selection.error or "No terminal engine is available.")
+        from app.terminal.engine.native_ssh import NativeSshSession
+        if isinstance(self._inner, NativeSshSession):        # this pane used native SSH before
+            self._detach()
+            self._attach(self._manager.backend(self.engine).create_session(self, self._job))
         try:
             self._inner.start(args, env, cols, rows, cwd=cwd)
             return
@@ -102,6 +106,15 @@ class EngineSession(QObject):
         self.fallback_reason = f"The Rust engine could not start this session ({reason}). Using the Python engine."
         self.engine_changed.emit(self)
         self._inner.start(args, env, cols, rows, cwd=cwd)
+
+    def use_session(self, inner: BackendSession) -> None:
+        """Replace the (not yet started) backend session, e.g. with a native SSH session on the same
+        engine. The pane keeps its signal connections because they go through this facade."""
+        if self.running:
+            raise RuntimeError("cannot replace a running session")
+        self._detach()
+        inner.setParent(self)
+        self._attach(inner)
 
     def write(self, text: str) -> None:
         if self._inner is not None:

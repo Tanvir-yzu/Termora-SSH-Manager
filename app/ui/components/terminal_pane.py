@@ -411,6 +411,10 @@ class TerminalSession(QWidget):
         self._after_start()
 
     def _spawn_ssh(self) -> None:
+        mod = self._native_ssh_module()
+        if mod is not None:
+            self._spawn_native_ssh(mod)
+            return
         try:
             inv = self.ctx.builder.ssh_interactive(self.server)
         except Exception as e:  # noqa: BLE001
@@ -425,13 +429,46 @@ class TerminalSession(QWidget):
             log.exception("PTY spawn failed")
             self._abort(f"Could not start ssh.exe: {e}")
             return
+        self._ssh_started()
+
+    def _ssh_started(self, via: str = "") -> None:
         self.history_id = self.ctx.history.start(self.server, "terminal", "active")
         self.ctx.bus.server_connected.emit(self.server)
         self.ctx.servers.touch_connected(self.server.id)
-        self.ctx.log_activity("terminal", f"Opened terminal session to {self.server.name} ({self.server.target})",
-                              server=self.server)
+        self.ctx.log_activity("terminal", f"Opened terminal session to {self.server.name} ({self.server.target})"
+                              + (f" {via}" if via else ""), server=self.server)
         self.ctx.bus.history_changed.emit()
         self._after_start()
+
+    # -- native SSH (optional, Rust engine) -----------------------------------------------------------
+    def _native_ssh_module(self):
+        """The native engine module when this pane should use native SSH, else None."""
+        if not bool(self.ctx.settings.get("terminal_native_ssh")) or self.engine != "rust":
+            return None
+        engines = getattr(self.ctx, "terminal_engines", None)
+        mod = engines.backend("rust")._load() if engines is not None else None
+        from app.terminal.engine.native_ssh import available
+        return mod if available(mod) else None
+
+    def _spawn_native_ssh(self, mod) -> None:
+        from app.terminal.engine.native_ssh import NativeSshSession, params_for
+        try:
+            params = params_for(self.ctx, self.server)
+        except ValueError as e:
+            self._abort(str(e))
+            return
+        native = NativeSshSession(mod)
+        native.connected.connect(self._on_native_connected)
+        native.failed.connect(self._abort)
+        self.session.use_session(native)
+        cols, rows = self._grid()
+        self.term.view.write_local("\x1b[90mUsing the native Rust SSH client.\x1b[0m\n")
+        native.connect(params, cols, rows)
+
+    def _on_native_connected(self, fingerprint: str) -> None:
+        if fingerprint:
+            self.term.view.write_local(f"\x1b[90mHost key verified: {fingerprint}\x1b[0m\n")
+        self._ssh_started("(native SSH)")
 
     def _hook_info(self) -> dict:
         return {"kind": self.profile.kind, "title": self.title, "server": self.server if self.is_ssh else None}

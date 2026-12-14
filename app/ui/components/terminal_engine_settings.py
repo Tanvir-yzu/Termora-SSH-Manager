@@ -147,9 +147,15 @@ class TerminalEngineSettings(QWidget):
         self.fallback.setToolTip("When the Rust engine cannot start a session, start it with the Python engine "
                                  "instead (you will see a notice in the pane). Running sessions are never moved.")
         self.rust_enabled = QCheckBox("Enable the Rust engine (when off, Auto mode always uses Python)")
+        self.native_ssh = QCheckBox("Use the native Rust SSH client for SSH terminals (experimental)")
+        self.native_ssh.setToolTip(
+            "SSH panes that run on the Rust engine connect with Termora's built-in SSH client instead of ssh.exe.\n"
+            "Host keys are checked against the same known_hosts file. Password, key and agent login are\n"
+            "supported; ssh_config options, jump hosts and keyboard-interactive login are not (use OpenSSH).")
         form.addRow("Default shell", self.default_shell)
         form.addRow("", self.fallback)
         form.addRow("", self.rust_enabled)
+        form.addRow("", self.native_ssh)
         v.addWidget(box)
 
         self.btn_check = button("Run health check", "refresh", tooltip="Start a short test session with each engine",
@@ -167,7 +173,8 @@ class TerminalEngineSettings(QWidget):
         v.addLayout(row)
         v.addStretch(1)
 
-        for sig in (self.default_shell.currentIndexChanged, self.fallback.toggled, self.rust_enabled.toggled):
+        for sig in (self.default_shell.currentIndexChanged, self.fallback.toggled, self.rust_enabled.toggled,
+                    self.native_ssh.toggled):
             sig.connect(lambda *_: self._changed())
         self.engines.health_changed.connect(self._on_health)
         self.load()
@@ -203,7 +210,7 @@ class TerminalEngineSettings(QWidget):
 
     def pending_config(self) -> TerminalEngineConfig:
         return TerminalEngineConfig(self.selected_engine(), self.fallback.isChecked(), self.rust_enabled.isChecked(),
-                                    self.default_shell.currentData() or "powershell")
+                                    self.default_shell.currentData() or "powershell", self.native_ssh.isChecked())
 
     def load(self, cfg: TerminalEngineConfig | None = None) -> None:
         """Show ``cfg`` (default: the saved settings) in the form."""
@@ -215,6 +222,7 @@ class TerminalEngineSettings(QWidget):
             self.default_shell.setCurrentIndex(max(0, i))
             self.fallback.setChecked(saved.fallback_enabled)
             self.rust_enabled.setChecked(saved.rust_engine_enabled)
+            self.native_ssh.setChecked(saved.native_ssh)
         finally:
             self._loading = False
         self._changed()
@@ -256,6 +264,10 @@ class TerminalEngineSettings(QWidget):
                                                             pending.rust_engine_enabled, pending.default_shell))
         auto.set_status("healthy", f"Uses {ENGINE_TITLES[auto_sel.engine]}")
         auto.detail.setText(auto_sel.reason)
+        rust_mod = self.engines.backend(ENGINE_RUST)
+        ssh_ok = (pending.rust_engine_enabled and getattr(rust_mod, "is_available", lambda: False)()
+                  and hasattr(rust_mod._load(), "SshSession"))
+        self.native_ssh.setEnabled(bool(ssh_ok) or self.native_ssh.isChecked())
         rust_card = self.cards[ENGINE_RUST]
         rust_card.setProperty("disabled", not pending.rust_engine_enabled)
         repolish(rust_card)
@@ -321,7 +333,7 @@ class TerminalEngineSettings(QWidget):
             show_error(self, "Terminal engine", e)
             return False
         for key in (engine_config.KEY_ENGINE, engine_config.KEY_FALLBACK, engine_config.KEY_RUST_ENABLED,
-                    engine_config.KEY_DEFAULT_SHELL):
+                    engine_config.KEY_DEFAULT_SHELL, engine_config.KEY_NATIVE_SSH):
             self.ctx.bus.settings_changed.emit(key)
         self._changed()
         self._update_sessions()
@@ -335,4 +347,5 @@ class TerminalEngineSettings(QWidget):
         d = engine_config.DEFAULTS
         self.load(TerminalEngineConfig(d[engine_config.KEY_ENGINE], d[engine_config.KEY_FALLBACK],
                                        d[engine_config.KEY_RUST_ENABLED],
-                                       self.default_shell.currentData() or "powershell"))
+                                       self.default_shell.currentData() or "powershell",
+                                       d[engine_config.KEY_NATIVE_SSH]))

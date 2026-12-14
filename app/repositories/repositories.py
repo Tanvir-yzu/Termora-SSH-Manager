@@ -444,6 +444,7 @@ class SettingsRepository:
         "terminal_engine": "auto",              # "auto" | "python" | "rust" (app/terminal/engine/config.py)
         "terminal_engine_fallback": True,       # use the Python engine if the Rust engine cannot start
         "terminal_rust_enabled": True,
+        "terminal_native_ssh": False,           # experimental: Rust SSH client instead of ssh.exe
         "ai_max_retries": 2,
         "ai_fallback_enabled": False,
         "ai_command_execution": "ask",        # "ask" (approve each command) or "disabled"
