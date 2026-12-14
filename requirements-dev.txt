@@ -6,3 +6,4 @@ paramiko==5.1.0        # local fake SSH server for integration tests only (never
 ruff==0.17.6
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
+maturin>=1.7,<2          # builds the optional Rust terminal engine (scripts/build_rust_engine.*)

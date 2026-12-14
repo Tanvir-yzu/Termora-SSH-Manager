@@ -130,7 +130,7 @@ class NativeSshSession(BackendSession):
         except m.TerminalEngineError as e:
             self.failed.emit(str(e))
             return
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.exception("native SSH failed")
             self.failed.emit(f"Native SSH failed: {e}")
             return

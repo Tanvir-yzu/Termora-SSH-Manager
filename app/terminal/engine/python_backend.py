@@ -9,7 +9,11 @@ import sys
 
 from PySide6.QtCore import QObject
 
-from app.terminal.engine.engine_interface import BackendSession, EngineHealth, TerminalBackend
+from app.terminal.engine.engine_interface import (
+    BackendSession,
+    EngineHealth,
+    TerminalBackend,
+)
 from app.terminal.jobs import ProcessJob
 
 _PTY_DIST = "pywinpty" if sys.platform == "win32" else "ptyprocess"

@@ -16,7 +16,8 @@ Used for panes that run on the Rust engine. Differences from the pyte screen:
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from pyte.screens import Char
 
@@ -31,7 +32,7 @@ SGR_MOUSE = 1006 << 5
 
 
 class _Cursor:
-    __slots__ = ("x", "y", "hidden")
+    __slots__ = ("hidden", "x", "y")
 
     def __init__(self, x: int = 0, y: int = 0, hidden: bool = False):
         self.x, self.y, self.hidden = x, y, hidden

@@ -4,10 +4,12 @@ Run off the GUI thread (they take ~0.1-1 s). Also used by ``Termora.exe --self-t
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
 
+log = logging.getLogger(__name__)
 MARKER = "termora-engine-selftest"
 
 
@@ -68,8 +70,8 @@ def run_python_self_test(timeout: float = 10.0) -> tuple[bool, str]:
     finally:
         try:
             proc.terminate(force=True)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001 - the test process may already be gone
+            log.debug("self-test cleanup: %s", e)
     ms = (time.monotonic() - start) * 1000
     if MARKER in "".join(out):
         return True, f"Self-test passed ({ms:.0f} ms)."

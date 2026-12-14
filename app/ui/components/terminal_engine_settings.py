@@ -9,12 +9,30 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout,
-                               QGroupBox, QHBoxLayout, QLabel, QRadioButton, QScrollArea, QSizePolicy,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QRadioButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.terminal.engine import config as engine_config
-from app.terminal.engine.config import ENGINE_AUTO, ENGINE_PYTHON, ENGINE_RUST, TerminalEngineConfig
+from app.terminal.engine.config import (
+    ENGINE_AUTO,
+    ENGINE_PYTHON,
+    ENGINE_RUST,
+    TerminalEngineConfig,
+)
 from app.terminal.engine.engine_interface import EngineHealth
 from app.terminal.engine.engine_manager import ENGINE_TITLES, TerminalEngineManager
 from app.ui.components.widgets import button, label, repolish, show_error
@@ -24,8 +42,8 @@ log = logging.getLogger(__name__)
 CARDS = (
     (ENGINE_PYTHON, "Python Engine", "Existing compatible terminal backend (pywinpty / ptyprocess, pyte)."),
     (ENGINE_RUST, "Rust Engine", "Native terminal backend: Rust PTY, process and I/O management."),
-    (ENGINE_AUTO, "Auto Mode", "Automatically choose an available backend: Rust when it is installed and "
-                               "healthy, otherwise Python."),
+    (ENGINE_AUTO, "Auto Mode", ("Automatically choose an available backend: Rust when it is installed and "
+                                "healthy, otherwise Python.")),
 )
 PILL_STATE = {"healthy": "ok", "unhealthy": "bad", "unavailable": "warn", "checking": "todo"}
 
@@ -62,7 +80,7 @@ class EngineCard(QFrame):
             lay.addWidget(w)
         lay.addStretch(1)
 
-    def mousePressEvent(self, e) -> None:  # noqa: N802 - Qt naming
+    def mousePressEvent(self, e) -> None:
         if e.button() == Qt.LeftButton:
             self.radio.setChecked(True)
         super().mousePressEvent(e)
@@ -191,11 +209,11 @@ class TerminalEngineSettings(QWidget):
         for c in range(3):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
 
-    def resizeEvent(self, e) -> None:  # noqa: N802 - Qt naming
+    def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         self._layout_cards(3 if self.width() >= 760 else 1)
 
-    def showEvent(self, e) -> None:  # noqa: N802 - Qt naming
+    def showEvent(self, e) -> None:
         super().showEvent(e)
         self._update_sessions()
         if not self._health and not self._checking:

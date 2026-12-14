@@ -9,7 +9,12 @@ from app.core.context import AppContext
 from app.core.openssh import detect
 from app.security.credentials import CredentialStore
 from app.terminal import profiles
-from app.terminal.profiles import LOCAL_KINDS, LOCAL_TITLES, available_local_profiles, local_command
+from app.terminal.profiles import (
+    LOCAL_KINDS,
+    LOCAL_TITLES,
+    available_local_profiles,
+    local_command,
+)
 
 
 def test_every_kind_has_a_title_and_unavailable_shells_are_hidden(monkeypatch):

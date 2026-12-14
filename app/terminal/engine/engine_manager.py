@@ -20,7 +20,12 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, Signal
 
 from app.terminal.engine import config as engine_config
-from app.terminal.engine.config import ENGINE_AUTO, ENGINE_PYTHON, ENGINE_RUST, TerminalEngineConfig
+from app.terminal.engine.config import (
+    ENGINE_AUTO,
+    ENGINE_PYTHON,
+    ENGINE_RUST,
+    TerminalEngineConfig,
+)
 from app.terminal.engine.engine_interface import EngineHealth, TerminalBackend
 from app.terminal.engine.python_backend import PythonBackend
 from app.terminal.engine.rust_backend import RustBackend

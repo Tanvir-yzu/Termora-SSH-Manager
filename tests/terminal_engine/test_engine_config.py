@@ -8,7 +8,7 @@ from app.terminal.engine.config import TerminalEngineConfig
 
 
 class FakeSettings(dict):
-    def get(self, key, default=None):  # noqa: D401 - dict.get signature
+    def get(self, key, default=None):
         return super().get(key, default)
 
     def set(self, key, value):

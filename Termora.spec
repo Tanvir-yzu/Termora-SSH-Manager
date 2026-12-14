@@ -35,12 +35,26 @@ else:
     pty_imports = ["ptyprocess"]
     keyring_imports = ["keyring.backends.SecretService", "keyring.backends.kwallet", "keyring.backends.libsecret"]
 
+# Optional native terminal engine (scripts/build_rust_engine.ps1 / .sh). Bundled when present; a build
+# without it is valid and uses the Python engine (Settings -> Terminal shows it as unavailable).
+engine_imports, engine_binaries = [], []
+try:
+    import termora_engine  # noqa: F401
+    engine_imports = ["termora_engine"]
+except ImportError:
+    print("NOTE: termora_engine is not installed - building without the Rust terminal engine")
+shell_exe = root / "rust_engine" / "target" / "release" / ("termora-shell.exe" if WINDOWS else "termora-shell")
+if shell_exe.is_file():
+    engine_binaries = [(str(shell_exe), ".")]          # next to Termora(.exe): profiles.termora_shell_executable()
+else:
+    print("NOTE: termora-shell is not built - Termora Shell will not be offered")
+
 app_a = Analysis(
     [str(root / "main.py")],
     pathex=[str(root)],
-    binaries=pty_binaries,
+    binaries=pty_binaries + engine_binaries,
     datas=[(str(root / "resources"), "resources")],
-    hiddenimports=keyring_imports + pty_imports,
+    hiddenimports=keyring_imports + pty_imports + engine_imports,
     excludes=excludes,
     noarchive=False,
 )

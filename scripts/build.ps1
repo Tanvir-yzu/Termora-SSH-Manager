@@ -5,7 +5,7 @@
   powershell -ExecutionPolicy Bypass -File scripts\build.ps1            # tests + build
   powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -SkipTests
 #>
-param([switch]$SkipTests, [switch]$Zip, [switch]$Installer, [string]$DistPath = "dist")
+param([switch]$SkipTests, [switch]$Zip, [switch]$Installer, [switch]$SkipRust, [string]$DistPath = "dist")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
@@ -28,6 +28,15 @@ if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
 
 & $Py scripts\make_assets.py
 if ($LASTEXITCODE -ne 0) { throw "Asset generation failed" }
+
+# Optional native terminal engine: built and installed into venv\ when Rust is available.
+if (-not $SkipRust -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    Write-Host "Building the Rust terminal engine..." -ForegroundColor Cyan
+    & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build_rust_engine.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "Rust engine build failed (use -SkipRust to build without it)" }
+} elseif (-not $SkipRust) {
+    Write-Host "cargo not found: building WITHOUT the Rust terminal engine (Python engine only)." -ForegroundColor Yellow
+}
 
 if (-not $SkipTests) {
     Write-Host "Running test suite..." -ForegroundColor Cyan
@@ -64,6 +73,8 @@ $p = Start-Process -FilePath (Join-Path $Dist "Termora.exe") -ArgumentList "--se
 if ($p.ExitCode -ne 0) { Remove-Item Env:\OSM_DATA_DIR; throw "Packaged PTY self-test failed with exit code $($p.ExitCode) (see logs\pty_self_test.txt)" }
 
 Write-Host "Checking Windows Credential Manager access inside the packaged application..." -ForegroundColor Cyan
+$p = Start-Process -FilePath (Join-Path $Dist "Termora.exe") -ArgumentList "--self-test-engines" -PassThru -Wait
+if ($p.ExitCode -ne 0) { Remove-Item Env:\OSM_DATA_DIR; throw "Packaged terminal engine self-test failed with exit code $($p.ExitCode) (see logs\engine_self_test.txt)" }
 $p = Start-Process -FilePath (Join-Path $Dist "Termora.exe") -ArgumentList "--self-test-keyring" -PassThru -Wait
 if ($p.ExitCode -ne 0) { Remove-Item Env:\OSM_DATA_DIR; throw "Packaged credential self-test failed with exit code $($p.ExitCode) (see logs\keyring_self_test.txt)" }
 

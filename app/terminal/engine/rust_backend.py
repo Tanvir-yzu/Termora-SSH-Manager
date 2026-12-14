@@ -19,7 +19,11 @@ from types import ModuleType
 from PySide6.QtCore import QObject
 
 from app.core.logging_setup import redact
-from app.terminal.engine.engine_interface import BackendSession, EngineHealth, TerminalBackend
+from app.terminal.engine.engine_interface import (
+    BackendSession,
+    EngineHealth,
+    TerminalBackend,
+)
 from app.terminal.jobs import ProcessJob, session_job
 
 log = logging.getLogger(__name__)
