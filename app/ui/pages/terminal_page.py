@@ -78,7 +78,7 @@ class TerminalPage(Page):
 
     def __init__(self, shell):
         super().__init__(shell)
-        self.manager = TerminalSessionManager(self)
+        self.manager = TerminalSessionManager(self, engines=getattr(self.ctx, "terminal_engines", None))
         self._shut_down = False
         self.root.setContentsMargins(18, 14, 18, 12)
         self.root.setSpacing(10)

@@ -14,9 +14,10 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject
 
 from app.core.logging_setup import redact
+from app.terminal.engine.engine_interface import BackendSession
 from app.terminal.jobs import ProcessJob, session_job
 
 log = logging.getLogger(__name__)
@@ -24,9 +25,10 @@ log = logging.getLogger(__name__)
 _STOP = object()
 
 
-class PtySession(QObject):
-    data_received = Signal(str)
-    exited = Signal(object)  # exit code or None
+class PtySession(BackendSession):
+    """The Python terminal engine's session (pywinpty / ptyprocess). Signals come from BackendSession."""
+
+    engine_name = "python"
 
     def __init__(self, parent: QObject | None = None, job: ProcessJob | None = None):
         super().__init__(parent)

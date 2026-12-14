@@ -1,0 +1,35 @@
+# Termora native terminal engine (optional, see docs/RUST_ENGINE_SETUP.md).
+#
+# Crates:
+#   terminal-core    PTY + process + session I/O + VT emulator (no Python, no async)
+#   termora-shell    the built-in "Termora Shell" binary (termora-shell[.exe])
+#   terminal-ssh     optional native SSH client (russh); only built with the `ssh` feature
+#   python-bindings  the PyO3 extension module `termora_engine` built by maturin
+[workspace]
+resolver = "2"
+members = [
+    "crates/terminal-core",
+    "crates/termora-shell",
+    "crates/terminal-ssh",
+    "crates/python-bindings",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+# License: see ../LICENSE (Termora proprietary source-available licence).
+publish = false
+
+[workspace.dependencies]
+terminal-core = { path = "crates/terminal-core" }
+terminal-ssh = { path = "crates/terminal-ssh" }
+portable-pty = "0.9"
+alacritty_terminal = "0.26"
+thiserror = "2"
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
