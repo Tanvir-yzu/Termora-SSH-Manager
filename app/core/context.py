@@ -65,6 +65,8 @@ class AppContext:
         self.monitoring = MonitoringService(self.ssh)
         from app.terminal.share_registry import TerminalRegistry
         self.terminals = TerminalRegistry()         # open terminal panes (watched/typed into by plugins)
+        from app.terminal.engine.engine_manager import TerminalEngineManager
+        self.terminal_engines = TerminalEngineManager(self.settings)   # Python / Rust / Auto selection
         keys_dir = self.settings.get("keys_directory")
         self.key_service = KeyService(self.openssh, Path(keys_dir) if keys_dir else None)
 

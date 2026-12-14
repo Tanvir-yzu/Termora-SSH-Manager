@@ -287,6 +287,13 @@ QPushButton:checked {{ background: {p.accent_soft}; border-color: {p.accent}; }}
 #SchemeCard:hover {{ border-color: {p.border_strong}; }}
 #SchemeCard[selected="true"] {{ background: {p.accent_soft}; border-color: {p.accent}; }}
 #SchemeCard[selected="true"] #SchemeTitle {{ color: {p.accent}; font-weight: 600; }}
+#EngineCard {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
+#EngineCard:hover {{ border-color: {p.border_strong}; }}
+#EngineCard[selected="true"] {{ background: {p.accent_soft}; border: 2px solid {p.accent}; }}
+#EngineCard[selected="true"] #EngineTitle {{ color: {p.accent}; }}
+#EngineCard[disabled="true"] {{ background: {p.surface2}; }}
+#EngineTitle {{ font-size: 10.5pt; font-weight: 700; }}
+#SetupPill[state="bad"] {{ background: {_soft(p.danger, 0.16)}; color: {p.danger}; }}
 #PaneHeader {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 10px; }}
 /* ---------- SFTP page: Windows 11 Explorer-style panes ---------- */
 #ExplorerPane {{ background: {p.sidebar}; border: 1px solid {p.border}; border-radius: 12px; }}

@@ -49,6 +49,9 @@ class SettingsPage(Page):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(scroll, "General")
+        from app.ui.components.terminal_engine_settings import TerminalEngineSettings
+        self.terminal_engine = TerminalEngineSettings(self.ctx, self.shell)
+        self.tabs.addTab(self.terminal_engine, "Terminal")
         self.ai_panel = AIProvidersPanel(self.ctx)
         self.tabs.addTab(self.ai_panel, "AI Providers")
         from app.ui.components.tunnel_setup import TunnelSetupPanel
@@ -153,14 +156,11 @@ class SettingsPage(Page):
         self.confirm_close.setChecked(bool(s.get("confirm_on_close_sessions")))
         self.confirm_close.toggled.connect(lambda b: self._set("confirm_on_close_sessions", b))
         from app.terminal.profiles import available_local_profiles
-        self.default_shell = QComboBox()
-        for prof in available_local_profiles():
-            self.default_shell.addItem(prof.title, prof.kind)
-        i = self.default_shell.findData(s.get("terminal_default_profile"))
-        self.default_shell.setCurrentIndex(max(0, i))
-        self.default_shell.currentIndexChanged.connect(
-            lambda _i: self._set("terminal_default_profile", self.default_shell.currentData()))
-        f.addRow("Default local shell", self.default_shell)
+        # The default shell lives with the engine choice in the Terminal tab (one control per setting).
+        self.default_shell = self.terminal_engine.default_shell
+        engine_link = label('Terminal engine and default shell: <a href="#terminal">Terminal tab</a>', "muted")
+        engine_link.linkActivated.connect(lambda _h: self.show_terminal_engine())
+        f.addRow("Engine", engine_link)
         from app.terminal.color_schemes import SCHEMES as _TERM_SCHEMES
         self.term_scheme = QComboBox()
         self.term_scheme.addItem("Auto (follows the app theme)", "auto")
@@ -292,6 +292,9 @@ class SettingsPage(Page):
                 self.term_scheme.blockSignals(True)
                 self.term_scheme.setCurrentIndex(i)
                 self.term_scheme.blockSignals(False)
+
+    def show_terminal_engine(self) -> None:
+        self.tabs.setCurrentWidget(self.terminal_engine)
 
     def show_plugins(self, plugin_id: str | None = None) -> None:
         self.tabs.setCurrentWidget(self.plugins_panel)

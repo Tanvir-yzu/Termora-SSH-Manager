@@ -151,6 +151,21 @@ def find_links(text: str) -> list[tuple[int, int, str]]:
     return out
 
 
+def make_screen(emulator: str, columns: int, lines: int, scrollback: int):
+    """(screen, stream, name). ``"rust"`` uses the native emulator when it can be loaded; anything
+    else, or a failure to load it, gives the pyte screen (never an error)."""
+    if emulator == "rust":
+        try:
+            from app.terminal.rust_screen import RustScreen
+
+            screen = RustScreen(columns, lines, scrollback)
+            return screen, screen, "rust"
+        except Exception as e:  # noqa: BLE001 - fall back to the always-available pyte emulator
+            logging.getLogger(__name__).warning("Rust emulator unavailable, using pyte: %s", e)
+    screen = TerminalScreen(columns, lines, scrollback)
+    return screen, pyte.Stream(screen), "pyte"
+
+
 class TerminalView(QWidget):
     """The painted character grid. Hosted by :class:`TerminalWidget` with a scrollbar."""
 
@@ -164,7 +179,7 @@ class TerminalView(QWidget):
 
     def __init__(self, parent: QWidget | None = None, *, font_family: str = "Cascadia Mono",
                  font_size: int = 11, scrollback: int = 5000, scheme: str = "dark",
-                 copy_on_select: bool = False):
+                 copy_on_select: bool = False, emulator: str = "pyte"):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
@@ -173,10 +188,9 @@ class TerminalView(QWidget):
         self.setCursor(Qt.IBeamCursor)
         self._hover_link: tuple[int, int, int, str] | None = None   # (line, start col, end col, url)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.screen = TerminalScreen(80, 24, scrollback)
+        self.screen, self.stream, self.emulator = make_screen(emulator, 80, 24, scrollback)
         self.screen.on_write = self.send.emit
         self.screen.on_title = self.title_changed.emit
-        self.stream = pyte.Stream(self.screen)
         self.scroll_offset = 0  # lines scrolled up from the bottom
         self.copy_on_select = copy_on_select
         self._sel_anchor: tuple[int, int] | None = None

@@ -1,0 +1,17 @@
+[package]
+name = "terminal-ssh"
+description = "Optional native SSH client backend for the Termora terminal engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+terminal-core.workspace = true
+thiserror.workspace = true
+# `ring` instead of the default aws-lc-rs: no CMake/NASM needed to build on Windows.
+russh = { version = "0.66", default-features = false, features = [
+    "ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
+    "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "termora-engine"
+description = "Native terminal engine for Termora SSH Manager (PTY, process control, VT emulation)"
+requires-python = ">=3.10"
+dynamic = ["version"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+]
+
+[tool.maturin]
+# abi3 (see the workspace pyo3 features): one wheel works on every CPython >= 3.10.
+module-name = "termora_engine"
+features = ["pyo3/extension-module"]

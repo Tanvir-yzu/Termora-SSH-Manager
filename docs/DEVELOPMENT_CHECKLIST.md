@@ -76,6 +76,31 @@ Passed: banner probe · host-key fetch + fingerprint · password login via askpa
 - [ ] LAN Share: scan the QR with a phone on the same Wi-Fi, play a video (seek), send a photo back
 - [ ] Change the server host key → connection is refused with a "CHANGED" warning
 
+## Hybrid terminal engine (2026-12-14, branch feature/hybrid-terminal-engine)
+Docs: HYBRID_ARCHITECTURE, TERMINAL_ENGINE_SELECTOR, RUST_ENGINE_SETUP, PYTHON_BACKEND, RUST_BACKEND,
+TERMORA_SHELL, SSH_BACKEND, PERFORMANCE_BENCHMARKS, BUILDING.
+
+Done and tested (Windows): Rust workspace (terminal-core, termora-shell, terminal-ssh, PyO3 bindings),
+Settings → Terminal engine selector (Python / Rust / Auto, fallback, health, default shell, native
+SSH switch), per-pane engine badge and fallback notice, Rust emulator rendered through the existing
+view (RustScreen), Termora Shell + Bash/Zsh/Fish/Nushell profiles, optional native SSH panes,
+`--self-test-engines`, build scripts, benchmark script.
+
+Open items:
+- [ ] **Ctrl+C**: under pytest, 0x03 written to a pseudo console did not stop `ping` on EITHER engine
+      (Python engine included, so not a regression). Check manually in the running app (both engines);
+      `tests/terminal_engine/test_ctrl_c.py` is xfail and `termora-shell` `ctrl_c_*` is `#[ignore]` until then.
+- [ ] Linux: build and run `scripts/build_rust_engine.sh --test` + pytest on Linux x86_64 and ARM64 (not
+      possible here: no WSL/Docker). Linux benchmarks not measured.
+- [ ] Native SSH against a real OpenSSH server (only the paramiko fake server so far); agent auth on a
+      machine with the OpenSSH agent running.
+- [ ] A full `scripts\build.ps1` packaged build with the engine bundled (spec + self-test are in place,
+      the frozen build was not produced in this session).
+- [ ] Mouse reporting to programs (modes are tracked, the view does not send mouse events yet).
+- [ ] Termora Shell: no pipes/redirection, no custom line editor (documented).
+- [ ] Add the Rust dependencies' licences to THIRD_PARTY_NOTICES.md before shipping the engine.
+- [ ] Add the README section (README.md had uncommitted edits by the owner, so it was not changed).
+
 ## Possible next steps
 - Port forwarding (`-L/-R/-D`) manager and ProxyJump picker
 - Session logging to a file and broadcast input to multiple terminals

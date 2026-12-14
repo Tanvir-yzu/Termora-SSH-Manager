@@ -1,0 +1,20 @@
+[package]
+name = "termora-engine-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "termora_engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3.workspace = true
+terminal-core.workspace = true
+terminal-ssh = { workspace = true, optional = true }
+
+[features]
+default = ["ssh"]
+# Native SSH client (russh + ring). Build with --no-default-features to leave it out.
+ssh = ["dep:terminal-ssh"]

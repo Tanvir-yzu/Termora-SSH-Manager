@@ -261,8 +261,36 @@ def _restore_child_environment() -> None:
             os.environ.pop(var, None)
 
 
+def _self_test_engines() -> int:
+    """Packaging check for the terminal engines: a real PTY session through each available engine.
+
+    Exit 0 = the Python engine works and, if the native engine is bundled, it loads and works too.
+    A build without the Rust engine is valid (Auto mode then uses Python); a bundled but broken one
+    is not. Results are written to logs/engine_self_test.txt.
+    """
+    from app.terminal.engine.python_backend import PythonBackend
+    from app.terminal.engine.rust_backend import RustBackend
+
+    lines, code = [], 0
+    for backend in (PythonBackend(), RustBackend()):
+        h = backend.health_check(deep=True)
+        lines.append(f"{h.engine}: {h.status} version={h.version!r} {h.detail} {h.facts}")
+        if h.engine == "python" and not h.healthy:
+            code = 3
+        if h.engine == "rust" and h.available and not h.healthy:
+            code = 4
+    try:
+        import config
+        (config.log_dir() / "engine_self_test.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+    return code
+
+
 def main() -> int:
     _restore_child_environment()
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test-engines":
+        return _self_test_engines()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test-pty":
         return _self_test_pty()
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test-keyring":
