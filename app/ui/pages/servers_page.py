@@ -1,21 +1,59 @@
 """Server Manager: groups, searchable table, details panel and CRUD actions."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFormLayout, QHBoxLayout, QHeaderView,
-                               QListWidget, QListWidgetItem, QMenu, QSplitter, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+from collections import Counter
+
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTableWidgetItem,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.models.models import AuthMethod, Server
 from app.services.ssh_service import TestResult
-from app.ui.components.widgets import (Card, EmptyState, SearchEdit, Spinner, StatusDot,
-                                       button, confirm, error_text, hbox, label, show_error)
+from app.ui.components.dashboard_widgets import Chip, Hero, hero_button
+from app.ui.components.server_list import (
+    COLS,
+    FAVORITE,
+    STATE,
+    STATES,
+    TARGET,
+    ServerFilter,
+    ServerTable,
+)
+from app.ui.components.widgets import (
+    Card,
+    EmptyState,
+    IconLabel,
+    PageHeader,
+    SearchEdit,
+    Spinner,
+    StatusDot,
+    button,
+    confirm,
+    error_text,
+    label,
+    set_icon,
+    show_error,
+    tool_button,
+)
 from app.ui.dialogs.server_dialog import ServerDialog
 from app.ui.flows import ensure_host_trusted
-from app.ui.pages.base import Page, dot_icon
+from app.ui.pages.base import Page
 from app.workers.tasks import run_task
-
-COLS = ("", "Name", "Host", "Port", "User", "Auth", "Group", "Last connected")
 
 
 class ServersPage(Page):
@@ -30,269 +68,404 @@ class ServersPage(Page):
         self.ctx.bus.server_status.connect(self._status_changed)
         self.reload()
 
-    # -- UI -------------------------------------------------------------------------------------
     def _build(self) -> None:
-        from app.ui.components.widgets import PageHeader
-        add = button("Add server", "plus", "primary", on_click=self.add_server)
-        self.root.addWidget(PageHeader("Servers", "Saved SSH server profiles, grouped and searchable.", [add]))
+        self.root.setContentsMargins(24, 20, 24, 20)
+        self.root.setSpacing(14)
+        self.check_all = button("Check status", "refresh", on_click=self.shell.status.probe_all,
+                                tooltip="Check SSH availability for every saved server")
+        self.add = button("Add server", "plus", "primary", on_click=self.add_server)
+        self.header = PageHeader("Servers", "SSH connections and access settings", [self.check_all, self.add])
+        self.root.addWidget(self.header)
 
-        split = QSplitter(Qt.Horizontal)
-        split.setChildrenCollapsible(False)
-        self.root.addWidget(split, 1)
+        self.filters = {}
+        self.filter_group = QButtonGroup(self)
+        self.summary = QWidget()
+        row = QHBoxLayout(self.summary)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+        for key, title, glyph, role in (
+            ("all", "All servers", "server", "accent"), ("online", "Online", "activity", "success"),
+            ("offline", "Offline", "wifi-off", "danger"), ("unknown", "Unchecked", "clock", "muted"),
+            ("favorite", "Favorites", "star", "warning"),
+        ):
+            tile = ServerFilter(title, glyph, role)
+            self.filters[key] = tile
+            self.filter_group.addButton(tile)
+            row.addWidget(tile, 1)
+        self.filters["all"].setChecked(True)
+        self.filter_group.buttonClicked.connect(self._apply_filter)
+        self.root.addWidget(self.summary)
 
-        # groups
-        gcard = Card(margins=10, spacing=6)
-        gcard.lay.addWidget(label("GROUPS", "subtle"))
-        self.groups = QListWidget()
-        self.groups.setStyleSheet("QListWidget { border: none; background: transparent; }")
-        self.groups.currentRowChanged.connect(lambda _r: self._apply_filter())
-        gcard.lay.addWidget(self.groups, 1)
-        gcard.setMinimumWidth(170)
-        gcard.setMaximumWidth(260)
-        split.addWidget(gcard)
+        self.split = QSplitter(Qt.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(14)
+        self.root.addWidget(self.split, 1)
 
-        # table
-        mid = QWidget()
-        ml = QVBoxLayout(mid)
-        ml.setContentsMargins(0, 0, 0, 0)
-        ml.setSpacing(10)
-        self.search = SearchEdit("Search name, host, user, description…")
-        self.search.textChanged.connect(lambda _t: self._apply_filter())
-        self.spinner = Spinner()
-        self.btn_connect = button("Connect", "terminal", on_click=lambda: self._with_selected(self.open_terminal))
-        self.btn_sftp = button("SFTP", "folder", on_click=lambda: self._with_selected(self.open_sftp))
-        self.btn_test = button("Test", "zap", on_click=lambda: self._with_selected(self.test_server))
-        ml.addLayout(hbox(self.search, self.spinner, self.btn_test, self.btn_sftp, self.btn_connect))
-        self.table = QTableWidget(0, len(COLS))
-        self.table.setHorizontalHeaderLabels(COLS)
-        self.table.verticalHeader().hide()
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setAlternatingRowColors(False)
-        self.table.setShowGrid(False)
-        self.table.setSortingEnabled(True)
-        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list_card = Card(margins=14, spacing=12)
+        self.list_card.setMinimumWidth(395)
+        self.split.addWidget(self.list_card)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.search = SearchEdit("Search servers…")
+        self.search.setToolTip("Search by server name, host, user, group or description")
+        self.search.textChanged.connect(self._apply_filter)
+        self.groups = QComboBox()
+        self.groups.setAccessibleName("Filter by group")
+        self.groups.setFixedWidth(148)
+        self.groups.currentIndexChanged.connect(self._apply_filter)
+        self.sort = tool_button("sort", "Sort servers")
+        self.sort.setObjectName("ServerSort")
+        self.sort.setPopupMode(QToolButton.InstantPopup)
+        self.sort_menu = QMenu(self.sort)
+        self.sort_menu.aboutToShow.connect(self._sort_menu)
+        self.sort.setMenu(self.sort_menu)
+        toolbar.addWidget(self.search, 1)
+        toolbar.addWidget(self.groups)
+        toolbar.addWidget(self.sort)
+        self.list_card.lay.addLayout(toolbar)
+
+        self.table = ServerTable()
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.itemSelectionChanged.connect(self._selection_changed)
-        self.table.doubleClicked.connect(lambda _i: self._with_selected(self.open_terminal))
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.Interactive)
-        hh.setStretchLastSection(True)
-        hh.resizeSection(0, 34)
-        hh.resizeSection(1, 190)
-        hh.resizeSection(2, 170)
-        hh.resizeSection(3, 60)
-        hh.resizeSection(4, 100)
-        hh.resizeSection(5, 90)
-        hh.resizeSection(6, 110)
-        self.table.verticalHeader().setDefaultSectionSize(38)
-        ml.addWidget(self.table, 1)
-        self.empty = EmptyState("server", "No servers yet",
-                                "Add your first server profile to connect with the native OpenSSH client.",
-                                button("Add server", "plus", "primary", on_click=self.add_server))
-        ml.addWidget(self.empty, 1)
-        split.addWidget(mid)
+        self.table.doubleClicked.connect(lambda _: self._with_selected(self.open_terminal))
+        self.list_card.lay.addWidget(self.table, 1)
+        self.no_results = EmptyState("search", "No matching servers", "Try another name, group or status.",
+                                     button("Clear filters", "x", on_click=self._clear_filters))
+        self.list_card.lay.addWidget(self.no_results, 1)
+        footer = QHBoxLayout()
+        self.row_count = label("", "muted")
+        footer.addWidget(self.row_count)
+        footer.addStretch()
+        self.open_hint = label("Double-click to open a terminal", "subtle")
+        footer.addWidget(self.open_hint)
+        self.list_card.lay.addLayout(footer)
 
-        # details
-        self.details = Card(margins=18, spacing=10)
-        self.details.setMinimumWidth(290)
-        self.details.setMaximumWidth(360)
+        self.details = QScrollArea()
+        self.details.setWidgetResizable(True)
+        self.details.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.details.setMinimumWidth(324)
+        self.details.setMaximumWidth(440)
         self._build_details()
-        split.addWidget(self.details)
-        split.setStretchFactor(1, 1)
+        self.split.addWidget(self.details)
+        self.split.setStretchFactor(0, 1)
+        self.split.setStretchFactor(1, 0)
+        self.split.setSizes([900, 358])
+
+        self.empty = QWidget()
+        blank = QVBoxLayout(self.empty)
+        blank.setContentsMargins(0, 0, 0, 0)
+        intro = Hero()
+        content = QHBoxLayout(intro)
+        content.setContentsMargins(30, 26, 36, 26)
+        text = QVBoxLayout()
+        title = label("Connect your first server")
+        title.setObjectName("HeroTitle")
+        text.addWidget(title)
+        sub = label("Save an SSH profile to open a terminal, transfer files and monitor your server.", wrap=True)
+        sub.setObjectName("HeroText")
+        text.addWidget(sub)
+        text.addSpacing(10)
+        text.addWidget(hero_button("Add server", "plus", True, self.add_server), 0, Qt.AlignLeft)
+        content.addLayout(text, 1)
+        content.addWidget(Chip("server", "#bce8ff", 94, 52))
+        blank.addWidget(intro)
+        blank.addStretch()
+        self.root.addWidget(self.empty, 1)
 
     def _build_details(self) -> None:
-        d = self.details.lay
-        head = QHBoxLayout()
-        self.d_dot = StatusDot("unknown", 10)
-        self.d_name = label("Select a server", "h2")
-        self.d_name.setWordWrap(True)
-        head.addWidget(self.d_dot, 0, Qt.AlignVCenter)
-        head.addWidget(self.d_name, 1)
-        d.addLayout(head)
-        self.d_target = label("", "mono", selectable=True)
-        self.d_target.setStyleSheet("color: gray;")
-        d.addWidget(self.d_target)
-        form = QFormLayout()
-        form.setVerticalSpacing(8)
-        form.setHorizontalSpacing(12)
-        self.d_fields: dict[str, object] = {}
-        for key in ("Status", "Auth", "Key", "Group", "Timeout", "Created", "Last connected"):
-            v = label("—", wrap=True, selectable=True)
-            self.d_fields[key] = v
-            form.addRow(label(key, "muted"), v)
-        d.addLayout(form)
-        self.d_desc = label("", "muted", wrap=True)
-        d.addWidget(self.d_desc)
-        d.addStretch(1)
-        grid = QVBoxLayout()
-        grid.setSpacing(8)
-        self.d_buttons = [
-            button("Open terminal", "terminal", "primary", on_click=lambda: self._with_selected(self.open_terminal)),
-            button("Open SFTP", "folder", on_click=lambda: self._with_selected(self.open_sftp)),
-            button("Monitor", "activity", on_click=lambda: self._with_selected(self.open_monitor)),
-        ]
-        self.d_keylogin = button("Set up key login", "key", on_click=lambda: self._with_selected(self.setup_key_login),
-                                 tooltip="Create an SSH key, add it to the server and switch this server to key "
-                                         "login — no more passwords")
-        self.d_buttons.append(self.d_keylogin)
-        for b in self.d_buttons:
-            grid.addWidget(b)
+        body = QWidget()
+        body.setObjectName("ScrollContent")
+        self.details.setWidget(body)
+        col = QVBoxLayout(body)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(12)
+        identity = Hero()
+        head = QVBoxLayout(identity)
+        head.setContentsMargins(18, 15, 18, 16)
+        head.setSpacing(8)
         row = QHBoxLayout()
-        row.setSpacing(8)
-        self.d_edit = button("Edit", "edit", on_click=lambda: self._with_selected(self.edit_server))
+        row.addWidget(Chip("server", "#c7e6ff", 36, 20))
+        self.d_dot = StatusDot("unknown", 9)
+        row.addWidget(self.d_dot)
+        self.d_status = label("")
+        self.d_status.setObjectName("ServerHealth")
+        row.addWidget(self.d_status, 1)
+        self.star = tool_button("star", "Favorite", lambda: self._with_selected(self.toggle_favorite))
+        self.d_edit = tool_button("edit", "Edit server", lambda: self._with_selected(self.edit_server), "accent_text")
+        row.addWidget(self.star)
+        row.addWidget(self.d_edit)
+        head.addLayout(row)
+        self.d_name = label("", wrap=True)
+        self.d_name.setObjectName("ServerHeading")
+        self.d_name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.d_name)
+        command = QFrame()
+        command.setObjectName("ServerCommand")
+        cmd = QHBoxLayout(command)
+        cmd.setContentsMargins(10, 3, 4, 3)
+        self.d_target = label("", "mono", wrap=True, selectable=True)
+        self.d_target.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        cmd.addWidget(self.d_target, 1)
+        self.copy = tool_button("copy", "Copy SSH command", lambda: self._with_selected(self._copy_command),
+                                "accent_text")
+        cmd.addWidget(self.copy)
+        head.addWidget(command)
+        col.addWidget(identity)
+
+        card = Card(margins=16, spacing=12)
+        col.addWidget(card, 1)
+        self.spinner = Spinner()
+        self.btn_connect = button("Open terminal", "terminal", "primary",
+                                  on_click=lambda: self._with_selected(self.open_terminal))
+        self.btn_test = button("Test", "zap", tooltip="Test the SSH connection",
+                               on_click=lambda: self._with_selected(self.test_server))
+        self.btn_sftp = button("SFTP", "folder", on_click=lambda: self._with_selected(self.open_sftp))
+        monitor = button("Monitor", "activity", on_click=lambda: self._with_selected(self.open_monitor))
+        actions = QGridLayout()
+        actions.setSpacing(8)
+        actions.addWidget(self.btn_connect, 0, 0, 1, 3)
+        for i, b in enumerate((self.btn_sftp, monitor, self.btn_test)):
+            b.setObjectName("ServerAction")
+            actions.addWidget(b, 1, i)
+        card.lay.addLayout(actions)
+        meta = QHBoxLayout()
+        meta.addWidget(IconLabel("info", "accent", 17))
+        meta.addWidget(label("Connection details", "h2"), 1)
+        meta.addWidget(self.spinner)
+        card.lay.addLayout(meta)
+        self.d_error = label("", "muted", wrap=True, selectable=True)
+        card.lay.addWidget(self.d_error)
+        fields = QGridLayout()
+        fields.setVerticalSpacing(10)
+        fields.setHorizontalSpacing(10)
+        fields.setColumnStretch(1, 1)
+        self.d_fields: dict[str, QLabel] = {"Status": self.d_status}
+        self.field_names = {}
+        for i, key in enumerate(("Group", "Auth", "Key", "Timeout", "Created", "Last connected")):
+            caption = label(key, "muted")
+            value = label("", wrap=True, selectable=True)
+            value.setAlignment(Qt.AlignRight | Qt.AlignTop)
+            value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            fields.addWidget(caption, i, 0, Qt.AlignTop)
+            fields.addWidget(value, i, 1)
+            self.field_names[key] = caption
+            self.d_fields[key] = value
+        card.lay.addLayout(fields)
+        self.d_desc = label("", "muted", wrap=True, selectable=True)
+        self.d_desc.setObjectName("ServerNotes")
+        card.lay.addWidget(self.d_desc)
+        for field in (self.d_name, self.d_target, self.d_desc, self.d_error, *self.d_fields.values()):
+            field.setTextFormat(Qt.PlainText)
+        card.lay.addStretch()
+        self.d_keylogin = button("Set up key login", "key", on_click=lambda: self._with_selected(self.setup_key_login),
+                                 tooltip="Create an SSH key and set it up on this server")
+        card.lay.addWidget(self.d_keylogin)
+        bottom = QHBoxLayout()
         self.d_trust = button("Host key", "shield", on_click=lambda: self._with_selected(self.verify_host_key),
-                              tooltip="Verify / re-trust the server host key")
-        self.d_del = button("", "trash", "danger", tooltip="Delete server",
+                              tooltip="Verify or re-trust the server host key")
+        self.d_del = button("Delete", "trash", "danger", tooltip="Delete server",
                             on_click=lambda: self._with_selected(self.delete_server))
-        row.addWidget(self.d_edit, 1)
-        row.addWidget(self.d_trust, 1)
-        row.addWidget(self.d_del)
-        grid.addLayout(row)
-        d.addLayout(grid)
-        self._set_details(None)
+        bottom.addWidget(self.d_trust, 1)
+        bottom.addWidget(self.d_del)
+        card.lay.addLayout(bottom)
+        self.d_buttons = [self.btn_connect, self.btn_sftp, self.btn_test, monitor, self.d_keylogin,
+                          self.d_edit, self.d_trust, self.d_del, self.star, self.copy]
+        self._testing = False
 
     # -- data ---------------------------------------------------------------------------------------------
     def reload(self) -> None:
         self._servers = self.ctx.servers.list()
-        current = self.groups.currentItem().data(Qt.UserRole) if self.groups.currentItem() else None
-        self.groups.blockSignals(True)
-        self.groups.clear()
-        all_item = QListWidgetItem(f"All servers  ({len(self._servers)})")
-        all_item.setData(Qt.UserRole, None)
-        self.groups.addItem(all_item)
-        counts: dict[str, int] = {}
-        for s in self._servers:
-            counts[s.group_name] = counts.get(s.group_name, 0) + 1
-        fav = sum(1 for s in self._servers if s.favorite)
-        if fav:
-            it = QListWidgetItem(f"★ Favorites  ({fav})")
-            it.setData(Qt.UserRole, "__fav__")
-            self.groups.addItem(it)
-        select_row = 0
-        for g in sorted(counts, key=str.lower):
-            it = QListWidgetItem(f"{g}  ({counts[g]})")
-            it.setData(Qt.UserRole, g)
-            self.groups.addItem(it)
-            if g == current:
-                select_row = self.groups.count() - 1
-        if current == "__fav__" and fav:
-            select_row = 1
-        self.groups.setCurrentRow(select_row)
-        self.groups.blockSignals(False)
+        self._by_id = {s.id: s for s in self._servers}
+        current = self.groups.currentData()
+        counts = Counter(s.group_name for s in self._servers)
+        with QSignalBlocker(self.groups):
+            self.groups.clear()
+            self.groups.addItem("All groups")
+            for group in sorted(counts, key=str.casefold):
+                self.groups.addItem(f"{group or 'Ungrouped'}  ({counts[group]})", group)
+            self.groups.setCurrentIndex(max(0, self.groups.findData(current)))
+        self._update_counts()
+        has = bool(self._servers)
+        for widget in (self.check_all, self.add, self.summary, self.split):
+            widget.setVisible(has)
+        self.empty.setVisible(not has)
         self._apply_filter()
 
+    def _update_counts(self):
+        counts = Counter(self.shell.status.state(s.id) for s in self._servers)
+        counts["all"] = len(self._servers)
+        counts["favorite"] = sum(s.favorite for s in self._servers)
+        for key, tile in self.filters.items():
+            tile.set_count(counts[key])
+
+    def _sort_menu(self):
+        self.sort_menu.clear()
+        head = self.table.horizontalHeader()
+        for col, title in enumerate(COLS):
+            active = col == head.sortIndicatorSection()
+            ascending = active and head.sortIndicatorOrder() == Qt.AscendingOrder
+            suffix = ("  ↑" if ascending else "  ↓") if active else ""
+            order = Qt.DescendingOrder if ascending else Qt.AscendingOrder
+            self.sort_menu.addAction(title + suffix,
+                                     lambda checked=False, c=col, o=order: self.table.sortItems(c, o))
+
+    def _clear_filters(self):
+        self.filters["all"].setChecked(True)
+        with QSignalBlocker(self.groups):
+            self.groups.setCurrentIndex(0)
+        if self.search.text():
+            self.search.clear()
+        else:
+            self._apply_filter()
+
+    def _matches(self, s):
+        active = self.filter_group.checkedButton()
+        if active is self.filters["favorite"]:
+            if not s.favorite:
+                return False
+        elif active is not self.filters["all"] and active is not self.filters[self.shell.status.state(s.id)]:
+            return False
+        group = self.groups.currentData()
+        if group is not None and s.group_name != group:
+            return False
+        query = self.search.text().strip().casefold()
+        return not query or query in f"{s.name} {s.target} {s.description} {s.group_name} {s.port}".casefold()
+
     def _apply_filter(self) -> None:
-        text = self.search.text().strip().lower()
-        item = self.groups.currentItem()
-        group = item.data(Qt.UserRole) if item else None
-        rows = []
-        for s in self._servers:
-            if group == "__fav__" and not s.favorite:
-                continue
-            if group and group != "__fav__" and s.group_name != group:
-                continue
-            hay = " ".join([s.name, s.host, s.username, s.description, s.group_name]).lower()
-            if text and text not in hay:
-                continue
-            rows.append(s)
         selected = self.selected()
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(rows))
-        for r, s in enumerate(rows):
-            state = self.shell.status.state(s.id)
-            st = QTableWidgetItem()
-            st.setIcon(dot_icon(state))
-            st.setData(Qt.UserRole, s.id)
-            st.setToolTip(state.capitalize())
-            vals = [None, ("★ " if s.favorite else "") + s.name, s.host, str(s.port), s.username,
-                    s.auth_method.label, s.group_name, (s.last_connected_at or "never").replace("T", " ")]
-            self.table.setItem(r, 0, st)
-            for c, v in enumerate(vals[1:], 1):
-                it = QTableWidgetItem(v)
-                it.setData(Qt.UserRole, s.id)
-                if c == 3:
-                    it.setData(Qt.DisplayRole, s.port)
-                self.table.setItem(r, c, it)
-        self.table.setSortingEnabled(True)
-        has = bool(self._servers)
-        self.table.setVisible(has)
-        self.empty.setVisible(not has)
-        if selected:
-            self.select_server(selected.id)
-        elif rows:
-            self.table.selectRow(0)
+        rows = [s for s in self._servers if self._matches(s)]
+        with QSignalBlocker(self.table):
+            self.table.setSortingEnabled(False)
+            self.table.clearSelection()
+            self.table.setRowCount(len(rows))
+            for r, s in enumerate(rows):
+                last = s.last_connected_at.replace("T", " ") if s.last_connected_at else ""
+                values = ("", s.name, s.host, s.port, s.username, s.auth_method.label, s.group_name,
+                          last[:16] or "Never")
+                for col, value in enumerate(values):
+                    item = QTableWidgetItem()
+                    item.setData(Qt.UserRole, s.id)
+                    item.setData(Qt.DisplayRole, value)
+                    item.setToolTip(str(value))
+                    if col == 0:
+                        self._set_row_status(item, s.id)
+                    elif col == 1:
+                        item.setData(TARGET, s.target)
+                        item.setData(FAVORITE, s.favorite)
+                        item.setToolTip(f"{s.name}  ·  {s.target}")
+                        item.setData(Qt.AccessibleTextRole, f"{s.name}, {s.target}")
+                    self.table.setItem(r, col, item)
+            self.table.setSortingEnabled(True)
+            if selected:
+                self.select_server(selected.id)
+            if rows and not self.table.selectionModel().hasSelection():
+                self.table.selectRow(0)
+        total = len(self._servers)
+        self.row_count.setText(f"{len(rows)} of {total} {'server' if total == 1 else 'servers'}")
+        self.table.setVisible(bool(rows))
+        self.open_hint.setVisible(bool(rows))
+        self.no_results.setVisible(not rows)
         self._selection_changed()
 
+    def _set_row_status(self, item, server_id):
+        state = self.shell.status.state(server_id)
+        item.setData(STATE, state)
+        item.setText(STATES[state][0])
+        probe = self.shell.status.status.get(server_id)
+        detail = ""
+        if probe:
+            if probe.online and probe.latency_ms is not None:
+                detail = f" · {probe.latency_ms:.0f} ms"
+            elif probe.error:
+                detail = f" · {probe.error}"
+        item.setToolTip(item.text() + detail)
+
     def _status_changed(self, server_id: int, _res) -> None:
-        for r in range(self.table.rowCount()):
-            it = self.table.item(r, 0)
-            if it and it.data(Qt.UserRole) == server_id:
-                state = self.shell.status.state(server_id)
-                it.setIcon(dot_icon(state))
-                it.setToolTip(state.capitalize())
-        sel = self.selected()
-        if sel and sel.id == server_id:
-            self._set_details(sel)
+        server = self._by_id.get(server_id)
+        if not server:
+            return
+        self._update_counts()
+        row = self._find_row(server_id)
+        if (row is not None) != self._matches(server):
+            self._apply_filter()
+            return
+        if row is not None:
+            self._set_row_status(self.table.item(row, 0), server_id)
+            if self.selected() is server:
+                self._show_status(server)
 
     def selected(self) -> Server | None:
-        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
-        if not rows:
-            return None
-        sid = self.table.item(rows[0].row(), 0).data(Qt.UserRole)
-        return next((s for s in self._servers if s.id == sid), None)
+        rows = self.table.selectionModel().selectedRows()
+        if rows:
+            return self._by_id.get(rows[0].data(Qt.UserRole))
+        return None
+
+    def _find_row(self, server_id: int):
+        for row in range(self.table.rowCount()):
+            if self.table.item(row, 0).data(Qt.UserRole) == server_id:
+                return row
+        return None
 
     def select_server(self, server_id: int) -> None:
-        for r in range(self.table.rowCount()):
-            if self.table.item(r, 0).data(Qt.UserRole) == server_id:
-                self.table.selectRow(r)
-                return
+        row = self._find_row(server_id)
+        if row is not None:
+            self.table.selectRow(row)
+
+    def _reveal(self, server_id):
+        if self._find_row(server_id) is None:
+            self._clear_filters()
+        self.select_server(server_id)
 
     def _selection_changed(self) -> None:
         s = self.selected()
-        self._set_details(s)
-        if s is not None:
-            self.ctx.bus.server_selected.emit(s)                   # plugin hook
-        for b in (self.btn_connect, self.btn_sftp, self.btn_test):
+        self.details.setVisible(bool(s))
+        for b in self.d_buttons:
             b.setEnabled(s is not None)
+        self.btn_test.setEnabled(s is not None and not self._testing)
+        if s is not None:
+            self._set_details(s)
+            self.ctx.bus.server_selected.emit(s)
 
-    def _set_details(self, s: Server | None) -> None:
-        enabled = s is not None
-        for b in [*self.d_buttons, self.d_edit, self.d_trust, self.d_del]:
-            b.setEnabled(enabled)
-        if not s:
-            self.d_name.setText("Select a server")
-            self.d_target.setText("")
-            self.d_desc.setText("")
-            for v in self.d_fields.values():
-                v.setText("—")  # type: ignore[attr-defined]
-            self.d_dot.set_state("unknown")
-            return
+    def _show_status(self, s):
         state = self.shell.status.state(s.id)
-        probe = self.shell.status.status.get(s.id)
         self.d_dot.set_state(state)
-        self.d_keylogin.setVisible(s.auth_method is not AuthMethod.KEY)
-        self.d_name.setText(s.name)
-        self.d_target.setText(f"ssh {s.username}@{s.host}" + (f" -p {s.port}" if s.port != 22 else ""))
-        f = self.d_fields
-        status = state.capitalize()
+        probe = self.shell.status.status.get(s.id)
+        status = STATES[state][0]
         if probe and probe.online and probe.latency_ms is not None:
             status += f" · {probe.latency_ms:.0f} ms"
-        elif probe and not probe.online and probe.error:
-            status += f" · {probe.error[:60]}"
-        f["Status"].setText(status)  # type: ignore[attr-defined]
-        f["Auth"].setText(s.auth_method.label + (" (saved)" if s.auth_method is AuthMethod.PASSWORD and s.id and self.ctx.credentials.has_password(s.id) else ""))  # type: ignore[attr-defined]
-        key_text = "—"
-        if s.auth_method is AuthMethod.KEY:
+        self.d_status.setText(status)
+        self.d_error.setText(probe.error if probe and not probe.online else "")
+        self.d_error.setVisible(bool(self.d_error.text()))
+
+    def _set_details(self, s: Server) -> None:
+        self._show_status(s)
+        self.d_keylogin.setVisible(s.auth_method is not AuthMethod.KEY)
+        self.d_name.setText(s.name)
+        self.d_name.setToolTip(s.name)
+        self.d_target.setText("ssh " + (f"-p {s.port} " if s.port != 22 else "") + f"{s.username}@{s.host}")
+        self.d_target.setToolTip(self.d_target.text())
+        set_icon(self.star, "star", "warning" if s.favorite else "accent_text", 18)
+        self.star.setToolTip("Remove from favorites" if s.favorite else "Add to favorites")
+        f = self.d_fields
+        saved = s.auth_method is AuthMethod.PASSWORD and self.ctx.credentials.has_password(s.id)
+        f["Auth"].setText(s.auth_method.label + (" (saved)" if saved else ""))
+        use_key = s.auth_method is AuthMethod.KEY
+        self.field_names["Key"].setVisible(use_key)
+        f["Key"].setVisible(use_key)
+        if use_key:
             k = self.ctx.keys.get(s.key_id) if s.key_id else self.ctx.keys.get_by_path(s.private_key_path)
-            key_text = f"{k.name} ({k.key_type})" if k else s.private_key_path
-        f["Key"].setText(key_text)  # type: ignore[attr-defined]
-        f["Group"].setText(s.group_name)  # type: ignore[attr-defined]
-        f["Timeout"].setText(f"{s.connect_timeout}s connect · {s.keepalive_interval or 'no'}s keep-alive")  # type: ignore[attr-defined]
-        f["Created"].setText(s.created_at.replace("T", " "))  # type: ignore[attr-defined]
-        f["Last connected"].setText((s.last_connected_at or "never").replace("T", " "))  # type: ignore[attr-defined]
+            f["Key"].setText(f"{k.name} ({k.key_type})" if k else s.private_key_path)
+        f["Group"].setText(s.group_name or "Ungrouped")
+        keepalive = f"{s.keepalive_interval}s keep-alive" if s.keepalive_interval else "Keep-alive off"
+        f["Timeout"].setText(f"{s.connect_timeout}s connect · {keepalive}")
+        f["Created"].setText(s.created_at.replace("T", " ")[:16])
+        f["Last connected"].setText((s.last_connected_at or "Never").replace("T", " ")[:16])
         self.d_desc.setText(s.description)
+        self.d_desc.setVisible(bool(s.description))
+        self.details.verticalScrollBar().setValue(0)
+
+    def on_theme_changed(self):
+        self.table.viewport().update()
 
     # -- actions -------------------------------------------------------------------------------------------
     def _with_selected(self, fn) -> None:
@@ -301,6 +474,10 @@ class ServersPage(Page):
             fn(s)
 
     def _context_menu(self, pos) -> None:
+        row = self.table.rowAt(pos.y())
+        if row < 0:
+            return
+        self.table.selectRow(row)
         s = self.selected()
         if not s:
             return
@@ -358,7 +535,7 @@ class ServersPage(Page):
         self.ctx.log_activity("servers", f"{'Added' if created else 'Updated'} server {server.name} ({server.target})",
                               server=server)
         self.ctx.bus.servers_changed.emit()
-        self.select_server(server.id)
+        self._reveal(server.id)
         self.toast(f"Server '{server.name}' saved", "success")
 
     def duplicate_server(self, s: Server) -> None:
@@ -371,7 +548,7 @@ class ServersPage(Page):
         new = self.ctx.servers.create(copy)
         self.ctx.log_activity("servers", f"Duplicated server {s.name} as {name}", server=new)
         self.ctx.bus.servers_changed.emit()
-        self.select_server(new.id)
+        self._reveal(new.id)
 
     def toggle_favorite(self, s: Server) -> None:
         s.favorite = not s.favorite
@@ -401,15 +578,22 @@ class ServersPage(Page):
         self.ctx.bus.open_monitor.emit(s.id)
 
     def test_server(self, s: Server) -> None:
+        if self._testing:
+            return
+        self._testing = True
         self.spinner.start()
         self.btn_test.setEnabled(False)
+
+        def finish():
+            self._testing = False
+            self.spinner.stop()
+            self.btn_test.setEnabled(self.selected() is not None)
 
         def run_test() -> None:
             rid = self.ctx.history.start(s, "test")
 
             def done(res: TestResult) -> None:
-                self.spinner.stop()
-                self.btn_test.setEnabled(True)
+                finish()
                 self.ctx.history.finish(rid, "success" if res.ok else "failed", res.message)
                 self.ctx.bus.history_changed.emit()
                 self.ctx.log_activity("connection", f"Connection test {s.name}: {res.message}",
@@ -417,8 +601,7 @@ class ServersPage(Page):
                 self.toast(f"{s.name}: {res.message}", "success" if res.ok else "error")
 
             def failed(e: BaseException) -> None:
-                self.spinner.stop()
-                self.btn_test.setEnabled(True)
+                finish()
                 self.ctx.history.finish(rid, "failed", error_text(e))
                 self.ctx.bus.history_changed.emit()
                 show_error(self, f"Test {s.name}", e)
@@ -426,8 +609,7 @@ class ServersPage(Page):
             run_task(self.ctx.ssh.test_connection, s, on_done=done, on_error=failed, context=self)
 
         def abort(msg: str) -> None:
-            self.spinner.stop()
-            self.btn_test.setEnabled(True)
+            finish()
 
         ensure_host_trusted(self.ctx, s, self, run_test, abort)
 

@@ -22,7 +22,7 @@ APP_ID = "Termora"
 IS_WINDOWS = sys.platform == "win32"
 APP_EXE = "Termora.exe" if IS_WINDOWS else "Termora"
 ASKPASS_EXE = "termora-askpass.exe" if IS_WINDOWS else "termora-askpass"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 APP_ORG = "Termora"
 APP_DESCRIPTION = ("Termora SSH Manager — SSH terminals, SFTP, keys, monitoring, local CMD/PowerShell and an AI "
                    "assistant for Windows, built on native OpenSSH.")

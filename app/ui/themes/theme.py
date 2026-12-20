@@ -211,6 +211,25 @@ QTabWidget::pane {{ border: 1px solid {p.border}; border-radius: 10px; backgroun
 QTabBar::tab {{ background: transparent; color: {p.muted}; padding: 9px 16px; border: none; border-bottom: 2px solid transparent; margin-right: 2px; }}
 QTabBar::tab:hover {{ color: {p.text}; }}
 QTabBar::tab:selected {{ color: {p.text}; border-bottom: 2px solid {p.accent}; font-weight: 600; }}
+/* ---------- SSH servers ---------- */
+QPushButton#ServerFilter {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; padding: 0; }}
+QPushButton#ServerFilter:hover {{ background: {p.surface2}; border-color: {p.border_strong}; }}
+QPushButton#ServerFilter:checked {{ background: {p.accent_soft}; border-color: {p.accent}; }}
+#FilterTitle {{ font-size: 9.5pt; font-weight: 600; }}
+#FilterCount {{ font-size: 16pt; font-weight: 700; }}
+#ServerTable {{ background: {p.surface}; border: none; border-radius: 0; padding: 0; }}
+#ServerTable QHeaderView::section {{ background: {p.surface2}; padding: 9px 10px; color: {p.muted}; }}
+#ServerSort {{ background: {p.surface2}; border: 1px solid {p.border}; padding: 8px; border-radius: 10px; }}
+#ServerSort:hover {{ background: {p.hover}; }}
+#ServerSort::menu-indicator {{ image: none; }}
+#ServerHeading {{ color: #ffffff; font-size: 16pt; font-weight: 700; }}
+#ServerHealth {{ color: #e2efff; font-weight: 600; }}
+#ServerCommand {{ background: rgba(5, 16, 44, 0.58); border: 1px solid rgba(197, 217, 255, 0.22); border-radius: 10px; }}
+#ServerCommand QLabel {{ color: #e2efff; font-size: 9pt; }}
+#Hero QToolButton {{ border: none; background: rgba(255,255,255,0.11); padding: 6px; border-radius: 8px; }}
+#Hero QToolButton:hover {{ background: rgba(255,255,255,0.26); }}
+QPushButton#ServerAction {{ padding: 8px 7px; font-size: 9.5pt; }}
+#ServerNotes {{ background: {p.surface2}; border-radius: 9px; padding: 10px; }}
 /* ---------- terminal page (modern) ---------- */
 QListWidget#QuickAccess {{ background: transparent; border: none; border-right: 1px solid {p.border}; padding: 4px 6px 4px 0; }}
 QListWidget#QuickAccess::item {{ padding: 5px 8px; border-radius: 6px; }}
