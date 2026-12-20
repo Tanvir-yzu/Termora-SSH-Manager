@@ -101,6 +101,7 @@ def _run_gui(argv: list[str]) -> int:
     if not internal:
         instance.listen(pipe)
         instance.received.connect(window.handle_remote_request)
+        window.pages["about"].start_updates()
     if request is not None:
         QTimer.singleShot(200, lambda: window.open_local_terminal(request.shell, request.directory))
 
@@ -122,7 +123,19 @@ def _run_gui(argv: list[str]) -> int:
         QTimer.singleShot(1500, shoot)
 
     code = app.exec()
+    updates = window.pages["about"]
+    ready = updates.update_on_exit() if not internal and code == 0 else None
+    if ready:
+        ctx.settings.set("app_update_from", config.APP_VERSION)
     ctx.close()
+    if ready:
+        from app.services.app_updates import launch_installer
+        try:
+            launch_installer(ready, updates.restart_requested)
+        except (OSError, ValueError) as exc:
+            log.error("Could not start update: %s", exc)
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(None, "Termora update", f"Update could not start. {exc}")
     log.info("Exited with code %s", code)
     return code
 

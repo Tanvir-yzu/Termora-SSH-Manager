@@ -85,8 +85,9 @@ $pluginLog = Join-Path $env:OSM_DATA_DIR "logs\plugins_self_test.txt"
 Remove-Item Env:\OSM_DATA_DIR
 if ($p.ExitCode -ne 0) { if (Test-Path $pluginLog) { Get-Content $pluginLog }; throw "Packaged plugin self-test failed with exit code $($p.ExitCode)" }
 
+$Version = & $Py -c "import config; print(config.APP_VERSION)"
 if ($Zip) {
-    $zipPath = Join-Path (Join-Path $Root $DistPath) "Termora-1.0.0-win64.zip"
+    $zipPath = Join-Path (Join-Path $Root $DistPath) "Termora-$Version-win64.zip"
     if (Test-Path $zipPath) { Remove-Item $zipPath }
     Compress-Archive -Path $Dist -DestinationPath $zipPath
     Write-Host "Created $zipPath" -ForegroundColor Green
@@ -97,6 +98,6 @@ if ($Installer) {
     if (-not $iscc) { throw "Inno Setup 6 not found. Install it with: winget install JRSoftware.InnoSetup" }
     & $iscc /Q "/DDistDir=$Dist" "/DOutDir=$(Join-Path $Root $DistPath)" installer\Termora.iss
     if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
-    Write-Host "Created $(Join-Path (Join-Path $Root $DistPath) 'Termora-Setup-1.0.0.exe')" -ForegroundColor Green
+    Write-Host "Created $(Join-Path (Join-Path $Root $DistPath) "Termora-Setup-$Version.exe")" -ForegroundColor Green
 }
 Write-Host "Build complete: $Dist" -ForegroundColor Green

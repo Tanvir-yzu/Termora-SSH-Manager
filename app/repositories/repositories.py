@@ -506,6 +506,7 @@ class SettingsRepository:
         # Plugin Store (GitHub registry) and plugin isolation
         "plugin_store_registry_url": "https://raw.githubusercontent.com/Tanvir-yzu/Termora-Plugin-Registry/main/"
                                      "catalog/v1/index.json",
+        "app_auto_update": True,
         "plugin_store_auto_refresh": True,        # refresh the catalog when the store opens / every N hours
         "plugin_store_refresh_hours": 12,
         "plugin_store_timeout": 20,               # seconds per network request

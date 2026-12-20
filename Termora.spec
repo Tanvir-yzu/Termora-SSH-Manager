@@ -85,8 +85,15 @@ app_pyz = PYZ(app_a.pure)
 askpass_pyz = PYZ(askpass_a.pure)
 plugin_pyz = PYZ(plugin_a.pure)
 
-windows_only = ({"icon": str(root / "resources" / "icons" / "app.ico"),
-                 "version": str(root / "scripts" / "version_info.txt")} if WINDOWS else {})
+windows_only = {}
+if WINDOWS:
+    import runpy
+    version = runpy.run_path(str(root / "config.py"))["APP_VERSION"]
+    file_tuple = (*map(int, version.split(".")), 0)
+    template = (root / "scripts" / "version_info.txt").read_text(encoding="utf-8")
+    version_file = Path(workpath) / "termora_version.txt"
+    version_file.write_text(template.format(version=version, file_tuple=file_tuple), encoding="utf-8")
+    windows_only = {"icon": str(root / "resources" / "icons" / "app.ico"), "version": str(version_file)}
 app_exe = EXE(
     app_pyz, app_a.scripts, [], exclude_binaries=True, name="Termora",
     console=False, upx=False, **windows_only,

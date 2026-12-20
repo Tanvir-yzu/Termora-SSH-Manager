@@ -9,7 +9,6 @@
 
 #define AppName "Termora"
 #define AppFullName "Termora SSH Manager"
-#define AppVersion "1.0.0"
 #define AppExe "Termora.exe"
 #define LegacyExe "OpenSSHManager.exe"
 #ifndef DistDir
@@ -17,6 +16,10 @@
 #endif
 #ifndef OutDir
   #define OutDir "..\dist_release"
+#endif
+#define AppVersion GetStringFileInfo(DistDir + "\" + AppExe, "ProductVersion")
+#if AppVersion == ""
+  #error Termora.exe must contain its product version
 #endif
 
 [Setup]
@@ -34,7 +37,8 @@ AppComments=Your Servers. One Terminal.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\{#AppName}
-UsePreviousAppDir=no
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
@@ -86,11 +90,43 @@ Type: files; Name: "{app}\osm-askpass.exe"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "--no-terminal"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RelaunchRequested
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\runtime"
 
 [Code]
+function RelaunchRequested(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+function OpenProcess(Access: Cardinal; Inherit: Boolean; PID: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+{ The updater starts Setup during a normal exit. Wait for the parent to release
+  its executable and DLLs without forcing a terminal or transfer to close. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  PID: Integer;
+  Parent: THandle;
+begin
+  Result := '';
+  PID := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
+  if PID <= 0 then exit;
+  Parent := OpenProcess($00100000, False, PID);
+  if Parent <> 0 then
+  begin
+    if WaitForSingleObject(Parent, 60000) <> 0 then
+      Result := 'Termora is still running. Close it before updating.';
+    CloseHandle(Parent);
+  end;
+end;
+
 function OpenSSHPresent(): Boolean;
 begin
   Result := FileExists(ExpandConstant('{sys}\OpenSSH\ssh.exe'));

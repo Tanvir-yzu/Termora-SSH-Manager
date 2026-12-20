@@ -32,9 +32,27 @@ You can also click **Start agent service** on the SSH Keys page. Windows will sh
 
 ## 2a. Installer (recommended)
 
-Run `Termora-Setup-1.0.0.exe` and click through the wizard. No administrator rights are needed.
+Run the latest `Termora-Setup-<version>.exe` and click through the wizard. No administrator rights are needed.
 It installs to `%LOCALAPPDATA%\Programs\Termora`, adds a Start-menu shortcut (and optionally a
 desktop one), and warns you if the Windows OpenSSH Client is missing. Running it again upgrades in place.
+
+### Automatic Windows updates
+
+If you have 1.0.0, close Termora and run the newer installer once over your existing installation.
+Keep your existing installation folder. Your server profiles, settings and credentials stay in place.
+
+Starting with 1.1.0, per-user Windows installations check the project's public GitHub releases
+shortly after launch and every six hours while open. Termora downloads a newer stable Windows
+installer in the background, checks its size and GitHub SHA-256 digest, and installs it on normal exit.
+You can keep working until you quit. Use **About → App updates** to check manually, restart to
+apply a ready update, or disable automatic updates. When disabled, a manual check can download
+an update, and only **Update and restart** installs it. Setup logs are in
+`%LOCALAPPDATA%\Termora\updates\setup.log`.
+
+For maintainers, set `APP_VERSION` in `config.py` to a higher three-part version, build with
+`scripts\build.ps1 -Installer`, and attach the generated `Termora-Setup-X.Y.Z.exe` to a stable
+GitHub release tagged `vX.Y.Z` in `Tanvir-yzu/Termora-SSH-Manager`. The updater ignores plugin
+tags, drafts, prereleases and builds that only exist on your PC.
 
 ## 2b. Packaged folder (portable, no installer)
 
