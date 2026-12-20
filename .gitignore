@@ -9,6 +9,19 @@ data/
 portable.flag
 dist_staging/
 dist_release/
+dist_hybrid/
+
+# Local environment settings and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Android build caches and local SDK settings
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
 
 # Local SQLite databases (diagnostics, test runs) never belong in git
 *.db

@@ -227,6 +227,28 @@ def test_screen_with_phone_display_off(qtbot, window, fake):
 
 
 # ---------------------------------------------------------------------------- Screen Control tab
+def test_phone_frame_touch_geometry(qtbot):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QImage
+
+    from app.ui.components.android.live_screen import LiveScreen
+
+    live = LiveScreen(lambda: None)
+    qtbot.addWidget(live)
+    try:
+        live.resize(640, 480)
+        for width, height in ((1080, 2400), (2400, 1080)):
+            live.image = QImage(width, height, QImage.Format_RGB32)
+            r = live._target()
+            assert live.to_device(r.center()) == (width // 2, height // 2)
+            assert live.to_device(QPointF(r.left() - 3, r.center().y())) is None
+            assert live.to_device(r.topRight()) is None
+            assert live.to_device(r.bottomRight() - QPointF(r.width() / 4, r.height() / 4)) == (
+                3 * width // 4, 3 * height // 4)
+    finally:
+        live.shutdown()
+
+
 def test_screen_control_live_view_touch_keys_text(qtbot, window, fake):
     from PySide6.QtCore import QPoint, Qt as QtC
     ctx, w = window
@@ -234,14 +256,24 @@ def test_screen_control_live_view_touch_keys_text(qtbot, window, fake):
     page = page_of(w)
     w.navigate("devices")
     wait_devices(qtbot, page, 1, ready=1)
-    page.do_action("control", USB1["serial"])
+    page.open_device(USB1["serial"])
+    qtbot.mouseClick(page.info_panel.phone, QtC.LeftButton)
     sc = page.screen_panel
     assert page.ws_tabs.currentWidget() is sc
     live = sc.live
     qtbot.waitUntil(lambda: live.image is not None, timeout=15000)
     assert (live.image.width(), live.image.height()) == (100, 200)
+    sc.focus_mode.click()
+    assert sc.sidebar.isHidden()
+    sc.focus_mode.click()
+    assert not sc.sidebar.isHidden()
+    sc.pause.click()
+    assert live.to_device(live._target().center()) is None
+    sc.pause.click()
+    qtbot.waitUntil(lambda: not live._message, timeout=10000)
     # click in the middle of the shown image → tap at the middle of the phone screen
     r = live._target()
+    assert live.to_device(r.topLeft()) is None
     qtbot.mouseClick(live, QtC.LeftButton, pos=QPoint(int(r.center().x()), int(r.center().y())))
     qtbot.waitUntil(lambda: any(i[0] == "tap" for i in fake.state.get("inputs", [])), timeout=10000)
     tap = next(i for i in fake.state["inputs"] if i[0] == "tap")
@@ -321,7 +353,7 @@ def test_locked_phone_shows_overlay_and_click_wakes(qtbot, window, fake):
     page.open_device(USB1["serial"], "screen")
     sc = page.screen_panel
     qtbot.waitUntil(lambda: sc.live.sleeping and sc.banner.isVisible(), timeout=15000)
-    assert "locked" in sc.banner.text()
+    assert "unlock" in sc.banner.text()
     from PySide6.QtCore import Qt as QtC
     qtbot.mouseClick(sc.live, QtC.LeftButton)              # click the "locked" overlay → wake
     qtbot.waitUntil(lambda: fake.state.get("inputs", [])[-2:] == [["keyevent", "224"], ["keyevent", "82"]],
@@ -355,6 +387,94 @@ def test_toolbar_dock_position():
     assert full.x() == 2560 - 69 - 4 and full.y() >= 0                 # fullscreen: inside the right edge
     low = dock_position(QRect(100, 1200, 400, 380), screen, size)
     assert low.y() + 867 <= 1600                                        # never below the screen
+    right_edge = QRect(2160, 100, 400, 900)
+    left = dock_position(right_edge, screen, size)
+    assert left.x() + size.width() < right_edge.left()
+    offscreen = dock_position(QRect(2500, 0, 700, 900), screen, size)
+    assert screen.contains(QRect(offscreen, size))
+
+
+def test_toolbar_recovers_after_window_changes(qtbot, window, monkeypatch):
+    from unittest.mock import Mock
+
+    from PySide6.QtCore import QRect, Qt
+
+    from app.ui.components.android import screen_toolbar as dock
+
+    _, w = window
+    page = page_of(w)
+    native = Mock()
+    native.IsIconic.return_value = False
+    native.IsWindowVisible.return_value = True
+    native.GetWindow.return_value = 0
+    native.GetWindowLongW.side_effect = lambda hwnd, _: 8 if hwnd == 101 else 0
+    monkeypatch.setattr(dock, "IS_WINDOWS", True)
+    monkeypatch.setattr(dock, "_user32", lambda: native)
+    monkeypatch.setattr(dock, "window_pid", lambda hwnd: 42)
+    monkeypatch.setattr(dock, "find_window", Mock(side_effect=[101, 0, 102]))
+    monkeypatch.setattr(dock, "monitor_rect", lambda _: QRect(0, 0, 3840, 2160))
+    monkeypatch.setattr(dock, "window_rect", lambda _: QRect(50, 50, 800, 300))
+    monkeypatch.setattr(dock, "style_mirror", Mock())
+    monkeypatch.setattr(page.scrcpy, "pid_of", lambda _: 42)
+    tb = dock.ScreenToolbar(page, USB1["serial"], 42)
+    qtbot.addWidget(tb)
+    tb.setAttribute(Qt.WA_DontShowOnScreen)
+    monkeypatch.setattr(tb, "_move_physical", Mock())
+    tb._follow_win32()
+    assert tb.isVisible() and not tb.buttons["power"].isHidden()
+    assert native.SetWindowLongPtrW.call_args.args[2].value == 101
+    assert native.SetWindowPos.call_args.args[1].value == dock.wintypes.HWND(-1).value
+
+    native.IsIconic.return_value = True
+    tb._follow_win32()
+    assert not tb.isVisible()
+    native.IsIconic.return_value = False
+    tb._follow_win32()
+    assert tb.isVisible()
+
+    # Native visibility can be lost even though Qt still thinks the toolbar is shown.
+    native.IsWindowVisible.side_effect = lambda hwnd: hwnd == 101
+    tb._follow_win32()
+    native.ShowWindow.assert_called_once_with(int(tb.winId()), 4)
+    monkeypatch.setattr(dock, "window_pid", lambda hwnd: 0 if hwnd == 101 else 42)
+    tb._follow_win32()
+    assert tb.timer.isActive() and not tb.isVisible()
+    native.IsWindowVisible.side_effect = None
+    tb._follow_win32()
+    assert tb.hwnd == 102 and tb.isVisible()
+    assert native.SetWindowLongPtrW.call_args.args[2].value == 102
+    tb.timer.stop()
+
+
+def test_toolbar_hover_names(qtbot, window):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QEnterEvent
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.components.android.screen_toolbar import ScreenToolbar
+
+    _, w = window
+    tb = ScreenToolbar(page_of(w), USB1["serial"], 0)
+    qtbot.addWidget(tb)
+    tb.timer.stop()
+    tb.setAttribute(Qt.WA_DontShowOnScreen)
+    tb._popup.setAttribute(Qt.WA_DontShowOnScreen)
+    tb.show()
+    point = QPointF(1, 1)
+    for key, button in tb.buttons.items():
+        QApplication.sendEvent(button, QEnterEvent(point, point, point))
+        assert tb.hover_label.isVisible()
+        assert tb.hover_label.text() == button.accessibleName() != ""
+        if key == "display":
+            tb.display_off = True
+            tb.refresh_icons()
+            assert tb.hover_label.text() == "Turn phone display on (Alt+Shift+O)"
+        QApplication.sendEvent(button, QEvent(QEvent.Leave))
+        assert not tb.hover_label.isVisible()
+    QApplication.sendEvent(tb.buttons["home"], QEnterEvent(point, point, point))
+    assert tb.hover_label.text() == "Home"
+    tb.hide()
+    assert not tb.hover_label.isVisible()
 
 
 def test_toolbar_opens_with_screen_and_buttons_work(qtbot, window, fake):
@@ -368,6 +488,17 @@ def test_toolbar_opens_with_screen_and_buttons_work(qtbot, window, fake):
     tb = page.toolbars[USB1["serial"]]
     assert {"home", "back", "recent", "power", "vol_up", "vol_down", "notifications", "wake", "touches",
             "display", "fullscreen", "rotate", "screenshot", "record"} <= set(tb.buttons)
+    tb._fit(640)
+    assert tb.height() <= 640 and not tb.buttons["wake"].isHidden()
+    tb._fit(320)
+    assert tb.height() <= 320 and tb.buttons["wake"].isHidden()
+    assert not tb.buttons["back"].isHidden()
+    tb.buttons["collapse"].click()
+    assert tb.height() < 120 and tb.buttons["back"].isHidden()
+    assert not tb.buttons["menu"].isHidden()
+    tb.buttons["collapse"].click()
+    tb._fit(800)
+    assert all(not b.isHidden() for b in tb.buttons.values())
     for key in ("home", "back", "recent", "vol_up"):
         tb.buttons[key].click()
     qtbot.waitUntil(lambda: [i for i in fake.state.get("inputs", []) if i[0] == "keyevent"] ==
@@ -376,6 +507,7 @@ def test_toolbar_opens_with_screen_and_buttons_work(qtbot, window, fake):
     qtbot.waitUntil(lambda: ["statusbar", "expand-notifications"] in fake.state.get("inputs", []), timeout=10000)
     tb.buttons["touches"].click()
     qtbot.waitUntil(lambda: fake.state.get("settings", {}).get("show_touches") == "1", timeout=10000)
+    qtbot.waitUntil(lambda: tb.buttons["touches"].property("active") is True)
     # closing the screen closes the toolbar and restores "show touches"
     page.scrcpy.stop(USB1["serial"], wait=True)
     qtbot.waitUntil(lambda: USB1["serial"] not in page.toolbars, timeout=10000)

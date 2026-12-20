@@ -9,10 +9,11 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from app.android.control import InputBlocked
+from app.ui.components import icons
 from app.ui.themes import theme
 
 KEYMAP = {Qt.Key_Return: "enter", Qt.Key_Enter: "enter", Qt.Key_Backspace: "backspace", Qt.Key_Delete: "delete",
@@ -60,7 +61,7 @@ class LiveScreen(QWidget):
         self._frames: list[float] = []
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(False)
-        self.setMinimumSize(260, 420)
+        self.setMinimumSize(260, 300)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Click = tap · drag = swipe · hold = long-press · wheel = scroll · right-click = Back · "
@@ -71,6 +72,9 @@ class LiveScreen(QWidget):
         if serial == self.serial:
             return
         self.serial = serial or ""
+        self._press = None
+        self._frames.clear()
+        self.sleeping = False
         self.image = None
         self._message = "Loading the screen…" if self.serial else "Device not connected."
         self.update()
@@ -86,11 +90,14 @@ class LiveScreen(QWidget):
 
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
+        self._press = None
         if paused:
             self.stop()
             self._message = "Preview paused."
             self.update()
         else:
+            self._message = "Resuming preview…" if self.serial else "Device not connected."
+            self.update()
             self._restart()
 
     def _restart(self) -> None:
@@ -161,9 +168,13 @@ class LiveScreen(QWidget):
             self._wake.wait(0.05)             # tiny pause; frames are limited by the phone's encoder
 
     def _on_frame(self, data: bytes) -> None:
+        if self.paused or not self.serial:
+            return
         img = QImage.fromData(data, "PNG")
         if img.isNull():
             return
+        if self.sleeping:
+            self._on_asleep(False)
         self.image = img
         self._message = ""
         now = time.monotonic()
@@ -173,9 +184,10 @@ class LiveScreen(QWidget):
         self.update()
 
     def _on_asleep(self, asleep: bool) -> None:
+        if self.paused or not self.serial:
+            return
         self.sleeping = asleep
-        self._message = ("The phone's screen is off (locked). Click here to wake it, then unlock it on this "
-                         "screen (type your PIN or swipe).") if asleep else ""
+        self._message = "Click to wake" if asleep else ""
         self.sleeping_changed.emit(asleep)
         self.update()
 
@@ -187,44 +199,105 @@ class LiveScreen(QWidget):
 
     # -- geometry -------------------------------------------------------------------------------------------
     def _target(self) -> QRectF:
-        if self.image is None:
-            return QRectF()
-        w, h = self.image.width(), self.image.height()
-        avail = QRectF(self.rect()).adjusted(8, 8, -8, -8)
+        # The bezel stays outside the shared drawing and touch coordinate system.
+        w, h = (self.image.width(), self.image.height()) if self.image is not None else (9, 19)
+        avail = QRectF(self.rect()).adjusted(24, 22, -24, -22)
         scale = min(avail.width() / w, avail.height() / h)
         tw, th = w * scale, h * scale
         return QRectF(avail.x() + (avail.width() - tw) / 2, avail.y() + (avail.height() - th) / 2, tw, th)
 
     def to_device(self, pos: QPointF) -> tuple[int, int] | None:
+        if self.image is None or self.paused:
+            return None
         r = self._target()
-        if r.isEmpty() or not r.contains(pos):
+        if r.isEmpty() or not self._display_path(r).contains(pos):
             return None
         x = (pos.x() - r.x()) / r.width() * self.image.width()
         y = (pos.y() - r.y()) / r.height() * self.image.height()
-        return int(x), int(y)
+        return min(int(x), self.image.width() - 1), min(int(y), self.image.height() - 1)
+
+    @staticmethod
+    def _display_path(r: QRectF) -> QPainterPath:
+        radius = min(22, min(r.width(), r.height()) * 0.085)
+        path = QPainterPath()
+        path.addRoundedRect(r, radius, radius)
+        return path
+
+    def _draw_phone(self, p: QPainter, r: QRectF) -> None:
+        pal = theme.current()
+        dark = pal.name == "dark"
+        stage = QRectF(self.rect())
+        glow = QRadialGradient(stage.center(), max(stage.width(), stage.height()) * 0.66)
+        glow.setColorAt(0, QColor("#533746" if dark else "#f5cccc"))
+        glow.setColorAt(1, QColor("#171a29" if dark else "#fff3ef"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(glow)
+        p.drawRoundedRect(stage, 18, 18)
+
+        # Draw the hardware in portrait coordinates, including when the phone rotates.
+        p.save()
+        p.translate(r.center())
+        w, h = r.width(), r.height()
+        if w > h:
+            p.rotate(-90)
+            w, h = h, w
+        body = QRectF(-w / 2 - 8, -h / 2 - 8, w + 16, h + 16)
+        radius = min(22, w * 0.085) + 8
+        p.setBrush(QColor(0, 0, 0, 13))
+        for spread in (3, 6, 9):
+            p.drawRoundedRect(body.adjusted(-spread, -spread, spread, spread),
+                              radius + spread, radius + spread)
+        rim = QLinearGradient(body.topLeft(), body.bottomRight())
+        for offset, color in ((0, "#d9d9e0"), (0.25, "#565669"), (0.57, "#9999aa"), (1, "#333440")):
+            rim.setColorAt(offset, QColor(color))
+        p.setBrush(rim)
+        for fraction, length in ((0.22, 0.12), (0.39, 0.075)):
+            p.drawRoundedRect(QRectF(body.right() - 1, body.top() + h * fraction, 4, h * length), 2, 2)
+        p.setPen(QPen(QColor(pal.accent if self.hasFocus() else "#333440"), 1.5))
+        p.drawRoundedRect(body, radius, radius)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#0c0c10"))
+        p.drawRoundedRect(body.adjusted(2, 2, -2, -2), radius - 2, radius - 2)
+        p.setBrush(QColor("#404048"))
+        p.drawRoundedRect(QRectF(-w * 0.09, body.top() + 4, w * 0.18, 2), 1, 1)
+        p.restore()
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        pal = theme.current()
+        r = self._target()
+        self._draw_phone(p, r)
+        p.setClipPath(self._display_path(r))
         if self.image is not None:
-            r = self._target()
-            path = QPainterPath()
-            path.addRoundedRect(r, 18, 18)
-            p.setClipPath(path)
             p.drawImage(r, self.image)
-            p.setClipping(False)
-            p.setPen(QPen(QColor(pal.cyan if self.hasFocus() else pal.border_strong), 2))
-            p.drawRoundedRect(r, 18, 18)
-        if self._message and self.image is not None and self.sleeping:
-            p.fillRect(self._target(), QColor(0, 0, 0, 170))
         if self._message:
-            p.setPen(QColor(pal.text if self.sleeping else pal.muted))
+            p.fillRect(r, QColor(12, 13, 22, 200))
+            p.setPen(QColor("#f8f8fc"))
             f = QFont(self.font())
             f.setPointSizeF(10)
             p.setFont(f)
-            p.drawText(self.rect().adjusted(20, 20, -20, -20), Qt.AlignCenter | Qt.TextWordWrap, self._message)
+            if self.sleeping and not self.paused and r.height() > 160:
+                glow = QLinearGradient(r.topLeft(), r.bottomRight())
+                glow.setColorAt(0, QColor("#242d50"))
+                glow.setColorAt(0.65, QColor("#41283f"))
+                glow.setColorAt(1, QColor("#171423"))
+                p.fillRect(r, glow)
+                center = r.center()
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#24ffffff"))
+                p.drawEllipse(center - QPointF(0, 35), 29, 29)
+                p.drawPixmap(center - QPointF(13, 48), icons.pixmap("lock", "#ffdad5", 26))
+                p.setPen(Qt.white)
+                f.setBold(True)
+                f.setPointSizeF(13)
+                p.setFont(f)
+                p.drawText(QRectF(r.left(), center.y(), r.width(), 32), Qt.AlignCenter, "Screen off")
+                p.setFont(self.font())
+                p.setPen(QColor("#ffdad5"))
+                p.drawText(QRectF(r.left(), center.y() + 32, r.width(), 24), Qt.AlignCenter, self._message)
+            else:
+                p.drawText(r.adjusted(12, 12, -12, -12), Qt.AlignCenter | Qt.TextWordWrap, self._message)
         p.end()
 
     # -- input ----------------------------------------------------------------------------------------------
@@ -247,6 +320,8 @@ class LiveScreen(QWidget):
             self._wake.set()
 
     def mousePressEvent(self, e) -> None:
+        if self.paused or not self._display_path(self._target()).contains(e.position()):
+            return
         self.setFocus()
         if self.sleeping:
             self._send("wake")
@@ -280,12 +355,16 @@ class LiveScreen(QWidget):
     def wheelEvent(self, e) -> None:
         if self.image is None:
             return
-        c = self.to_device(e.position()) or (self.image.width() // 2, self.image.height() // 2)
+        c = self.to_device(e.position())
+        if c is None:
+            return
         dist = int(self.image.height() * 0.25) * (1 if e.angleDelta().y() < 0 else -1)
         y2 = max(1, min(self.image.height() - 1, c[1] - dist))
         self._send("swipe", c[0], c[1], c[0], y2, 180)
 
     def keyPressEvent(self, e) -> None:
+        if self.paused:
+            return
         name = KEYMAP.get(e.key())
         if name:
             self._flush_text()

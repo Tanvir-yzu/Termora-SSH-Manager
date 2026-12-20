@@ -10,11 +10,22 @@ window) are sent to the scrcpy window as its keyboard shortcuts (Alt+F, Alt+O, A
 """
 from __future__ import annotations
 
+import ctypes
 import logging
 import sys
+from ctypes import wintypes
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QMenu, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QLayout,
+    QMenu,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.ui.components import icons
 from app.ui.themes import theme
@@ -26,35 +37,47 @@ GAP = 4
 
 
 def dock_position(target: QRect, screen: QRect, size: QSize) -> QPoint:
-    """Where the toolbar goes (physical pixels): right of the window, top-aligned; inside the right edge
-    when there is no room (fullscreen / window at the screen edge)."""
+    """Prefer the right, then the left, then inside the screen for fullscreen mirrors."""
     x = target.right() + 1 + GAP
     if x + size.width() > screen.right() + 1:
-        x = target.right() + 1 - size.width() - GAP
+        left = target.left() - size.width() - GAP
+        x = left if left >= screen.left() else target.right() + 1 - size.width() - GAP
+    x = max(screen.left(), min(x, screen.right() + 1 - size.width()))
     y = max(screen.top(), min(target.top() + 36, screen.bottom() + 1 - size.height()))
     return QPoint(x, y)
 
 
 # ------------------------------------------------------------------------------------------------ Win32
 def _user32():
-    import ctypes
     return ctypes.windll.user32
+
+
+def window_pid(hwnd: int) -> int:
+    owner = wintypes.DWORD()
+    _user32().GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+    return owner.value
+
+
+def is_pinned(hwnd: int) -> bool:
+    return bool(_user32().GetWindowLongW(hwnd, -20) & 0x00000008)  # GWL_EXSTYLE, WS_EX_TOPMOST
+
+
+def set_pinned(hwnd: int, on: bool) -> None:
+    # HWND_TOPMOST and HWND_NOTOPMOST are pointer-sized sentinel values on 64-bit Windows.
+    after = wintypes.HWND(-1 if on else -2)
+    _user32().SetWindowPos(hwnd, after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # no size/move/activate
 
 
 def find_window(pid: int) -> int:
     """The visible top-level window of process ``pid`` (0 if none yet)."""
     if not IS_WINDOWS:
         return 0
-    import ctypes
-    from ctypes import wintypes
     u = _user32()
     found: list[int] = []
     proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def cb(hwnd, _l):
-        owner = wintypes.DWORD()
-        u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and u.IsWindowVisible(hwnd) and u.GetWindowTextLengthW(hwnd) > 0:
+        if window_pid(hwnd) == pid and u.IsWindowVisible(hwnd) and u.GetWindowTextLengthW(hwnd) > 0:
             found.append(hwnd)
             return False
         return True
@@ -64,26 +87,43 @@ def find_window(pid: int) -> int:
 
 
 def window_rect(hwnd: int) -> QRect | None:
-    import ctypes
-    from ctypes import wintypes
     r = wintypes.RECT()
     if not _user32().GetWindowRect(hwnd, ctypes.byref(r)):
         return None
     return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top)
 
 
-def monitor_rect(hwnd: int) -> QRect:
-    import ctypes
-    from ctypes import wintypes
+def style_mirror(hwnd: int) -> None:
+    """Use Windows 11's native caption, border and corner options without replacing SDL's frame."""
+    if not IS_WINDOWS or sys.getwindowsversion().build < 22000:
+        return
 
+    def colorref(value: str) -> int:
+        color = QColor(value)
+        return color.red() | (color.green() << 8) | (color.blue() << 16)
+
+    p = theme.current()
+    # DWMWA_WINDOW_CORNER_PREFERENCE, BORDER_COLOR, CAPTION_COLOR and TEXT_COLOR.
+    attrs = {33: 2, 34: colorref(p.border_strong), 35: colorref(p.surface), 36: colorref(p.text)}
+    try:
+        for attr, value in attrs.items():
+            data = ctypes.c_uint(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attr, ctypes.byref(data),
+                                                       ctypes.sizeof(data))
+    except OSError as exc:
+        log.debug("Native caption styling unavailable: %s", exc)
+
+
+def monitor_rect(hwnd: int) -> QRect:
     class MONITORINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
                     ("dwFlags", wintypes.DWORD)]
     u = _user32()
+    u.MonitorFromWindow.restype = wintypes.HANDLE
     mon = u.MonitorFromWindow(hwnd, 2)          # MONITOR_DEFAULTTONEAREST
     mi = MONITORINFO()
     mi.cbSize = ctypes.sizeof(MONITORINFO)
-    u.GetMonitorInfoW(mon, ctypes.byref(mi))
+    u.GetMonitorInfoW(wintypes.HANDLE(mon), ctypes.byref(mi))
     w = mi.rcWork
     return QRect(w.left, w.top, w.right - w.left, w.bottom - w.top)
 
@@ -120,88 +160,199 @@ class ScreenToolbar(QFrame):
         self.serial = serial
         self.pid = pid
         self.hwnd = 0
-        self._owned = False
-        self.display_off = False
+        session = next((s for s in page.scrcpy.sessions() if s.serial == serial), None)
+        self.display_off = bool(session and session.options.turn_screen_off and not session.options.read_only)
         self.touches_on: bool | None = None
         self._touches_original: str | None = None
         self.setObjectName("ScreenToolbar")
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_DeleteOnClose)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(5, 6, 5, 6)
-        v.setSpacing(3)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle("Termora mirror controls")
+        self._hovered: QToolButton | None = None
+        self._popup = QWidget(self, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput
+                              | Qt.WindowDoesNotAcceptFocus)
+        self._popup.setAttribute(Qt.WA_ShowWithoutActivating)
+        self._popup.setAttribute(Qt.WA_TranslucentBackground)
+        layout = QVBoxLayout(self._popup)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.hover_label = QLabel()
+        self.hover_label.setObjectName("MirrorHoverLabel")
+        self.hover_label.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.hover_label)
+        self.collapsed = False
+        self._layout_state = None
+        self._available_height = 800
         self.buttons: dict[str, QToolButton] = {}
-        spec = [
-            ("menu", "smartphone", "Termora — device menu", self._menu),
-            ("fullscreen", "maximize", "Fullscreen (Alt+F)", lambda: self._shortcut("F")),
-            None,
-            ("notifications", "chevrons-down", "Open notifications", lambda: self._control("notifications")),
-            ("wake", "circle", "Wake the phone / show the lock screen", lambda: self._control("wake")),
-            ("touches", "eye", "Show touches on the phone", self._toggle_touches),
-            ("display", "eye-off", "Phone display off — keep mirroring (Alt+O)", self._toggle_display),
-            ("power", "power", "Power button", lambda: self._key("power")),
-            ("vol_up", "volume-up", "Volume up", lambda: self._key("volume_up")),
-            ("vol_down", "volume-down", "Volume down", lambda: self._key("volume_down")),
-            None,
-            ("recent", "recent", "Recent apps", lambda: self._key("recent")),
-            ("home", "square", "Home", lambda: self._key("home")),
-            ("back", "arrow-left", "Back", lambda: self._key("back")),
-            None,
-            ("rotate", "rotate", "Rotate the window (Alt+→)", lambda: self._shortcut("RIGHT")),
-            ("screenshot", "camera", "Screenshot to this PC", lambda: self.page.do_action("screenshot", serial)),
-            ("record", "play", "Start / stop recording", lambda: self.page.do_action("record", serial)),
+        self._icons: dict[str, str] = {}
+        self._groups = []
+        v = QVBoxLayout(self)
+        v.setSizeConstraint(QLayout.SetFixedSize)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        groups = [
+            [
+                ("menu", "smartphone", "Device menu", self._menu),
+                ("fullscreen", "maximize", "Fullscreen (Alt+F)", lambda: self._shortcut("F")),
+                ("collapse", "chevrons-down", "Collapse controls", self._toggle_compact),
+            ],
+            [
+                ("back", "arrow-left", "Back", lambda: self._key("back")),
+                ("home", "circle", "Home", lambda: self._key("home")),
+                ("recent", "recent", "Recent apps", lambda: self._key("recent")),
+            ],
+            [
+                ("notifications", "bell", "Open notifications", lambda: self._control("notifications")),
+                ("vol_up", "volume-up", "Volume up", lambda: self._key("volume_up")),
+                ("vol_down", "volume-down", "Volume down", lambda: self._key("volume_down")),
+                ("wake", "sun", "Wake the phone", lambda: self._control("wake")),
+                ("power", "power", "Power button", lambda: self._key("power")),
+            ],
+            [
+                ("touches", "eye", "Show touches", self._toggle_touches),
+                ("display", "eye-off", "Turn phone display off (Alt+O)", self._toggle_display),
+                ("rotate", "rotate", "Rotate the window (Alt+Right)", lambda: self._shortcut("RIGHT")),
+                ("screenshot", "camera", "Save screenshot", lambda: page.do_action("screenshot", serial)),
+                ("record", "record", "Start recording", lambda: page.do_action("record", serial)),
+            ],
         ]
-        for item in spec:
-            if item is None:
-                sep = QFrame()
-                sep.setObjectName("ToolbarSep")
-                sep.setFixedHeight(1)
-                v.addWidget(sep)
-                continue
-            key, icon, tip, fn = item
-            b = QToolButton()
-            b.setObjectName("ToolbarButton")
-            b.setToolTip(tip)
-            b.setIconSize(QSize(18, 18))
-            b.setFixedSize(34, 34)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
-            b.clicked.connect(lambda _=False, f=fn: f())
-            v.addWidget(b)
-            self.buttons[key] = b
+        for group in groups:
+            capsule = QFrame()
+            capsule.setObjectName("MirrorGroup")
+            stack = QVBoxLayout(capsule)
+            stack.setContentsMargins(5, 5, 5, 5)
+            stack.setSpacing(1)
+            keys = []
+            for key, icon, tip, fn in group:
+                b = QToolButton()
+                b.setObjectName("ToolbarButton")
+                b.setProperty("action", key)
+                b.setToolTip(tip)
+                b.setAccessibleName(tip)
+                b.setCursor(Qt.PointingHandCursor)
+                b.setFocusPolicy(Qt.NoFocus)
+                b.installEventFilter(self)
+                b.clicked.connect(lambda _=False, f=fn: f())
+                stack.addWidget(b)
+                self.buttons[key] = b
+                self._icons[key] = icon
+                keys.append(key)
+            v.addWidget(capsule)
+            self._groups.append((capsule, keys))
+        self._fit(self._available_height)
         self.refresh_icons()
-        self.adjustSize()
         import queue
         import threading
         self._queue: queue.Queue = queue.Queue()
         self._errors.connect(lambda m: self.page.toast(m, "error"))
         threading.Thread(target=self._worker, daemon=True, name="toolbar-input").start()
         self.timer = QTimer(self, interval=60, timeout=self._follow)
-        self._tries = 0
         self.timer.start()
         if not IS_WINDOWS:
             self.show()
 
     # -- appearance -----------------------------------------------------------------------------------------
+    def eventFilter(self, obj, event):
+        if isinstance(obj, QToolButton):
+            kind = event.type()
+            if kind == QEvent.ToolTip:
+                return True  # Suppress Qt's delayed tooltip while the immediate label is visible.
+            if kind == QEvent.Enter:
+                self._hovered = obj
+                self._show_label(obj)
+            elif self._hovered is obj:
+                if kind == QEvent.ToolTipChange:
+                    self._show_label(obj)
+                elif kind in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress):
+                    self._hovered = None
+                    self._popup.hide()
+        return super().eventFilter(obj, event)
+
+    def _show_label(self, button: QToolButton) -> None:
+        self.hover_label.setText(button.toolTip())
+        popup = self._popup
+        popup.adjustSize()
+        screen = button.screen().availableGeometry()
+        origin = self.mapToGlobal(QPoint())
+        x = origin.x() + self.width() + 8
+        if x + popup.width() > screen.right() + 1:
+            x = origin.x() - popup.width() - 8
+        y = button.mapToGlobal(button.rect().center()).y() - popup.height() // 2
+        popup.move(max(screen.left(), x), max(screen.top(), min(y, screen.bottom() + 1 - popup.height())))
+        popup.show()
+
+    def hideEvent(self, event) -> None:
+        self._hovered = None
+        self._popup.hide()
+        super().hideEvent(event)
+
+    def _toggle_compact(self) -> None:
+        self.collapsed = not self.collapsed
+        self._fit(self._available_height)
+        self.refresh_icons()
+
+    def _fit(self, height: int) -> None:
+        """Fit the monitor in logical pixels, with the device menu retaining hidden actions."""
+        self._available_height = height
+        # Four capsule borders and padding, three gaps, plus one pixel between buttons.
+        size = min(38, max(28, (height - 80) // len(self.buttons)))
+        compact = height < 28 * len(self.buttons) + 80
+        state = self.collapsed, compact, height < 310, size
+        if state == self._layout_state:
+            return
+        self._layout_state = state
+        visible = set(self.buttons)
+        if compact:
+            visible = {"menu", "fullscreen", "collapse", "back", "home", "recent", "screenshot", "record"}
+        if self.collapsed or height < 310:
+            visible = {"menu", "collapse"}
+        for capsule, keys in self._groups:
+            capsule.setVisible(bool(visible.intersection(keys)))
+            for key in keys:
+                b = self.buttons[key]
+                b.setVisible(key in visible)
+                b.setFixedSize(size, size)
+                extent = 19 if size >= 34 else 16
+                b.setIconSize(QSize(extent, extent))
+            capsule.layout().invalidate()
+            capsule.layout().activate()
+        self.layout().invalidate()
+        self.layout().activate()
+
     def refresh_icons(self) -> None:
         p = theme.current()
-        names = {"menu": "smartphone", "fullscreen": "maximize", "notifications": "chevrons-down", "wake": "circle",
-                 "touches": "eye", "display": "eye-off", "power": "power", "vol_up": "volume-up",
-                 "vol_down": "volume-down", "recent": "recent", "home": "square", "back": "arrow-left",
-                 "rotate": "rotate", "screenshot": "camera", "record": "play"}
         recording = self.page.recorder.is_recording(self.serial)
+        active = {"touches": self.touches_on, "display": self.display_off, "record": recording}
+        tips = {
+            "collapse": "Expand controls" if self.collapsed else "Collapse controls",
+            "record": "Stop recording" if recording else "Start recording",
+            "touches": "Hide touches" if self.touches_on else "Show touches",
+            "display": "Turn phone display on (Alt+Shift+O)" if self.display_off else "Turn phone display off (Alt+O)",
+        }
         for key, b in self.buttons.items():
-            color = p.text
-            if key == "menu":
-                color = p.success
+            if key in tips:
+                b.setToolTip(tips[key])
+                b.setAccessibleName(tips[key])
+            enabled = bool(active.get(key))
+            color = {"menu": p.success, "home": p.accent, "power": p.danger,
+                     "record": p.danger, "collapse": p.muted}.get(key, p.cyan if enabled else p.text)
+            name = self._icons[key]
+            if key == "record" and recording:
+                name = "stop"
+            elif key == "collapse" and not self.collapsed:
+                name = "chevrons-up"
             elif key == "display" and self.display_off:
-                color = p.cyan
-            elif key == "touches" and self.touches_on:
-                color = p.cyan
-            elif key == "record" and recording:
-                color = p.danger
-            name = "stop" if key == "record" and recording else names[key]
-            b.setIcon(icons.icon(name, color, 18))
+                name = "moon"
+            b.setIcon(icons.icon(name, color, 19))
+            if b.property("active") != enabled:
+                b.setProperty("active", enabled)
+                b.style().unpolish(b)
+                b.style().polish(b)
+
+    def refresh_theme(self) -> None:
+        self.refresh_icons()
+        if self.hwnd:
+            style_mirror(self.hwnd)
 
     # -- docking --------------------------------------------------------------------------------------------
     def _follow(self) -> None:
@@ -213,65 +364,62 @@ class ScreenToolbar(QFrame):
             log.debug("Toolbar follow tick failed: %s", e)
 
     def _follow_win32(self) -> None:
+        u = _user32()
+        # SDL can replace its native window without ending the mirror session.
+        if self.hwnd and (window_pid(self.hwnd) != self.pid or not u.IsWindowVisible(self.hwnd)):
+            self.hwnd = 0
+            self.hide()
         if not self.hwnd:
-            self._tries += 1
+            if self.page.scrcpy.pid_of(self.serial) != self.pid:
+                self.close()
+                return
             self.hwnd = find_window(self.pid)
             if not self.hwnd:
-                if self._tries > 400:          # ~24 s without a window: give up quietly
-                    self.close()
+                self.timer.setInterval(250)
                 return
-            self._attach()
-        u = _user32()
-        if not u.IsWindow(self.hwnd):
-            self.close()
-            return
-        if u.IsIconic(self.hwnd) or not u.IsWindowVisible(self.hwnd):
+            self.timer.setInterval(60)
+            style_mirror(self.hwnd)
+        if u.IsIconic(self.hwnd):
             if self.isVisible():
                 self.hide()
             return
         rect = window_rect(self.hwnd)
-        if rect is None:
+        if rect is None or rect.isEmpty():
             return
-        pos = dock_position(rect, monitor_rect(self.hwnd), self._physical_size())
-        first = not self.isVisible()
-        if first:
+        screen = monitor_rect(self.hwnd)
+        if screen.isEmpty():
+            return
+        ratio = self.devicePixelRatioF()
+        # Rotating or shrinking the phone should not hide any controls.
+        self._fit(int(screen.height() / ratio))
+        pos = dock_position(rect, screen, self._physical_size())
+        if not self.isVisible():
             self.show()
+        mine = int(self.winId())
+        # Qt may reset the native owner during show(), especially after a minimize/restore.
+        if u.GetWindow(mine, 4) != self.hwnd:  # GW_OWNER
+            u.SetWindowLongPtrW(mine, -8, wintypes.HWND(self.hwnd))  # GWLP_HWNDPARENT
+        if not u.IsWindowVisible(mine):
+            u.ShowWindow(mine, 4)  # SW_SHOWNOACTIVATE
         self._move_physical(pos)
-        self._keep_above(first)
-        if self.buttons["record"].property("rec") != self.page.recorder.is_recording(self.serial):
-            self.buttons["record"].setProperty("rec", self.page.recorder.is_recording(self.serial))
-            self.refresh_icons()
+        self._keep_above()
 
-    def _keep_above(self, force: bool = False) -> None:
-        """Keep the bar directly above the scrcpy window while the user works with either of them."""
+    def _keep_above(self) -> None:
+        """Track the actual mirror pin state, including scrcpy's own always-on-top option."""
         u = _user32()
         mine = int(self.winId())
-        fg = u.GetForegroundWindow()
-        if not (force or fg in (self.hwnd, mine)):
-            return
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x0002, 0x0001, 0x0010
-        on_top = bool(self.property("on_top"))
-        insert = -1 if on_top else 0            # HWND_TOPMOST when the screen is pinned on top, else HWND_TOP
-        if u.GetWindow(mine, 3) != self.hwnd or force:   # GW_HWNDPREV ≠ scrcpy → not right above it yet
-            u.SetWindowPos(mine, insert, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-
-    def _attach(self) -> None:
-        """Make the scrcpy window the owner: the bar stays above it and minimises with it."""
-        try:
-            import ctypes
-            GWLP_HWNDPARENT = -8
-            ctypes.windll.user32.SetWindowLongPtrW(int(self.winId()), GWLP_HWNDPARENT, self.hwnd)
-            self._owned = True
-        except Exception as e:  # noqa: BLE001
-            log.debug("Could not attach toolbar: %s", e)
-            self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        pinned = is_pinned(self.hwnd)
+        if is_pinned(mine) != pinned:
+            set_pinned(mine, pinned)
+        elif u.GetForegroundWindow() == self.hwnd and u.GetWindow(mine, 3) == self.hwnd:
+            # GW_HWNDPREV points above the toolbar. Raise it if the mirror is covering it.
+            u.SetWindowPos(mine, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
     def _physical_size(self) -> QSize:
         ratio = self.devicePixelRatioF() or 1.0
         return QSize(int(self.width() * ratio), int(self.height() * ratio))
 
     def _move_physical(self, pos: QPoint) -> None:
-        import ctypes
         SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
         ctypes.windll.user32.SetWindowPos(int(self.winId()), 0, pos.x(), pos.y(), 0, 0,
                                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
@@ -302,8 +450,6 @@ class ScreenToolbar(QFrame):
     def _toggle_display(self) -> None:
         self.display_off = not self.display_off
         self._shortcut("O", shift=not self.display_off)       # Alt+O off · Alt+Shift+O on
-        self.buttons["display"].setToolTip("Phone display on (Alt+Shift+O)" if self.display_off
-                                           else "Phone display off — keep mirroring (Alt+O)")
         self.refresh_icons()
 
     def _toggle_touches(self) -> None:
@@ -325,9 +471,14 @@ class ScreenToolbar(QFrame):
     def _menu(self) -> None:
         m = QMenu(self)
         muted = theme.current().muted
+        hidden = [b for b in self.buttons.values() if b.isHidden()]
+        for b in hidden:
+            m.addAction(b.icon(), b.toolTip(), b.click)
+        if hidden:
+            m.addSeparator()
         top = m.addAction(icons.icon("pin", muted, 16), "Keep the screen window on top")
         top.setCheckable(True)
-        top.setChecked(bool(self.property("on_top")))
+        top.setChecked(bool(IS_WINDOWS and self.hwnd and is_pinned(self.hwnd)))
         top.toggled.connect(self._set_on_top)
         m.addAction(icons.icon("smartphone", muted, 16), "Open the device in Termora",
                     lambda: (self.page.shell.bring_to_front(), self.page.shell.navigate("devices"),
@@ -338,13 +489,9 @@ class ScreenToolbar(QFrame):
         m.exec(self.buttons["menu"].mapToGlobal(QPoint(-m.sizeHint().width() - 4, 0)))
 
     def _set_on_top(self, on: bool) -> None:
-        self.setProperty("on_top", on)
         if IS_WINDOWS and self.hwnd:
-            import ctypes
-            HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
-            SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x0002, 0x0001, 0x0010
-            ctypes.windll.user32.SetWindowPos(self.hwnd, HWND_TOPMOST if on else HWND_NOTOPMOST, 0, 0, 0, 0,
-                                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            set_pinned(self.hwnd, on)
+            self._keep_above()
 
     def cleanup(self) -> None:
         """Stop following, end the input worker and restore "show touches" (idempotent)."""

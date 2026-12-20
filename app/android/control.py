@@ -16,6 +16,7 @@ from app.android.adb import Adb, AdbError, sh_quote
 
 # Android key codes (android.view.KeyEvent)
 KEY = {
+    "media_previous": 88, "media_play_pause": 85, "media_next": 87,
     "home": 3, "back": 4, "recent": 187, "power": 26, "volume_up": 24, "volume_down": 25, "menu": 82,
     "enter": 66, "backspace": 67, "delete": 112, "tab": 61, "escape": 111, "space": 62,
     "up": 19, "down": 20, "left": 21, "right": 22, "page_up": 92, "page_down": 93, "move_home": 122,

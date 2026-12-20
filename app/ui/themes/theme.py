@@ -363,11 +363,18 @@ QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 
 #Segment QPushButton:hover {{ color: {p.text}; }}
 #Segment QPushButton:checked {{ background: {p.accent_soft}; color: {p.accent}; font-weight: 600; }}
 #SetupBanner {{ background: {_soft(p.warning, 0.10)}; border: 1px solid {_soft(p.warning, 0.35)}; border-radius: 12px; }}
-#ScreenToolbar {{ background: {p.sidebar}; border: 1px solid {p.border_strong}; border-radius: 10px; }}
-#ToolbarButton {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 8px; padding: 0; }}
+#ScreenToolbar {{ background: transparent; border: none; }}
+#MirrorHoverLabel {{ background: {p.surface}; color: {p.text}; border: 1px solid {p.border_strong};
+    border-radius: 10px; padding: 7px 12px; font-weight: 600; }}
+#MirrorGroup {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.surface2},stop:1 {p.surface});
+    border: 1px solid {p.border_strong}; border-radius: 19px; }}
+#ToolbarButton {{ background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; }}
+#ToolbarButton[action="menu"] {{ background: {_soft(p.success, 0.14)}; }}
+#ToolbarButton[action="home"] {{ background: {p.accent_soft}; }}
+#ToolbarButton[active="true"] {{ background: {_soft(p.cyan, 0.15)}; border-color: {_soft(p.cyan, 0.4)}; }}
+#ToolbarButton[action="record"][active="true"] {{ background: {p.danger_soft}; border-color: {p.danger}; }}
 #ToolbarButton:hover {{ background: {p.hover}; border-color: {_soft(p.accent, 0.6)}; }}
-#ToolbarButton:pressed {{ background: {p.accent_soft}; }}
-#ToolbarSep {{ background: {p.border}; margin: 2px 4px; }}
+#ToolbarButton:pressed {{ background: {p.selection}; }}
 #BellButton {{ background: transparent; border: none; border-radius: 8px; padding: 4px 6px; color: {p.accent};
     font-weight: 700; }}
 #BellButton:hover {{ background: {p.hover}; }}

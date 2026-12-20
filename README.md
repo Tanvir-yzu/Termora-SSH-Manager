@@ -1,30 +1,5 @@
 <div align="center">
 
-<img src="resources/brand/termora_logo.png" alt="Termora logo" width="128">
-
-# Termora SSH Manager
-
-### Your Servers. One Terminal.
-
-A fast, secure desktop SSH manager built on the **native OpenSSH client**.<br>
-Terminals, SFTP, port forwarding, monitoring, LAN sharing and an optional AI assistant, all in one window.
-
-[![Build Linux](https://github.com/Tanvir-yzu/Termora-SSH-Manager/actions/workflows/build-linux.yml/badge.svg)](https://github.com/Tanvir-yzu/Termora-SSH-Manager/actions/workflows/build-linux.yml)
-[![Latest release](https://img.shields.io/github/v/release/Tanvir-yzu/Termora-SSH-Manager?color=6366f1&label=release)](https://github.com/Tanvir-yzu/Termora-SSH-Manager/releases/latest)
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-[![License: Proprietary](https://img.shields.io/badge/license-proprietary-ef4444)](LICENSE)
-![Qt](https://img.shields.io/badge/PySide6-Qt%206-41CD52?logo=qt&logoColor=white)
-
-[**Download**](#-download) · [**Features**](#-features) · [**Screenshots**](#-screenshots) · [**Security**](#-security) · [**Build from source**](#-build-from-source) · [**License**](#-license)
-
-<br>
-
-<img src="docs/screenshots/dashboard.png" alt="Termora dashboard" width="900">
-
-</div>
-
 ---
 
 ## ✨ Why Termora?
@@ -33,42 +8,24 @@ Terminals, SFTP, port forwarding, monitoring, LAN sharing and an optional AI ass
 <tr>
 <td width="33%" valign="top">
 
-### 🔐 Secure by default
-Strict host-key checking, passwords only in the OS credential store, no `shell=True`, and AI commands that never run without your approval.
-
-</td>
-<td width="33%" valign="top">
-
-### ⚡ Native OpenSSH
-No bundled SSH library. Termora drives the real `ssh`, `sftp`, `ssh-keygen` and `ssh-add` already on your system, so your config, keys and agent just work.
-
-</td>
-<td width="33%" valign="top">
-
-### 🧭 Everything in one place
-Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phone-friendly file sharing, without juggling five tools.
-
-</td>
-</tr>
-</table>
-
 ## 🚀 Features
 
-| | Module | Highlights |
-|:-:|---|---|
-| 📊 | **Dashboard** | Online/offline servers at a glance, open sessions, live CPU / memory / disk / network / GPU of this PC, quick actions |
-| 🖥️ | **Server Manager** | Groups, favourites, search, connection tests, host-key verification. Key, agent or password login. **One-click key login setup**: creates an Ed25519 key, installs it, verifies it and switches the server over |
-| 💻 | **Terminal** | Tabs and **split panes** for SSH, CMD, PowerShell, PowerShell 7 or your Linux login shell. True colour, UTF-8, vim/htop, bracketed paste, snippets, command suggestions and 15 colour themes |
-| 📁 | **SFTP File Manager** | This PC and the server side by side. Drag & drop, transfer queue with cancel, chmod, recursive delete, and **edit-and-save-back** for remote files |
-| 🔗 | **Port Forwarding** | `ssh -L` tunnels with presets for PostgreSQL, MySQL, Redis, MongoDB and admin panels. Auto-start, and they stop when Termora closes |
-| 📱 | **LAN Share** | Share files and folders with any phone on your Wi-Fi via QR code. No app needed. Optional **internet sharing** via ngrok, cloudflared or LocalXpose |
-| 🔑 | **SSH Keys** | Generate Ed25519 / RSA-4096, import, export, fingerprints, ssh-agent add/remove |
-| 📈 | **Monitoring** | Read-only CPU, RAM, swap, disk, network, load, uptime and latency at 5–60 s intervals, stored and charted |
-| ✨ | **AI Assistant** | Optional chat, error debugger and plan → approve → verify agent. OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama or any OpenAI-compatible endpoint |
-| 🕘 | **History** | Connection history and audit log with filters and CSV export |
-| 🤖 | **Remote Devices (Android)** | USB and Wi-Fi (Wireless debugging) devices via ADB: dashboard with search, groups, tags and favourites, live **screen control** (scrcpy), dual-pane **file manager** with transfer queue, **APK manager**, Android shell tabs, logcat, device monitor, screenshots and **screen recording**, notifications |
-| ⚙️ | **Automation Center** | Reusable multi-device tasks (device info, screenshots, logcat export, APK install, file copy, shell commands) — run only on click, with confirmation and history |
-| 🧩 | **Plugins** | Extend Termora with plugins that run in their own process, talk to Termora over authenticated JSON-RPC and only get the permissions you grant (never passwords or keys). Ships with **Broadcast Command**: one command on many servers, separate outputs, approval and cancel. The **Plugin Store** installs more from the GitHub plugin registry (SHA-256 verified, permission review, updates and rollback) |
+
+|      | Module                       | Highlights                                                                                                                                                                                                                                                                                                                                                                                                    |
+| :----: | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  📊  | **Dashboard**                | Online/offline servers at a glance, open sessions, live CPU / memory / disk / network / GPU of this PC, quick actions                                                                                                                                                                                                                                                                                         |
+| 🖥️ | **Server Manager**           | Groups, favourites, search, connection tests, host-key verification. Key, agent or password login. **One-click key login setup**: creates an Ed25519 key, installs it, verifies it and switches the server over                                                                                                                                                                                               |
+|  💻  | **Terminal**                 | Tabs and **split panes** for SSH, CMD, PowerShell, PowerShell 7 or your Linux login shell. True colour, UTF-8, vim/htop, bracketed paste, snippets, command suggestions and 15 colour themes                                                                                                                                                                                                                  |
+|  📁  | **SFTP File Manager**        | This PC and the server side by side. Drag & drop, transfer queue with cancel, chmod, recursive delete, and **edit-and-save-back** for remote files                                                                                                                                                                                                                                                            |
+|  🔗  | **Port Forwarding**          | `ssh -L` tunnels with presets for PostgreSQL, MySQL, Redis, MongoDB and admin panels. Auto-start, and they stop when Termora closes                                                                                                                                                                                                                                                                           |
+|  📱  | **LAN Share**                | Share files and folders with any phone on your Wi-Fi via QR code. No app needed. Optional **internet sharing** via ngrok, cloudflared or LocalXpose                                                                                                                                                                                                                                                           |
+|  🔑  | **SSH Keys**                 | Generate Ed25519 / RSA-4096, import, export, fingerprints, ssh-agent add/remove                                                                                                                                                                                                                                                                                                                               |
+|  📈  | **Monitoring**               | Read-only CPU, RAM, swap, disk, network, load, uptime and latency at 5–60 s intervals, stored and charted                                                                                                                                                                                                                                                                                                    |
+|  ✨  | **AI Assistant**             | Optional chat, error debugger and plan → approve → verify agent. OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama or any OpenAI-compatible endpoint                                                                                                                                                                                                                                                     |
+|  🕘  | **History**                  | Connection history and audit log with filters and CSV export                                                                                                                                                                                                                                                                                                                                                  |
+|  🤖  | **Remote Devices (Android)** | USB and Wi-Fi (Wireless debugging) devices via ADB: dashboard with search, groups, tags and favourites, live **screen control** (scrcpy), dual-pane **file manager** with transfer queue, **APK manager**, Android shell tabs, logcat, device monitor, screenshots and **screen recording**, notifications                                                                                                    |
+| ⚙️ | **Automation Center**        | Reusable multi-device tasks (device info, screenshots, logcat export, APK install, file copy, shell commands) — run only on click, with confirmation and history                                                                                                                                                                                                                                             |
+|  🧩  | **Plugins**                  | Extend Termora with plugins that run in their own process, talk to Termora over authenticated JSON-RPC and only get the permissions you grant (never passwords or keys). Ships with **Broadcast Command**: one command on many servers, separate outputs, approval and cancel. The **Plugin Store** installs more from the GitHub plugin registry (SHA-256 verified, permission review, updates and rollback) |
 
 ## 📸 Screenshots
 
@@ -91,9 +48,10 @@ Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phon
 <summary><b>🌗 Dark vs light terminal</b></summary>
 <br>
 
+
 | Dark | Light |
-|:-:|:-:|
-| <img src="docs/screenshots/terminal.png" alt="Dark terminal"> | <img src="docs/screenshots/terminal_light.png" alt="Light terminal"> |
+| :----: | :-----: |
+|      |      |
 
 </details>
 
@@ -101,11 +59,12 @@ Split-pane terminals, a two-pane file manager, tunnels, live monitoring and phon
 
 Get the latest build from **[Releases](https://github.com/Tanvir-yzu/Termora-SSH-Manager/releases/latest)**.
 
-| Platform | File | How to run |
-|---|---|---|
-| **Windows 10 / 11** (64-bit) | `Termora-Setup-<version>.exe` | Run the installer. No admin rights needed, and it upgrades in place |
-| **Linux** x86_64 (glibc 2.35+) | `Termora-<version>-x86_64.AppImage` | `chmod +x Termora-*.AppImage && ./Termora-*.AppImage` |
-| **Linux** (plain folder) | `Termora-<version>-linux-x86_64.tar.gz` | Unpack, then run `Termora/Termora` |
+
+| Platform                       | File                                    | How to run                                                          |
+| -------------------------------- | ----------------------------------------- | --------------------------------------------------------------------- |
+| **Windows 10 / 11** (64-bit)   | `Termora-Setup-<version>.exe`           | Run the installer. No admin rights needed, and it upgrades in place |
+| **Linux** x86_64 (glibc 2.35+) | `Termora-<version>-x86_64.AppImage`     | `chmod +x Termora-*.AppImage && ./Termora-*.AppImage`               |
+| **Linux** (plain folder)       | `Termora-<version>-linux-x86_64.tar.gz` | Unpack, then run `Termora/Termora`                                  |
 
 **Requirements:** the OpenSSH client (built into Windows 10 1809+ and 11, or `sudo apt install openssh-client` on Linux). On Linux, saved passwords need a desktop keyring such as GNOME Keyring or KWallet.
 Step-by-step setup is in [docs/INSTALL.md](docs/INSTALL.md).
@@ -130,19 +89,20 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/AI_SECURITY.md](d
 <summary>Show all shortcuts</summary>
 <br>
 
-| Keys | Action |
-|---|---|
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | New tab with the same shell/server |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> | New CMD / Windows PowerShell / PowerShell 7 tab |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Split the current pane (along its longer side) |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Split right / split down |
-| <kbd>Alt</kbd>+<kbd>Arrow</kbd> | Move focus to the neighbouring pane |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> | Close the current pane |
-| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous tab |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Restart (local) or reconnect (SSH) |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>V</kbd> | Copy / paste |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Show or hide snippets |
-| <kbd>Ctrl</kbd>+<kbd>Wheel</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Bigger / smaller text |
+
+| Keys                                                                                           | Action                                          |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>                                                  | New tab with the same shell/server              |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd>                    | New CMD / Windows PowerShell / PowerShell 7 tab |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>                                                   | Split the current pane (along its longer side)  |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd>                                    | Split right / split down                        |
+| <kbd>Alt</kbd>+<kbd>Arrow</kbd>                                                                | Move focus to the neighbouring pane             |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>                                                  | Close the current pane                          |
+| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd>               | Next / previous tab                             |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>                                                  | Restart (local) or reconnect (SSH)              |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>V</kbd>                                   | Copy / paste                                    |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>                                                  | Show or hide snippets                           |
+| <kbd>Ctrl</kbd>+<kbd>Wheel</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Bigger / smaller text                           |
 
 </details>
 
@@ -192,32 +152,34 @@ non-destructive hardware checks run with `set TERMORA_REAL_DEVICE=<serial>` and
 
 ## 🗂️ Data locations
 
-| Mode | Location |
-|---|---|
-| Windows | `%LOCALAPPDATA%\Termora\` (`termora.db`, `logs\`, `backups\`, `runtime\`) |
-| Linux | `~/.local/share/termora/` (or `$XDG_DATA_HOME/termora`) |
-| Portable | An empty `portable.flag` next to the executable stores data in `./data/` |
-| Override | Set the `OSM_DATA_DIR` environment variable |
+
+| Mode     | Location                                                                  |
+| ---------- | --------------------------------------------------------------------------- |
+| Windows  | `%LOCALAPPDATA%\Termora\` (`termora.db`, `logs\`, `backups\`, `runtime\`) |
+| Linux    | `~/.local/share/termora/` (or `$XDG_DATA_HOME/termora`)                   |
+| Portable | An empty `portable.flag` next to the executable stores data in `./data/`  |
+| Override | Set the `OSM_DATA_DIR` environment variable                               |
 
 ## 📚 Documentation
 
-| Guide | |
-|---|---|
-| [INSTALL.md](docs/INSTALL.md) | Installing on Windows and Linux, first steps |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design and security model |
-| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems and fixes |
-| [AI_PROVIDER_GUIDE.md](docs/AI_PROVIDER_GUIDE.md) | Setting up AI providers |
-| [REMOTE_DEVICES_README.md](docs/remote_devices/REMOTE_DEVICES_README.md) | Android devices: USB, Wi-Fi, screen, files, apps, media |
-| [AUTOMATION_GUIDE.md](docs/remote_devices/AUTOMATION_GUIDE.md) | Automation Center tasks and steps |
-| [PLUGINS.md](docs/PLUGINS.md) | Using plugins, the security model, writing your own |
-| [PLUGIN_STORE.md](docs/PLUGIN_STORE.md) | The Plugin Store: browse, install, update, roll back, permissions |
-| [PLUGIN_SECURITY.md](docs/PLUGIN_SECURITY.md) | What protects you from plugins (and what does not), sandbox status per OS |
-| [PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md) | Plugin Store architecture, install workflow, database |
-| [PLUGIN_DEVELOPER_GUIDE.md](docs/PLUGIN_DEVELOPER_GUIDE.md) | Writing a plugin for the store |
-| [PLUGIN_PUBLISHING_GUIDE.md](docs/PLUGIN_PUBLISHING_GUIDE.md) | Publishing Official and community plugins |
-| [PLUGIN_REGISTRY_SETUP.md](docs/PLUGIN_REGISTRY_SETUP.md) | Creating the GitHub plugin registry repository |
-| [Remote Devices installation](docs/remote_devices/INSTALLATION.md) · [architecture](docs/remote_devices/ARCHITECTURE.md) · [troubleshooting](docs/remote_devices/TROUBLESHOOTING.md) | ADB / scrcpy setup, design, fixes |
-| [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md) | Status and known limitations |
+
+| Guide                                                                                                                                                                                  |                                                                           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [INSTALL.md](docs/INSTALL.md)                                                                                                                                                          | Installing on Windows and Linux, first steps                              |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md)                                                                                                                                                | Design and security model                                                 |
+| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)                                                                                                                                          | Common problems and fixes                                                 |
+| [AI_PROVIDER_GUIDE.md](docs/AI_PROVIDER_GUIDE.md)                                                                                                                                      | Setting up AI providers                                                   |
+| [REMOTE_DEVICES_README.md](docs/remote_devices/REMOTE_DEVICES_README.md)                                                                                                               | Android devices: USB, Wi-Fi, screen, files, apps, media                   |
+| [AUTOMATION_GUIDE.md](docs/remote_devices/AUTOMATION_GUIDE.md)                                                                                                                         | Automation Center tasks and steps                                         |
+| [PLUGINS.md](docs/PLUGINS.md)                                                                                                                                                          | Using plugins, the security model, writing your own                       |
+| [PLUGIN_STORE.md](docs/PLUGIN_STORE.md)                                                                                                                                                | The Plugin Store: browse, install, update, roll back, permissions         |
+| [PLUGIN_SECURITY.md](docs/PLUGIN_SECURITY.md)                                                                                                                                          | What protects you from plugins (and what does not), sandbox status per OS |
+| [PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md)                                                                                                                                              | Plugin Store architecture, install workflow, database                     |
+| [PLUGIN_DEVELOPER_GUIDE.md](docs/PLUGIN_DEVELOPER_GUIDE.md)                                                                                                                            | Writing a plugin for the store                                            |
+| [PLUGIN_PUBLISHING_GUIDE.md](docs/PLUGIN_PUBLISHING_GUIDE.md)                                                                                                                          | Publishing Official and community plugins                                 |
+| [PLUGIN_REGISTRY_SETUP.md](docs/PLUGIN_REGISTRY_SETUP.md)                                                                                                                              | Creating the GitHub plugin registry repository                            |
+| [Remote Devices installation](docs/remote_devices/INSTALLATION.md) · [architecture](docs/remote_devices/ARCHITECTURE.md) · [troubleshooting](docs/remote_devices/TROUBLESHOOTING.md) | ADB / scrcpy setup, design, fixes                                         |
+| [DEVELOPMENT_CHECKLIST.md](docs/DEVELOPMENT_CHECKLIST.md)                                                                                                                              | Status and known limitations                                              |
 
 ## 📄 License
 
@@ -225,12 +187,13 @@ Termora is **proprietary, source-available software**. Copyright © 2026 Tanvir 
 
 The source code is public so you can read it, check its security and report problems. That does **not** make it open source.
 
-| ✅ You may | ❌ You may not (without written permission) |
-|---|---|
-| Read the source code | Copy or reuse the code in other projects |
+
+| ✅ You may                                                                          | ❌ You may not (without written permission)                |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Read the source code                                                                | Copy or reuse the code in other projects                   |
 | Download and use official builds for personal, educational or internal business use | Redistribute, sell or sublicense Termora or any part of it |
-| Report bugs and send pull requests | Publish modified versions or derivative works |
-| Build and share your own plugins with the public Plugin API | Use the Termora name or logo for another product |
+| Report bugs and send pull requests                                                  | Publish modified versions or derivative works              |
+| Build and share your own plugins with the public Plugin API                         | Use the Termora name or logo for another product           |
 
 Third-party libraries such as PySide6 (LGPL-3.0) and pyte (LGPL-3.0) keep their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

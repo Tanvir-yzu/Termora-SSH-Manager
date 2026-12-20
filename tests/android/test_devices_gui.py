@@ -59,6 +59,28 @@ def test_no_device_empty_state(qtbot, window, fake):
     assert page.st_total.value.text() == "0" and not page.setup.isVisible()
 
 
+def test_device_dashboard(qtbot, window, fake):
+    _, w = window
+    fake.set(devices=[USB1])
+    w.navigate("devices")
+    page = page_of(w)
+    wait_devices(qtbot, page, 1, ready=1)
+    qtbot.waitUntil(lambda: bool(page.devices[0].info), timeout=15000)
+    page.open_device(USB1["serial"])
+    panel = page.info_panel
+    assert panel.phone.level == page.devices[0].info.battery_level
+    actions = {b.text(): b for b in panel.actions}
+    actions["Play / pause"].click()
+    panel.text.setText("hello")
+    actions["Send"].click()
+    qtbot.waitUntil(lambda: fake.state.get("inputs", [])[-2:] ==
+                    [["keyevent", "85"], ["text", "hello"]], timeout=10000)
+    panel.text.setText("draft")
+    fake.set(devices=[])
+    qtbot.waitUntil(lambda: not actions["Send"].isEnabled(), timeout=10000)
+    assert not panel.text.text() and panel.phone.level is None
+
+
 def test_missing_adb_shows_setup(qtbot, tmp_path, fake, memory_keyring):
     ctx = AppContext(tmp_path / "x.db", credentials=CredentialStore("DevTest"), openssh=detect(probe_version=False))
     ctx.android = AndroidManager(ctx.settings, ctx.android_repo, adb_command=[], scrcpy_command=[])

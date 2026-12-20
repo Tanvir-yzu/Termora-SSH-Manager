@@ -7,6 +7,7 @@ Usage:
 """
 from __future__ import annotations
 
+import ctypes
 import logging
 import sys
 import traceback
@@ -21,11 +22,12 @@ def _run_gui(argv: list[str]) -> int:
     log = logging.getLogger("termora")
     log.info("Starting %s %s (frozen=%s)", config.APP_NAME, config.APP_VERSION, config.IS_FROZEN)
 
-    try:  # taskbar grouping + icon on Windows
-        import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{config.APP_ID}.{config.APP_VERSION}")
-    except Exception:
-        pass
+    if config.IS_WINDOWS:
+        # Match the installer shortcuts across upgrades, before creating any windows.
+        try:
+            ctypes.oledll.shell32.SetCurrentProcessExplicitAppUserModelID("Termora.SSHManager")
+        except OSError:
+            log.warning("Could not set the Windows taskbar identity", exc_info=True)
 
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication
@@ -67,6 +69,8 @@ def _run_gui(argv: list[str]) -> int:
     from app.core.errors import AppError
     from app.ui.main_window import MainWindow
     from app.ui.themes.theme import apply_theme
+
+    app.setWindowIcon(MainWindow.app_icon())
 
     def excepthook(exc_type, exc, tb):
         if isinstance(exc, KeyboardInterrupt):

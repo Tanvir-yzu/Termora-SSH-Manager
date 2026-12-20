@@ -103,7 +103,8 @@ class MainWindow(QMainWindow):
         wheel_guard.install()   # the wheel scrolls pages instead of changing values under the pointer
         self.ctx = ctx
         self.setWindowTitle(config.APP_WINDOW_TITLE)
-        self.setWindowIcon(self.app_icon())
+        icon = QApplication.windowIcon()
+        self.setWindowIcon(self.app_icon() if icon.isNull() else icon)
         self.resize(1440, 900)
         self.setMinimumSize(1100, 680)
         self.status = StatusMonitor(ctx, self)
@@ -162,10 +163,15 @@ class MainWindow(QMainWindow):
         p.end()
         return out
 
-    def app_icon(self) -> QIcon:
-        ico = config.resource_dir() / "icons" / "app.ico"
-        if ico.is_file():
-            return QIcon(str(ico))
+    @staticmethod
+    def app_icon() -> QIcon:
+        # A file-backed QIcon can be non-null even when Qt cannot decode it.
+        for name in ("app.ico", "app.png"):
+            path = config.resource_dir() / "icons" / name
+            if path.is_file():
+                icon = QIcon(str(path))
+                if not icon.pixmap(32, 32).isNull():
+                    return icon
         icon = QIcon()
         for s in (16, 24, 32, 48, 64, 128, 256):
             icon.addPixmap(draw_logo(s))

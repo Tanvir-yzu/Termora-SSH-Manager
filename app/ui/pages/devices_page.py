@@ -352,6 +352,8 @@ class DevicesPage(Page):
             self.ctx.notifications.notify("transfer_done", f"{what} ({done[0].device_name})", serial=done[0].serial)
 
     def _recordings_changed(self) -> None:
+        for toolbar in self.toolbars.values():
+            toolbar.refresh_icons()
         self._last_sig = None
         self._render()
         media = self.shell.pages.get("media")
@@ -408,6 +410,10 @@ class DevicesPage(Page):
             self._screen_panel.shutdown()
 
     def on_theme_changed(self) -> None:
+        for toolbar in self.toolbars.values():
+            toolbar.refresh_theme()
+        if self._workspace is not None:
+            self._info_panel.refresh_theme()
         self._last_sig = None
         self._render()
         for c in (self.st_total, self.st_connected, self.st_usb, self.st_wifi):

@@ -45,13 +45,17 @@ class ScreenControlPanel(QWidget):
         lv.setContentsMargins(12, 10, 12, 10)
         top = QHBoxLayout()
         top.addWidget(IconLabel("smartphone", "cyan", 15))
-        top.addWidget(label("Live screen", "h2"))
+        top.addWidget(label("Phone screen", "h2"))
         top.addStretch(1)
         self.fps = label("", "subtle")
         top.addWidget(self.fps)
         self.pause = QCheckBox("Pause")
         self.pause.toggled.connect(lambda on: self.live.set_paused(on))
         top.addWidget(self.pause)
+        self.focus_mode = tool_button("maximize", "Hide or show the controls panel", self._toggle_controls)
+        self.focus_mode.setCheckable(True)
+        self.focus_mode.setAccessibleName("Focus mode")
+        top.addWidget(self.focus_mode)
         lv.addLayout(top)
         self.live = LiveScreen(lambda: self.ctx.android.control,
                                keep_awake=page.keep_awake if self.ctx.settings.get("adb_keep_awake") else None)
@@ -59,12 +63,22 @@ class ScreenControlPanel(QWidget):
         self.live.fps_changed.connect(lambda f: self.fps.setText(f"{f:.1f} fps preview"))
         self.live.input_blocked.connect(self._blocked)
         lv.addWidget(self.live, 1)
-        lv.addWidget(label("Click = tap · drag = swipe · hold = long-press · wheel = scroll · right-click = Back · "
-                           "click the screen, then type", "subtle", wrap=True))
+        nav = QHBoxLayout()
+        self.btn_back = button("Back", "arrow-left", None, "Back (also right-click or Esc on the screen)",
+                               lambda: self._key("back"))
+        self.btn_home = button("Home", "home", "primary", on_click=lambda: self._key("home"))
+        self.btn_recent = button("Recent", "grid", None, "Recent apps", lambda: self._key("recent"))
+        for b in (self.btn_back, self.btn_home, self.btn_recent):
+            b.setMinimumHeight(36)
+            nav.addWidget(b, 1)
+        lv.addLayout(nav)
+        tips = label("Click to tap  ·  Drag to swipe  ·  Right-click to go back  ·  Type to enter text", "muted", wrap=True)
+        tips.setAlignment(Qt.AlignCenter)
+        lv.addWidget(tips)
         h.addWidget(left, 3)
 
         # -- controls ----------------------------------------------------------------------------------------
-        scroll = QScrollArea()
+        self.sidebar = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setMinimumWidth(330)
@@ -93,15 +107,7 @@ class ScreenControlPanel(QWidget):
         v.addLayout(row)
         sv.addWidget(box)
 
-        box, v = _section("Navigation", "home")
-        nav = QHBoxLayout()
-        self.btn_back = button("Back", "arrow-left", None, "Back (also right-click or Esc on the screen)",
-                               lambda: self._key("back"))
-        self.btn_home = button("Home", "home", "primary", on_click=lambda: self._key("home"))
-        self.btn_recent = button("Recent", "grid", None, "Recent apps", lambda: self._key("recent"))
-        for b in (self.btn_back, self.btn_home, self.btn_recent):
-            nav.addWidget(b)
-        v.addLayout(nav)
+        box, v = _section("Phone controls", "smartphone")
         self.btn_wake = button("Wake / unlock", "sun", None, "Turn the phone's screen on and show the lock "
                                "screen (unlock it in the preview or the HD window)", lambda: self._call("wake"))
         v.addWidget(self.btn_wake)
@@ -162,14 +168,24 @@ class ScreenControlPanel(QWidget):
                           self.text, self.btn_shot, self.btn_rec]
 
     # -- device ---------------------------------------------------------------------------------------------
+    def _toggle_controls(self):
+        self.sidebar.setVisible(not self.focus_mode.isChecked())
+        self.live.setFocus()
+
     def set_device(self, dev: AndroidDevice | None) -> None:
+        if not dev or not self.dev or dev.serial != self.dev.serial or not dev.ready:
+            self.fps.clear()
+            self.text.clear()
+            self.banner.hide()
         self.dev = dev
         ready = bool(dev and dev.ready)
         self.live.set_device(dev.serial if ready else None)
+        self.pause.setEnabled(ready)
+        if not ready:
+            self.pause.setChecked(False)
         for w in self._controls:
             w.setEnabled(ready)
-        if not ready:
-            self.fps.setText("")
+
         self._tick()
 
     def _serial(self) -> str:
@@ -196,9 +212,7 @@ class ScreenControlPanel(QWidget):
 
     def _sleeping(self, asleep: bool) -> None:
         if asleep:
-            self.banner.setText("The phone locked itself (its screen turned off), so there is nothing to mirror. "
-                                "Click Wake / unlock or the preview, then unlock the phone. While this tab is open "
-                                "Termora keeps the phone from locking again.")
+            self.banner.setText("Wake the phone, then unlock it in the preview.")
             self.banner.setProperty("locked", True)
             self.banner.show()
         elif self.banner.property("locked"):
