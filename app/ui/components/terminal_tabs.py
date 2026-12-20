@@ -35,7 +35,7 @@ def session_icon(kind: str, state: str, size: int = 16) -> QIcon:
     px.fill(Qt.transparent)
     p = QPainter(px)
     p.setRenderHint(QPainter.Antialiasing)
-    p.drawPixmap(0, 0, icons.pixmap(type_name, pal.muted, size))
+    p.drawPixmap(0, 0, icons.pixmap(type_name, pal.cyan if kind == "cmd" else pal.accent, size))
     p.setPen(Qt.NoPen)
     p.setBrush(dot)
     r = max(2.5, size * 0.2)
@@ -86,8 +86,8 @@ class TerminalTabBar(QTabBar):
             color = self.tabData(i)
             if not color:
                 continue
-            # The pill drawn by the stylesheet sits inside the tab rect (margin: right 6 px, bottom 8 px).
-            r = QRectF(self.tabRect(i)).adjusted(0.5, 0.5, -6.5, -8.5)
+            # Match the tab stylesheet's right and bottom margins.
+            r = QRectF(self.tabRect(i)).adjusted(0.5, 0.5, -6.5, -10.5)
             pill = QPainterPath()
             pill.addRoundedRect(r, 9, 9)
             tint = QColor(color)

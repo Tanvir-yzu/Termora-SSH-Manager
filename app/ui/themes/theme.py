@@ -223,29 +223,44 @@ QListWidget#IconGrid {{ background: transparent; border: none; }}
 QListWidget#IconGrid::item {{ border-radius: 6px; padding: 4px; color: {p.text}; }}
 QListWidget#IconGrid::item:hover {{ background: {p.hover}; }}
 QListWidget#IconGrid::item:selected {{ background: {p.accent_soft}; border: 1px solid {p.accent}; }}
-#TerminalTitle {{ font-size: 15pt; font-weight: 700; }}
+#TerminalTitle {{ font-size: 16pt; font-weight: 700; }}
+#TerminalTools {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
+#TerminalTools QPushButton {{ background: transparent; border: none; border-radius: 8px;
+    padding: 6px 10px; color: {p.muted}; font-size: 9.5pt; font-weight: 600; }}
+#TerminalTools QPushButton:hover {{ background: {p.hover}; color: {p.text}; }}
+#TerminalTools QPushButton:checked {{ background: {p.accent_soft}; color: {p.accent}; }}
 #TerminalTabs::pane {{ border: none; background: transparent; }}
-#TerminalTabs QTabBar::tab {{ background: transparent; color: {p.muted}; border: 1px solid transparent; border-radius: 9px; padding: 6px 12px; margin: 0 6px 8px 0; min-width: 90px; }}
-#TerminalTabs QTabBar::tab {{ padding-right: 6px; }}
-QToolButton#TabClose {{ padding: 0; margin: 0 6px 8px 0; border-radius: 5px; background: transparent; border: none; }}
+#TerminalTabs QTabBar::tab {{ background: {p.surface}; color: {p.muted}; border: 1px solid {p.border};
+    border-radius: 11px; padding: 7px 8px 7px 14px; margin: 0 6px 10px 0; min-width: 116px; }}
+QToolButton#TabClose {{ padding: 0; margin: 0 12px 10px 0; border-radius: 5px; background: transparent; border: none; }}
 QToolButton#TabClose:hover {{ background: {p.danger_soft}; }}
 #TerminalTabs QTabBar::tab:hover {{ background: {p.hover}; color: {p.text}; }}
-#TerminalTabs QTabBar::tab:selected {{ background: {p.surface2}; color: {p.text}; border-color: {p.border_strong}; font-weight: 600; }}
-#PaneArea {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
-#TerminalHeader {{ background: transparent; border: none; border-bottom: 1px solid {p.border}; }}
-#TerminalHeader[active="true"] {{ border-bottom: 2px solid {p.accent}; }}
+#TerminalTabs QTabBar::tab:selected {{ background: {p.accent_soft}; color: {p.text}; border-color: {p.accent}; font-weight: 700; }}
+#PaneArea {{ background: {p.surface}; border: 1px solid {p.border_strong}; border-radius: 14px; }}
+#TerminalHeader {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {p.surface2},stop:0.7 {p.surface});
+    border: none; border-bottom: 1px solid {p.border}; border-top-left-radius: 13px; border-top-right-radius: 13px; }}
+#TerminalHeader[active="true"] {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 {"#193663" if p.name == "dark" else "#dbeafe"}, stop:1 {p.surface}); border-bottom: 2px solid {p.accent}; }}
 #TerminalHeader QLabel[role="mono"] {{ font-size: 9.5pt; font-weight: 600; }}
 #TerminalHeader QLabel[role="muted"] {{ font-size: 9pt; }}
-#TerminalHeader QToolButton {{ padding: 3px 6px; border-radius: 6px; }}
+#PaneTools {{ background: {p.window}; border: 1px solid {p.border}; border-radius: 10px; }}
+#TerminalHeader QToolButton {{ padding: 2px; border: none; border-radius: 7px; background: transparent; }}
+#TerminalHeader #TerminalZoom {{ font-size: 9pt; color: {p.muted}; font-weight: 600; }}
+#TerminalHeader QToolButton:hover {{ background: {p.accent_soft}; }}
+#TerminalHeader QToolButton#TerminalStop:hover {{ background: {p.danger_soft}; }}
+#TerminalEngineBadge {{ background: {p.surface2}; border-radius: 6px; padding: 3px 7px; }}
 QSplitter#PaneSplitter::handle {{ background: {p.border}; }}
 QSplitter#PaneSplitter::handle:hover {{ background: {p.accent}; }}
 QSplitter#PaneSplitter::handle:horizontal {{ width: 1px; margin: 0 2px; }}
 QSplitter#PaneSplitter::handle:vertical {{ height: 1px; margin: 2px 0; }}
-#StartTitle {{ font-size: 17pt; font-weight: 700; }}
 QPushButton#StartCard {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; text-align: left; padding: 0; }}
-QPushButton#StartCard:hover {{ background: {p.surface2}; border-color: {p.accent}; }}
-QPushButton#StartCard:pressed {{ background: {p.accent_soft}; }}
-#StartCardTitle {{ font-size: 11pt; font-weight: 650; }}
+QPushButton#TerminalServer {{ background: {p.surface2}; border: 1px solid transparent; border-radius: 10px; padding: 0; }}
+QPushButton#StartCard:hover, QPushButton#StartCard:focus, QPushButton#TerminalServer:hover,
+QPushButton#TerminalServer:focus {{ background: {p.hover}; border-color: {p.accent}; }}
+QPushButton#StartCard:pressed, QPushButton#TerminalServer:pressed {{ background: {p.accent_soft}; }}
+#StartCardTitle {{ font-size: 11pt; font-weight: 700; }}
+#TerminalKey {{ background: {p.surface2}; border: 1px solid {p.border_strong}; border-radius: 6px;
+    padding: 3px 7px; color: {p.muted}; font-size: 8.5pt; font-weight: 600; }}
 #TabRenameEditor {{ padding: 1px 6px; border-radius: 6px; border: 1px solid {p.accent}; }}
 
 /* ---------- misc ---------- */
@@ -330,8 +345,11 @@ QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 
 #ExplorerPane QTreeWidget#SearchResults {{ background: {p.surface}; }}
 
 /* ---------- terminal page status bar, find bar & header search ---------- */
-#TerminalStatusBar {{ background: {p.surface}; border-top: 1px solid {p.border}; }}
+#TerminalStatusBar {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 11px; }}
 #TerminalStatusBar QLabel {{ color: {p.muted}; font-size: 8.5pt; }}
+#TerminalStatusBar #TerminalState {{ font-weight: 600; }}
+#TerminalStatusBar #TerminalState[state="connected"] {{ color: {p.success}; }}
+#TerminalStatusBar #TerminalState[state="error"] {{ color: {p.danger}; }}
 #TerminalStatusBar QLabel[role="mono"] {{ font-family: "Cascadia Mono", Consolas, monospace; }}
 #TerminalStatusBar QLabel[role="badge"] {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 9px;
     padding: 1px 8px; color: {p.muted}; font-size: 8.5pt; }}
@@ -339,7 +357,8 @@ QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 
 #TerminalFindBar QLineEdit {{ background: {p.surface}; border: none; padding: 3px 6px; }}
 #TerminalFindBar QToolButton {{ background: transparent; border: none; padding: 2px 4px; }}
 #TerminalSearch {{ background: {p.surface2}; }}
-#TerminalTopBar QLineEdit#TerminalSearch {{ min-width: 160px; max-width: 260px; }}
+#TerminalTopBar QLineEdit#TerminalSearch {{ min-width: 120px; max-width: 240px; background: {p.surface};
+    border-radius: 10px; padding: 7px 8px; }}
 
 /* ---------- Remote Devices (glass cards: translucent surface + soft top highlight) ---------- */
 #NavScroll, #NavScroll > QWidget > QWidget {{ background: transparent; }}

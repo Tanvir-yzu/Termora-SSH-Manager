@@ -8,6 +8,7 @@ started differs.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,7 +39,7 @@ from app.terminal.profiles import (
 )
 from app.terminal.terminal_widget import TerminalWidget
 from app.ui.components.widgets import (
-    StatusDot,
+    IconLabel,
     button,
     error_text,
     repolish,
@@ -108,6 +109,7 @@ class TerminalSession(QWidget):
             if target.kind == "ssh" and self.server is None:
                 raise ValueError("SSH profile without an existing server")
         self.state = "idle"
+        self.connected_since: float | None = None
         self.history_id: int | None = None
         self._tail = ""
         self._user_closed = False
@@ -129,14 +131,17 @@ class TerminalSession(QWidget):
         self.header = QFrame()
         self.header.setObjectName("TerminalHeader")
         hl = QHBoxLayout(self.header)
-        hl.setContentsMargins(12, 5, 8, 5)
-        hl.setSpacing(6)
+        hl.setContentsMargins(14, 7, 9, 7)
+        hl.setSpacing(8)
         self._header_layout = hl
-        self.dot = StatusDot("unknown", 9)
+        glyph = "server" if self.is_ssh else "smartphone" if self.is_adb else "folder"
+        self.location = IconLabel(glyph, "cyan", 17)
         # Labels may shrink (elided) instead of pushing the buttons out of a narrow split pane.
         self.title_label = ElidedLabel(self._subtitle(), "mono")
+        self.title_label.setTextFormat(Qt.PlainText)
         self.status_label = ElidedLabel("", "muted")
-        hl.addWidget(self.dot)
+        self.status_label.setTextFormat(Qt.PlainText)
+        hl.addWidget(self.location)
         self.share_label = QLabel("")                         # "Shared" marker while a plugin watches the pane
         self.share_label.setObjectName("TerminalShareMarker")
         self.share_label.setStyleSheet("color: #e5a50a; font-weight: 600;")
@@ -146,7 +151,7 @@ class TerminalSession(QWidget):
         self.engine_label = QLabel("")                        # which terminal engine runs this pane
         self.engine_label.setObjectName("TerminalEngineBadge")
         self.engine_label.setProperty("role", "muted")
-        hl.addWidget(self.engine_label)
+        hl.addWidget(self.engine_label, 0, Qt.AlignVCenter)
         self._update_engine_badge()
         hl.addWidget(self.status_label, 1)
         self.btn_ai_hint = button("Explain error", "sparkles", "primary",
@@ -158,8 +163,9 @@ class TerminalSession(QWidget):
         hl.addWidget(self.btn_ai_hint)
         restart_tip = "Reconnect (Ctrl+Shift+R)" if self.is_ssh else "Restart (Ctrl+Shift+R)"
         stop_tip = "Disconnect" if self.is_ssh else "Stop process"
-        self.btn_restart = tool_button("refresh", restart_tip, self.restart)
-        self.btn_stop = tool_button("power", stop_tip, self.disconnect)
+        self.btn_restart = tool_button("refresh", restart_tip, self.restart, "accent")
+        self.btn_stop = tool_button("power", stop_tip, self.disconnect, "danger")
+        self.btn_stop.setObjectName("TerminalStop")
         self.btn_close = tool_button("x", "Close pane (Ctrl+Shift+W)", lambda: self.close_requested.emit(self))
         self._closable = False
 
@@ -172,22 +178,43 @@ class TerminalSession(QWidget):
             zb.clicked.connect(lambda _=False, d=delta: self.term.view.zoom(d))
             return zb
 
+        self.btn_find = tool_button("search", "Find in terminal (Ctrl+Shift+F)",
+                                    lambda: self.term.view.find_requested.emit())
         btn_copy = tool_button("copy", "Copy selection (Ctrl+Shift+C)", lambda: self.term.view.copy_selection())
         btn_paste = tool_button("clipboard", "Paste (Ctrl+Shift+V)", lambda: self.term.view.paste())
         btn_clear = tool_button("eraser", "Clear terminal buffer", lambda: self.term.view.clear_scrollback())
         btn_smaller = zoom_button("A−", "Smaller text (Ctrl+Shift+- or Ctrl+Wheel)", -1)
         btn_larger = zoom_button("A+", "Larger text (Ctrl+Shift++ or Ctrl+Wheel)", 1)
         btn_right = tool_button("columns", "Split right (Alt+Shift+=)",
-                                lambda: self.split_requested.emit(self, Qt.Horizontal))
-        btn_down = tool_button("rows", "Split down (Alt+Shift+-)", lambda: self.split_requested.emit(self, Qt.Vertical))
+                                lambda: self.split_requested.emit(self, Qt.Horizontal), "cyan")
+        btn_down = tool_button("rows", "Split down (Alt+Shift+-)",
+                               lambda: self.split_requested.emit(self, Qt.Vertical), "cyan")
         # Display order, and the order in which buttons move into the "More" menu when space runs out
         # (first entry = first to go).
-        order = [btn_copy, btn_paste, btn_clear, btn_smaller, btn_larger, btn_right, btn_down, self.btn_restart,
-                 self.btn_stop, self.btn_close]
+        self.zoom_value = QLabel()
+        self.zoom_value.setObjectName("TerminalZoom")
+        self.zoom_value.setToolTip("Font size in points")
+        self.zoom_value.setAlignment(Qt.AlignCenter)
+        self.zoom_value.setFixedWidth(38)
+        self._zoom_buttons = (btn_smaller, btn_larger)
         self._overflow_order = [btn_smaller, btn_larger, btn_paste, btn_copy, btn_clear, btn_down, btn_right,
-                                self.btn_restart, self.btn_stop, self.btn_close]
-        for b in order:
-            hl.addWidget(b)
+                                self.btn_find, self.btn_restart, self.btn_stop, self.btn_close]
+        self._groups = []
+        for controls in ((self.btn_find, btn_copy, btn_paste, btn_clear),
+                         (btn_smaller, self.zoom_value, btn_larger), (btn_right, btn_down),
+                         (self.btn_restart, self.btn_stop, self.btn_close)):
+            group = QFrame()
+            group.setObjectName("PaneTools")
+            buttons = QHBoxLayout(group)
+            buttons.setContentsMargins(2, 2, 2, 2)
+            buttons.setSpacing(1)
+            for control in controls:
+                if isinstance(control, QToolButton):
+                    control.setAccessibleName(control.toolTip())
+                    control.setFixedSize(32, 28)
+                buttons.addWidget(control)
+            self._groups.append((group, controls))
+            hl.addWidget(group)
         self.btn_more = tool_button("more", "More actions")
         self.btn_more.setPopupMode(QToolButton.InstantPopup)
         self._more_menu = QMenu(self.btn_more)
@@ -195,6 +222,7 @@ class TerminalSession(QWidget):
         self.btn_more.setMenu(self._more_menu)
         hl.addWidget(self.btn_more)
         self._menu_actions = [
+            (self.btn_find, "Find in terminal", lambda: self.term.view.find_requested.emit()),
             (btn_copy, "Copy selection", lambda: self.term.view.copy_selection()),
             (btn_paste, "Paste", lambda: self.term.view.paste()),
             (btn_clear, "Clear buffer", lambda: self.term.view.clear_scrollback()),
@@ -217,6 +245,8 @@ class TerminalSession(QWidget):
         view = self.term.view
         view.send.connect(self._send)
         view.suggestions_enabled = bool(s.get("terminal_suggestions"))
+        self.zoom_value.setText(f"{view.font_size} pt")
+        view.font_size_changed.connect(lambda size: self.zoom_value.setText(f"{size} pt"))
         view.suggestion_provider = self._suggestions
         view.command_entered.connect(self._record_command)
         view.command_entered.connect(self._remember_command)
@@ -265,7 +295,7 @@ class TerminalSession(QWidget):
             return f"{s.username}@{s.host}" + (f":{s.port}" if s.port != 22 else "")
         if self.is_adb:
             return f"adb shell · {self.profile.serial}"
-        return f"{self.title} · {self.profile.cwd}" if self.profile.cwd else self.title
+        return self.profile.cwd or local_start_dir()
 
     def eventFilter(self, obj: QObject, e: QEvent) -> bool:
         if obj is self.header:
@@ -278,6 +308,8 @@ class TerminalSession(QWidget):
     # -- responsive header ---------------------------------------------------------------------------
     def set_closable(self, closable: bool) -> None:
         self._closable = closable
+        self.engine_label.setVisible(closable)
+        self.status_label.setVisible(self.state == "error" or (closable and self.state != "connected"))
         self._fit_header()
 
     def _fit_header(self) -> None:
@@ -286,23 +318,41 @@ class TerminalSession(QWidget):
         m = hl.contentsMargins()
         sp = hl.spacing()
         avail = self.header.width() - m.left() - m.right()
-        reserved = self.dot.sizeHint().width() + sp + min(self.title_label.text_width(), 120) + sp + 40 + sp
+        reserved = self.location.width() + min(self.title_label.text_width(), 145) + sp
+        if not self.status_label.isHidden():
+            reserved += 64 + sp
+        if not self.engine_label.isHidden():
+            reserved += self.engine_label.sizeHint().width() + sp
+        if not self.share_label.isHidden():
+            reserved += self.share_label.sizeHint().width() + sp
         if not self.btn_ai_hint.isHidden():
             reserved += self.btn_ai_hint.sizeHint().width() + sp
         candidates = [b for b in self._overflow_order if b is not self.btn_close or self._closable]
-        width = {b: b.sizeHint().width() + sp for b in candidates}
-        hidden: list[QWidget] = []
-        if reserved + sum(width.values()) > avail:
-            budget = avail - reserved - (self.btn_more.sizeHint().width() + sp)
-            shown = list(candidates)
-            for b in self._overflow_order:
-                if sum(width[x] for x in shown) <= budget:
-                    break
-                if b in shown:
-                    shown.remove(b)
-                    hidden.append(b)
+
+        def tool_width(shown):
+            total = 0
+            for _, controls in self._groups:
+                visible = [b for b in controls if b in shown]
+                if visible:
+                    # Two 2px insets plus a 1px border on each side and 1px between controls.
+                    total += 6 + sp + sum(b.width() for b in visible) + len(visible) - 1
+                    if self.zoom_value in controls:
+                        total += self.zoom_value.width() + 1
+            return total
+
+        shown = candidates.copy()
+        if reserved + tool_width(shown) > avail:
+            budget = avail - reserved - self.btn_more.sizeHint().width() - sp
+            while shown and tool_width(shown) > budget:
+                if shown[0] in self._zoom_buttons:
+                    del shown[:2]
+                else:
+                    shown.pop(0)
+        hidden = [b for b in candidates if b not in shown]
         for b in self._overflow_order:
-            b.setVisible(b in candidates and b not in hidden)
+            b.setVisible(b in shown)
+        for group, controls in self._groups:
+            group.setVisible(any(b in shown for b in controls))
         self._hidden_buttons = hidden
         self.btn_more.setVisible(bool(hidden))
 
@@ -321,16 +371,19 @@ class TerminalSession(QWidget):
     # -- state ------------------------------------------------------------------------------------------
     def _set_state(self, state: str, detail: str = "") -> None:
         self.state = state
-        dots = {"connecting": "connecting", "connected": "connected", "disconnected": "disconnected",
-                "error": "error", "idle": "unknown"}
-        self.dot.set_state(dots.get(state, "unknown"))
+        if state != "connected":
+            self.connected_since = None
+        elif self.connected_since is None:
+            self.connected_since = time.monotonic()
         if self.is_ssh:
             text = {"connecting": "Connecting…", "connected": "Connected", "disconnected": "Disconnected",
                     "error": "Connection failed", "idle": ""}.get(state, state)
         else:
             text = {"connecting": "Starting…", "connected": "Running", "disconnected": "Exited",
                     "error": "Exited with an error", "idle": ""}.get(state, state)
-        self.status_label.setText(f"· {text}" + (f" — {detail}" if detail else ""))
+        self.status_label.setText(text + (f" — {detail}" if detail else ""))
+        self.status_label.setVisible((self._closable and state != "connected") or state == "error" or bool(detail))
+        self._fit_header()
         self.btn_stop.setEnabled(state in ("connecting", "connected"))
         self.state_changed.emit(self)
 
@@ -376,6 +429,8 @@ class TerminalSession(QWidget):
         cols, rows = self._grid()
         try:
             start_dir = self.profile.cwd if self.profile.cwd and Path(self.profile.cwd).is_dir() else local_start_dir()
+            self.title_label.setText(start_dir)
+            self.title_label.setToolTip(f"Starting folder · {start_dir}")
             self.session.start(argv, local_environment(), cols, rows, cwd=start_dir)
         except Exception as e:
             log.exception("Local terminal spawn failed")
@@ -446,9 +501,8 @@ class TerminalSession(QWidget):
         if not bool(self.ctx.settings.get("terminal_native_ssh")) or self.engine != "rust":
             return None
         engines = getattr(self.ctx, "terminal_engines", None)
-        mod = engines.backend("rust")._load() if engines is not None else None
-        from app.terminal.engine.native_ssh import available
-        return mod if available(mod) else None
+        from app.terminal.engine.native_ssh import module_for
+        return module_for(engines.backend("rust")) if engines is not None else None
 
     def _spawn_native_ssh(self, mod) -> None:
         from app.terminal.engine.native_ssh import NativeSshSession, params_for

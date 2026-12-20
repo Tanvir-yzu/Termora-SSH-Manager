@@ -35,6 +35,91 @@ def page(qtbot, tmp_path, memory_keyring, monkeypatch):
     ctx.close()
 
 
+def test_session_launcher_search_and_status(qtbot, page, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    page.rename_tab(0, "Production logs")
+    page.search.setText("production")
+    assert page.tabs.currentIndex() == 0
+    while page.tabs.count():
+        page.close_tab(0)
+    assert page.stack.currentWidget() is page.empty and page.status_bar.isHidden()
+    assert not page.search.text()
+    page.search.setText("absent")
+    assert page.empty.servers.itemAt(0).widget().text() == "No matching servers"
+    page.search.setText("root@example")
+    item = page.empty.servers.itemAt(0).widget()
+    assert item.accessibleName() == "Connect to bd"
+    item.click()
+    assert page.current_tab().server.name == "bd" and not page.search.text()
+    assert not page.status_bar.isHidden()
+    page.close_tab(0)
+    calls = []
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: "local-folder")
+    monkeypatch.setattr(page.shell, "open_local_terminal", lambda *args: calls.append(args))
+    page.empty._folder()
+    assert calls == [(None, "local-folder")]
+    page.empty.cards[0].click()
+    pane = page.current_tab()
+    assert pane.profile.kind == "cmd"
+    pane._set_state("connected")
+    qtbot.waitUntil(lambda: page.sb_state.text() == "Running")
+    assert "×" in page.sb_size.text()
+    pane._set_state("disconnected")
+    assert page.sb_state.text() == "Exited"
+
+
+def test_launcher_with_side_panel_at_minimum_width(qtbot, page):
+    while page.tabs.count():
+        page.close_tab(0)
+    page.shell.resize(1100, 680)
+    page.show_side(page.snippets)
+    qtbot.waitUntil(lambda: page.empty.viewport().width() < 680)
+    assert page.empty.widget().width() <= page.empty.viewport().width()
+    assert not page.empty.art.isVisible()
+    for card in page.empty.cards:
+        assert card.geometry().right() < card.parentWidget().width()
+    page.show_side(None)
+    qtbot.waitUntil(page.empty.art.isVisible)
+
+
+def test_workspace_tools_follow_tab_width(qtbot, page):
+    page.shell.resize(1440, 850)
+    qtbot.waitUntil(lambda: page.tabs.cornerWidget() is page.top and bool(page.btn_ai.text()))
+    page.shell.resize(1100, 680)
+    qtbot.waitUntil(lambda: not page.btn_ai.text())
+    assert page.btn_ai.shortcut().toString() == "Ctrl+Shift+A"
+    assert page.btn_snippets.shortcut().toString() == "Ctrl+Shift+S"
+    page.btn_snippets.click()
+    qtbot.waitUntil(lambda: page.top.parentWidget() is page)
+    assert page.top.isVisible() and page.btn_snippets.isChecked()
+    page.btn_snippets.click()
+    qtbot.waitUntil(lambda: page.tabs.cornerWidget() is page.top)
+    assert page.tab_bar.geometry().right() < page.top.geometry().left()
+    while page.tabs.count():
+        page.close_tab(0)
+    assert page.top.parentWidget() is page and page.btn_new.isVisible()
+    assert page.heading.isVisible() and page.btn_ai.text() == "AI"
+
+
+def test_pane_find_zoom_and_connection_timer(qtbot, page):
+    pane = page.current_tab()
+    pane.btn_find.click()
+    assert pane.term.find_bar.isVisible()
+    pane.btn_find.click()
+    assert pane.term.find_bar.isHidden()
+    pane.term.view.zoom(1)
+    assert pane.zoom_value.text() == f"{pane.term.view.font_size} pt"
+    pane._set_state("connected")
+    assert page._clock.isActive() and page.sb_clock.isVisible()
+    page.tabs.setCurrentIndex(0)
+    assert not page._clock.isActive() and page.sb_clock.isHidden()
+    page.tabs.setCurrentIndex(2)
+    assert page._clock.isActive()
+    pane._set_state("disconnected")
+    assert not page._clock.isActive() and page.sb_clock.isHidden()
+
+
 def test_inline_rename_and_reset(qtbot, page):
     bar = page.tab_bar
     assert bar.tabText(0) == "SSH: bd"

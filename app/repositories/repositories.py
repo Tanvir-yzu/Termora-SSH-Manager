@@ -438,7 +438,7 @@ class SettingsRepository:
         "terminal_font_size": 13,
         "terminal_scrollback": 5000,
         "terminal_copy_on_select": False,
-        "terminal_snippets_visible": True,
+        "terminal_snippets_visible": False,
         "terminal_suggestions": True,
         "terminal_default_profile": "powershell",
         "terminal_engine": "auto",              # "auto" | "python" | "rust" (app/terminal/engine/config.py)

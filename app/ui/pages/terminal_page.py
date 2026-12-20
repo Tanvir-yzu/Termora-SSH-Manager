@@ -6,20 +6,19 @@ ConPTY for every process. See :mod:`app.terminal.session_manager` for the layeri
 from __future__ import annotations
 
 import logging
+import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
-    QPushButton,
     QSplitter,
     QStackedWidget,
     QTabBar,
     QTabWidget,
-    QToolButton,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -32,17 +31,22 @@ from app.terminal.profiles import (
 from app.terminal.session_manager import TerminalSessionManager
 from app.ui.components import icons
 from app.ui.components.ai_assistant import AIAssistant
+from app.ui.components.dashboard_widgets import Chip
 from app.ui.components.snippets import SnippetPanel
-from app.ui.components.terminal_pane import PaneArea, TerminalSession
+from app.ui.components.terminal_pane import ElidedLabel, PaneArea, TerminalSession
+from app.ui.components.terminal_start import TerminalStart
 from app.ui.components.terminal_tabs import TerminalTabBar, session_icon
 from app.ui.components.theme_picker import ThemePicker
 from app.ui.components.widgets import (
+    IconLabel,
     SearchEdit,
     StatusDot,
     button,
     confirm,
+    fmt_duration,
     fmt_pct,
     label,
+    repolish,
     tool_button,
 )
 from app.ui.pages.base import Page
@@ -80,45 +84,53 @@ class TerminalPage(Page):
         super().__init__(shell)
         self.manager = TerminalSessionManager(self, engines=getattr(self.ctx, "terminal_engines", None))
         self._shut_down = False
-        self.root.setContentsMargins(18, 14, 18, 12)
-        self.root.setSpacing(10)
+        self.root.setContentsMargins(20, 16, 20, 12)
+        self.root.setSpacing(12)
         # Sizes below 9 pt are unreadable (older versions allowed 6 pt): move them to the new default once.
         if int(self.ctx.settings.get("terminal_font_size") or 13) < 9:
             self.ctx.settings.set("terminal_font_size", 13)
 
         self.new_menu = QMenu(self)
         self.new_menu.aboutToShow.connect(self._fill_new_menu)
-        self.btn_new = button("New terminal", "plus", "primary")
+        self.btn_new = button("New terminal", "plus", "primary", tooltip="Choose a shell or SSH server")
         self.btn_new.setMenu(self.new_menu)
         self.btn_snippets = button("Snippets", "braces", tooltip="Show or hide the snippets panel (Ctrl+Shift+S)")
         self.btn_snippets.setCheckable(True)
-        self.btn_snippets.setShortcut("Ctrl+Shift+S")
         self.btn_ai = button("AI", "sparkles", tooltip="Show or hide the AI assistant for the active terminal "
                                                          "(Ctrl+Shift+A)")
         self.btn_ai.setCheckable(True)
-        self.btn_ai.setShortcut("Ctrl+Shift+A")
         self.btn_themes = button("Themes", "palette", tooltip="Terminal colour themes")
         self.btn_themes.setCheckable(True)
-        top = QWidget()
+        top = self.top = QWidget()
         top.setObjectName("TerminalTopBar")
         tl = QHBoxLayout(top)
         tl.setContentsMargins(2, 0, 0, 0)
         tl.setSpacing(8)
         title = QLabel("Terminal")
         title.setObjectName("TerminalTitle")
-        self.session_badge = QLabel("")
-        self.session_badge.setProperty("role", "badge")
-        self.session_badge.hide()
+        self.brand = Chip("terminal", "accent", 36, 20)
+        self.heading = title
+        tl.addWidget(self.brand)
         tl.addWidget(title)
-        tl.addWidget(self.session_badge)
-        self.search = SearchEdit("Search sessions…")
+        self.search = SearchEdit("Search servers…")
         self.search.setObjectName("TerminalSearch")
         self.search.setClearButtonEnabled(True)
+        self.search.setToolTip("Find a saved server or an open tab by name or address")
         self.search.textChanged.connect(self._search_sessions)
-        tl.addWidget(self.search)
+        self.search.returnPressed.connect(self._focus_current)
         tl.addStretch(1)
-        for b in (self.btn_themes, self.btn_ai, self.btn_snippets, self.btn_new):
-            tl.addWidget(b)
+        tl.addWidget(self.search, 2)
+        group = QFrame()
+        group.setObjectName("TerminalTools")
+        tools = QHBoxLayout(group)
+        tools.setContentsMargins(3, 3, 3, 3)
+        tools.setSpacing(2)
+        self.panel_buttons = (self.btn_themes, self.btn_ai, self.btn_snippets)
+        for b in self.panel_buttons:
+            b.setAccessibleName(b.text())
+            tools.addWidget(b)
+        tl.addWidget(group)
+        tl.addWidget(self.btn_new)
         self.root.addWidget(top)
 
         self.stack = QStackedWidget()
@@ -137,19 +149,13 @@ class TerminalPage(Page):
         self.tab_bar.setExpanding(False)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(lambda _i: self._focus_current())
-        plus = QToolButton()
-        plus.setProperty("variant", "ghost")
-        plus.setToolTip("New terminal (Ctrl+Shift+T duplicates the current tab)")
-        plus.setPopupMode(QToolButton.InstantPopup)
-        plus.setMenu(self.new_menu)
-        plus.setCursor(Qt.PointingHandCursor)
-        from app.ui.components.widgets import set_icon
-        set_icon(plus, "plus", "muted")
-        self.tabs.setCornerWidget(plus, Qt.TopRightCorner)
+        self.tabs.installEventFilter(self)
+        self._tool_mode = None
 
-        self.empty = self._build_start_screen()
+        self.empty = TerminalStart(self, SHORTCUTS)
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.tabs)
+        self.stack.currentChanged.connect(self._workspace_changed)
 
         # Right-hand side panel: Snippets and the AI assistant bound to the active pane.
         self.snippets = SnippetPanel(self.ctx, self.use_snippet)
@@ -163,6 +169,7 @@ class TerminalPage(Page):
         self.themes = ThemePicker(lambda: self.ctx.settings.get("terminal_color_scheme"), self.set_color_scheme)
         self.themes.setObjectName("SnippetPanel")
         self.side.addTab(self.themes, "Themes")
+        self.side.tabBar().hide()  # The tools in the page header already select these panels.
         self.side.setMinimumWidth(300)
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.setChildrenCollapsible(False)
@@ -186,79 +193,8 @@ class TerminalPage(Page):
         self.ctx.bus.snapshot.connect(lambda *_a: self._update_status_bar())
         self.ctx.bus.monitoring_changed.connect(lambda *_a: self._update_status_bar())
         self._install_shortcuts()
+        self._arrange_tools()
 
-    # -- start screen -----------------------------------------------------------------------------------
-    def _build_start_screen(self) -> QWidget:
-        from app.ui.components.widgets import IconLabel
-        w = QWidget()
-        w.setObjectName("TerminalStart")
-        v = QVBoxLayout(w)
-        v.setAlignment(Qt.AlignCenter)
-        v.setSpacing(14)
-        head = QLabel("Start a session")
-        head.setObjectName("StartTitle")
-        head.setAlignment(Qt.AlignCenter)
-        v.addWidget(head)
-        sub = label("Local shells run on this PC; SSH sessions use your saved servers.", "muted")
-        sub.setAlignment(Qt.AlignCenter)
-        v.addWidget(sub)
-        v.addSpacing(6)
-        grid = QHBoxLayout()
-        grid.setSpacing(12)
-        import sys
-        if sys.platform == "win32":
-            cards = [("terminal", "PowerShell", "Windows PowerShell", "Ctrl+Shift+2",
-                      lambda: self.open_local("powershell")),
-                     ("terminal", "Command Prompt", "cmd.exe", "Ctrl+Shift+1", lambda: self.open_local("cmd"))]
-        else:
-            from pathlib import Path
-
-            from app.terminal.profiles import LOCAL_TITLES, local_executable
-            cards = [("terminal", LOCAL_TITLES["cmd"], Path(local_executable("cmd") or "sh").name, "Ctrl+Shift+1",
-                      lambda: self.open_local("cmd"))]
-        cards.append(("server", "SSH to a server", "Pick from your servers", "", self._open_server_menu))
-        if any(p.kind == "pwsh" for p in available_local_profiles()):
-            cards.insert(1, ("terminal", "PowerShell 7", "pwsh.exe", "Ctrl+Shift+3", lambda: self.open_local("pwsh")))
-        self._start_cards = []
-        for icon, title, detail, keys, action in cards:
-            card = QPushButton()
-            card.setObjectName("StartCard")
-            card.setCursor(Qt.PointingHandCursor)
-            card.setFixedSize(190, 132)
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(16, 14, 16, 12)
-            cl.setSpacing(4)
-            cl.addWidget(IconLabel(icon, "accent", 26))
-            cl.addStretch(1)
-            t = QLabel(title)
-            t.setObjectName("StartCardTitle")
-            cl.addWidget(t)
-            cl.addWidget(label(detail, "subtle"))
-            if keys:
-                cl.addWidget(label(keys, "subtle"))
-            for child in card.findChildren(QLabel):
-                child.setAttribute(Qt.WA_TransparentForMouseEvents)
-            card.clicked.connect(lambda _=False, a=action: a())
-            self._start_cards.append(card)
-            grid.addWidget(card)
-        v.addLayout(grid)
-        v.addSpacing(8)
-        explorer_tip = ("Tip: type <b>termora</b> in File Explorer's address bar to open a terminal in that folder · "
-                        if sys.platform == "win32" else "Tip: ")
-        tip = label(explorer_tip + "Alt+Shift+D splits a pane · Ctrl+Shift+A opens the AI assistant", "subtle")
-        tip.setAlignment(Qt.AlignCenter)
-        v.addWidget(tip)
-        return w
-
-    def _open_server_menu(self) -> None:
-        servers = self.ctx.servers.list()
-        if not servers:
-            self.ctx.bus.navigate.emit("servers")
-            self.toast("Add a server first, then connect to it from here.", "info")
-            return
-        self._fill_new_menu()
-        card = self._start_cards[-1]
-        self.new_menu.exec(card.mapToGlobal(card.rect().bottomLeft()))
 
     # -- shortcuts --------------------------------------------------------------------------------------
     def _install_shortcuts(self) -> None:
@@ -336,9 +272,11 @@ class TerminalPage(Page):
             self.side.show()
             if panel is self.snippets:
                 self.snippets.search.setFocus()
-            else:
+            elif panel is self.assistant:
                 self.assistant.refresh_context()
                 self.assistant.input.setFocus()
+            else:
+                self.themes.setFocus()
         self.ctx.settings.set("terminal_snippets_visible", not self.side.isHidden())
         self._sync_side_buttons()
 
@@ -433,13 +371,14 @@ class TerminalPage(Page):
         area.setAttribute(Qt.WA_StyledBackground, True)
         session.split_requested.connect(self.split_pane)
         session.close_requested.connect(self.close_pane)
+        session.term.view.size_changed.connect(self._show_grid_size)
         area.changed.connect(self._update_tab)
         area.emptied.connect(self._remove_area)
         idx = self.tabs.addTab(area, session.title)
         close = tool_button("x", "Close tab (middle-click also works)",
                             lambda: self.close_tab(self.tabs.indexOf(area)))
         close.setObjectName("TabClose")
-        close.setFixedSize(20, 20)
+        close.setFixedSize(30, 24)
         self.tab_bar.setTabButton(idx, QTabBar.RightSide, close)
         self.tabs.setCurrentIndex(idx)
         self.stack.setCurrentWidget(self.tabs)
@@ -513,6 +452,7 @@ class TerminalPage(Page):
         new = TerminalSession(self, pane.profile)
         new.split_requested.connect(self.split_pane)
         new.close_requested.connect(self.close_pane)
+        new.term.view.size_changed.connect(self._show_grid_size)
         area.split(pane, orientation, new)
         new.connect_session()
         new.term.setFocus()
@@ -600,6 +540,7 @@ class TerminalPage(Page):
 
     def _focus_current(self) -> None:
         self.assistant.refresh_context()
+        self._update_status_bar()
         cur = self.current_tab()
         if cur is not None:
             cur.term.setFocus()
@@ -618,13 +559,52 @@ class TerminalPage(Page):
 
     def sessions_changed(self) -> None:
         n = self.active_count()
-        self.session_badge.setText(f"{n} running" if n else "")
-        self.session_badge.setVisible(bool(n))
         self.ctx.bus.sessions_changed.emit(n)
         self._update_status_bar()
 
+    def eventFilter(self, obj, event):
+        if obj is self.tabs and event.type() == QEvent.Resize:
+            self._arrange_tools()
+        return super().eventFilter(obj, event)
+
+    def _arrange_tools(self):
+        """Use the space next to the tabs, keeping the whole toolbar above very narrow panes."""
+        width = self.tabs.width()
+        dock = self.tabs.count() > 0 and width >= 670
+        compact = dock and width < 950
+        if self._tool_mode == (dock, compact):
+            return
+        self._tool_mode = dock, compact
+        self.brand.setVisible(not dock)
+        self.heading.setVisible(not dock)
+        for b in self.panel_buttons:
+            b.setText("" if compact else b.accessibleName())
+        # Changing the text also clears the shortcut assigned to a Qt button.
+        self.btn_snippets.setShortcut("Ctrl+Shift+S")
+        self.btn_ai.setShortcut("Ctrl+Shift+A")
+        self.top.layout().setContentsMargins(8 if dock else 2, 0, 0, 10 if dock else 0)
+        if dock and self.tabs.cornerWidget() is not self.top:
+            self.tabs.setCornerWidget(self.top)
+        elif not dock and self.tabs.cornerWidget() is self.top:
+            self.tabs.setCornerWidget(None)
+            self.root.insertWidget(0, self.top)
+        self.top.show()
+        self.top.updateGeometry()
+
+    def _workspace_changed(self):
+        launching = self.stack.currentWidget() is self.empty
+        self._arrange_tools()
+        self.search.clear()
+        self.search.setPlaceholderText("Search servers…" if launching else "Find tab…")
+        if launching:
+            self.empty.refresh()
+        self._update_status_bar()
+
     def _search_sessions(self, text: str) -> None:
-        """Jump to the first tab whose title or target matches the header search text."""
+        """Filter saved servers on launch, or jump to a matching session."""
+        if not self.tabs.count():
+            self.empty.filter_servers(text)
+            return
         text = text.strip().casefold()
         if not text:
             return
@@ -634,33 +614,61 @@ class TerminalPage(Page):
                 continue
             tab = area.active
             target = tab.server.target if tab.is_ssh and tab.server else ""
-            if text in f"{tab.title} {target}".casefold():
+            if text in f"{self.tabs.tabText(i)} {tab.title} {target}".casefold():
+                editing = self.search.hasFocus()
                 self.tabs.setCurrentIndex(i)
+                if editing:
+                    self.search.setFocus()
                 return
 
     def _build_status_bar(self) -> None:
-        bar = QWidget()
+        bar = self.status_bar = QFrame()
         bar.setObjectName("TerminalStatusBar")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(14, 4, 14, 4)
-        lay.setSpacing(14)
+        lay.setContentsMargins(12, 5, 12, 5)
+        lay.setSpacing(12)
         self.sb_dot = StatusDot("unknown", 9)
-        self.sb_server = label("", "mono")
+        self.sb_server = ElidedLabel("", "mono")
+        self.sb_server.setTextFormat(Qt.PlainText)
         self.sb_state = label("", "muted")
+        self.sb_state.setObjectName("TerminalState")
         self.sb_cpu = label("", "muted")
         self.sb_mem = label("", "muted")
         self.sb_disk = label("", "muted")
-        self.sb_count = label("", "muted")
+        self.sb_size = label("", "mono")
+        self.sb_size.setToolTip("Columns × rows in the focused pane")
+        self.sb_clock = label("", "mono")
+        self.sb_clock.setToolTip("Time connected in the focused pane")
+        self.sb_clock_icon = IconLabel("clock", "muted", 14)
+        self.sb_engine = label("", "badge")
         lay.addWidget(self.sb_dot)
-        lay.addWidget(self.sb_server)
         lay.addWidget(self.sb_state)
-        lay.addStretch(1)
+        lay.addWidget(self.sb_server, 1)
         lay.addWidget(self.sb_cpu)
         lay.addWidget(self.sb_mem)
         lay.addWidget(self.sb_disk)
-        lay.addWidget(self.sb_count)
+        lay.addWidget(self.sb_clock_icon)
+        lay.addWidget(self.sb_clock)
+        lay.addWidget(IconLabel("grid", "muted", 14))
+        lay.addWidget(self.sb_size)
+        lay.addWidget(self.sb_engine)
+        self._clock = QTimer(self, interval=1000, timeout=self._show_duration)
         self.root.addWidget(bar)
         self._update_status_bar()
+
+    def _show_duration(self):
+        cur = self.current_tab()
+        since = cur.connected_since if cur else None
+        self.sb_clock_icon.setVisible(since is not None)
+        self.sb_clock.setVisible(since is not None)
+        if since is not None:
+            self.sb_clock.setText(fmt_duration(time.monotonic() - since))
+
+    def _show_grid_size(self):
+        cur = self.current_tab()
+        if cur is not None:
+            cols, rows = cur.term.view.grid_size
+            self.sb_size.setText(f"{cols} × {rows}")
 
     def _update_status_bar(self) -> None:
         """Live metrics come from the existing monitoring API; they show real data when the server
@@ -668,7 +676,23 @@ class TerminalPage(Page):
         if getattr(self, "_shut_down", False):
             return
         cur = self.current_tab()
-        if cur is not None and cur.is_ssh and cur.server:
+        self.status_bar.setVisible(cur is not None)
+        self._show_duration()
+        timing = self.isVisible() and cur is not None and cur.connected_since is not None
+        if timing and not self._clock.isActive():
+            self._clock.start()
+        elif not timing:
+            self._clock.stop()
+        if cur is None:
+            return
+        self.sb_engine.setText(cur.engine_label.text())
+        self.sb_engine.setToolTip(cur.engine_label.toolTip())
+        self.sb_engine.setVisible(cur.engine_label.isHidden())
+        if self.sb_state.property("state") != cur.state:
+            self.sb_state.setProperty("state", cur.state)
+            repolish(self.sb_state)
+        self._show_grid_size()
+        if cur.is_ssh and cur.server:
             s = cur.server
             state = {"connected": "online", "connecting": "connecting",
                      "error": "offline"}.get(cur.state, "unknown")
@@ -690,18 +714,21 @@ class TerminalPage(Page):
                 self.sb_mem.setText("RAM —")
                 self.sb_disk.setText("Disk —")
         else:
-            self.sb_dot.set_state("unknown")
-            self.sb_server.setText("")
-            self.sb_state.setText("No active SSH session")
+            self.sb_dot.set_state(cur.state)
+            self.sb_server.setText(cur.title if cur.is_adb else "Local session")
+            self.sb_state.setText({"connecting": "Starting…", "connected": "Running", "disconnected": "Exited",
+                                   "error": "Error", "idle": "Ready"}.get(cur.state, cur.state))
             self.sb_cpu.setText("")
             self.sb_mem.setText("")
             self.sb_disk.setText("")
-        n = self.active_count()
-        self.sb_count.setText(f"{n} active session{'s' if n != 1 else ''}")
 
     # -- page hooks -------------------------------------------------------------------------------------
     def on_show(self) -> None:
         self._focus_current()
+
+    def hideEvent(self, event):
+        self._clock.stop()
+        super().hideEvent(event)
 
     def on_theme_changed(self) -> None:
         scheme = self.color_scheme()
@@ -709,6 +736,8 @@ class TerminalPage(Page):
         self.assistant.on_theme_changed()
         for t in self.tabs_list():
             t.term.view.set_scheme(scheme)
+        for index in range(self.tabs.count()):
+            self._update_tab(self.tabs.widget(index))
 
     def color_scheme(self) -> str:
         from app.terminal.color_schemes import resolve
@@ -733,6 +762,7 @@ class TerminalPage(Page):
 
     def shutdown(self) -> None:
         self._shut_down = True
+        self._clock.stop()
         self.assistant.shutdown()
         for t in self.tabs_list():
             try:

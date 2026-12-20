@@ -35,6 +35,7 @@ from app.terminal.engine.config import (
 )
 from app.terminal.engine.engine_interface import EngineHealth
 from app.terminal.engine.engine_manager import ENGINE_TITLES, TerminalEngineManager
+from app.terminal.engine.native_ssh import module_for
 from app.ui.components.widgets import button, label, repolish, show_error
 
 log = logging.getLogger(__name__)
@@ -282,9 +283,8 @@ class TerminalEngineSettings(QWidget):
                                                             pending.rust_engine_enabled, pending.default_shell))
         auto.set_status("healthy", f"Uses {ENGINE_TITLES[auto_sel.engine]}")
         auto.detail.setText(auto_sel.reason)
-        rust_mod = self.engines.backend(ENGINE_RUST)
-        ssh_ok = (pending.rust_engine_enabled and getattr(rust_mod, "is_available", lambda: False)()
-                  and hasattr(rust_mod._load(), "SshSession"))
+        rust = self.engines.backend(ENGINE_RUST)
+        ssh_ok = pending.rust_engine_enabled and rust.is_available() and module_for(rust) is not None
         self.native_ssh.setEnabled(bool(ssh_ok) or self.native_ssh.isChecked())
         rust_card = self.cards[ENGINE_RUST]
         rust_card.setProperty("disabled", not pending.rust_engine_enabled)

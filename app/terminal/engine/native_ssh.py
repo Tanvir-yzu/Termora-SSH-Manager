@@ -49,6 +49,13 @@ def available(module) -> bool:
     return module is not None and hasattr(module, "SshSession")
 
 
+def module_for(backend):
+    """A working PTY backend may have no native SSH extension."""
+    load = getattr(backend, "_load", None)
+    module = load() if callable(load) else None
+    return module if available(module) else None
+
+
 def params_for(ctx, server: Server) -> NativeSshParams:
     """Build connection parameters from a saved server. Raises ValueError with a user-facing message."""
     method = AuthMethod(server.auth_method)

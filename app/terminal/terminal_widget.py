@@ -174,6 +174,7 @@ class TerminalView(QWidget):
     title_changed = Signal(str)
     scroll_changed = Signal()
     scheme_changed = Signal(str)      # background colour
+    font_size_changed = Signal(int)
     command_entered = Signal(str)   # a command the user ran at the shell prompt (for suggestions)
     find_requested = Signal()        # the user asked to open the in-terminal search bar
 
@@ -270,6 +271,7 @@ class TerminalView(QWidget):
         self.cell_w = max(1.0, fm.horizontalAdvance("M"))
         self.cell_h = math.ceil(fm.lineSpacing() * LINE_HEIGHT)
         self.ascent = fm.ascent()
+        self.font_size_changed.emit(self.font_size)
         self._configure_popup()
         self._schedule_resize()
         self.update()
@@ -1017,11 +1019,13 @@ class TerminalWidget(QWidget):
             f"QScrollBar:vertical {{ background: {color}; width: 10px; margin: 4px 2px 4px 0; border: none; }}"
             f"QScrollBar::handle:vertical {{ background: {handle}; border-radius: 4px; min-height: 36px; }}"
             f"QScrollBar::handle:vertical:hover {{ background: {hover}; }}"
+            f"QScrollBar::handle:vertical:disabled {{ background: {color}; }}"
             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
             "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
 
     def _update_bar(self) -> None:
         h = len(self.view.screen.history)
+        self.bar.setEnabled(h > 0)
         self._sync = True
         self.bar.setRange(0, h)
         self.bar.setPageStep(self.view.screen.lines)
