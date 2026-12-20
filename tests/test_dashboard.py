@@ -28,6 +28,9 @@ def window(qtbot, tmp_path, memory_keyring):
 
 
 def test_dashboard_shows_stats_cards_and_actions(qtbot, window, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QPushButton
+
     from app.ui.components.dashboard_widgets import ActionTile, Meter, ServerCard
     d = window.pages["dashboard"]
     d.refresh()
@@ -41,14 +44,17 @@ def test_dashboard_shows_stats_cards_and_actions(qtbot, window, monkeypatch):
 
     opened = []
     window.ctx.bus.open_terminal.connect(opened.append)
-    from PySide6.QtWidgets import QPushButton
     next(b for b in cards[0].findChildren(QPushButton) if b.text() == "Terminal").click()
     assert opened == [window.ctx.servers.get_by_name("web").id]
 
     actions = d.findChildren(ActionTile)
     assert len(actions) == 6
+    devices = next(t for t in actions if t.accessibleName() == "Remote Devices")
+    assert "Android" in devices.toolTip()
     navigated = []
     window.ctx.bus.navigate.connect(navigated.append)
+    qtbot.keyClick(devices, Qt.Key_Return)
+    assert navigated[-1] == "devices"
     share = next(t for t in actions if any(lbl.text() == "LAN Share" for lbl in t.findChildren(type(d.greeting))))
     share.clicked.emit()
     assert navigated[-1] == "share"
@@ -60,6 +66,7 @@ def test_dashboard_shows_stats_cards_and_actions(qtbot, window, monkeypatch):
 
 def test_responsive_grid_reflows_and_caps_columns(qtbot):
     from PySide6.QtWidgets import QWidget
+
     from app.ui.components.dashboard_widgets import ResponsiveGrid
     g = ResponsiveGrid(min_width=300, spacing=14)
     qtbot.addWidget(g)
@@ -72,3 +79,25 @@ def test_responsive_grid_reflows_and_caps_columns(qtbot):
     g.resize(400, 300)
     qtbot.waitUntil(lambda: g._cols == 1, timeout=3000)
     assert all(g.grid.indexOf(w) >= 0 for w in g.items)
+
+
+def test_dashboard_grid_redistributes_hidden_gpu_and_wraps_shortcuts(qtbot):
+    from PySide6.QtWidgets import QWidget
+
+    from app.ui.components.dashboard_widgets import ResponsiveGrid
+    grid = ResponsiveGrid(min_width=150, spacing=12, balanced=True)
+    qtbot.addWidget(grid)
+    tiles = [QWidget() for _ in range(5)]
+    grid.set_widgets(tiles)
+    grid.resize(802, 350)
+    grid.show()
+    qtbot.waitUntil(lambda: grid._cols == 5)
+    gpu = tiles[-1]
+    grid.set_item_visible(gpu, False)
+    assert grid._cols == 4 and gpu.isHidden()
+    assert grid.grid.indexOf(gpu) == -1
+    grid.set_item_visible(gpu, True)
+    assert grid._cols == 5 and not gpu.isHidden()
+    grid.set_widgets([QWidget() for _ in range(6)])
+    assert grid._cols == 3
+    assert grid.grid.itemAtPosition(1, 2).widget() is grid.items[-1]

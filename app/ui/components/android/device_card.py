@@ -4,11 +4,39 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QProgressBar,
+    QVBoxLayout,
+    QWidget,
+)
 
-from app.android.models import READY, SAVED, STATE_HELP, USB, WIFI, AndroidDevice
+from app.android.models import (
+    EMULATOR,
+    READY,
+    SAVED,
+    STATE_HELP,
+    USB,
+    WIFI,
+    AndroidDevice,
+)
 from app.ui.components import icons
-from app.ui.components.widgets import IconLabel, StatusDot, button, fmt_bytes, fmt_duration, label, repolish, tool_button
+from app.ui.components.widgets import (
+    IconLabel,
+    StatusDot,
+    button,
+    fmt_bytes,
+    fmt_duration,
+    label,
+    repolish,
+    tool_button,
+)
 from app.ui.themes import theme
 
 
@@ -31,7 +59,7 @@ def facts(dev: AndroidDevice) -> list[tuple[str, str]]:
     if i.resolution:
         out.append(("monitor", i.resolution + (f" · {i.density} dpi" if i.density else "")))
     if i.storage_total_kb and i.storage_free_kb is not None:
-        out.append(("disk", f"{fmt_bytes(i.storage_free_kb * 1024)} free of {fmt_bytes(i.storage_total_kb * 1024)}"))
+        out.append(("disk", f"{fmt_bytes(i.storage_free_kb * 1024)} / {fmt_bytes(i.storage_total_kb * 1024)}"))
     return out
 
 
@@ -56,6 +84,7 @@ class ElidedLabel(QLabel):
 
     def __init__(self, text: str = ""):
         super().__init__()
+        self.setTextFormat(Qt.PlainText)
         self._full = text
         from PySide6.QtWidgets import QSizePolicy
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -71,6 +100,50 @@ class ElidedLabel(QLabel):
         return self._full
 
 
+class PhoneBattery(QAbstractButton):
+    level: int | None = None
+
+    def __init__(self, *, compact=False):
+        super().__init__()
+        self.compact = compact
+        self.setFixedSize(68 if compact else 76, 128 if compact else 144)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Open interactive screen")
+        self.setAccessibleName("Open interactive screen")
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(self.width() / 76, self.height() / 144)
+        gradient = QLinearGradient(0, 0, 76, 144)
+        if self.compact:
+            gradient.setColorAt(0, QColor("#635afa"))
+            gradient.setColorAt(0.45, QColor("#2344a0"))
+            gradient.setColorAt(0.72, QColor("#103970"))
+            gradient.setColorAt(1, QColor("#0c929b"))
+        else:
+            gradient.setColorAt(0, QColor("#e1544e"))
+            gradient.setColorAt(1, QColor("#76272c"))
+        p.setBrush(gradient)
+        edge = "#506893" if self.compact else "#421b21"
+        if self.hasFocus() or self.underMouse():
+            edge = theme.current().accent
+        p.setPen(QPen(QColor(edge), 3))
+        p.drawRoundedRect(2, 2, 72, 140, 11, 11)
+        p.drawPoint(38, 9)
+        p.setPen(QPen(QColor("#50ffffff"), 3))
+        p.drawLine(26, 134, 50, 134)
+        p.drawArc(12, 46, 52, 52, 0, 5760)
+        if self.level is not None:
+            p.setPen(QPen(QColor("#69f1ac"), 3))
+            p.drawArc(12, 46, 52, 52, 1440, -round(self.level * 57.6))
+        p.setPen(Qt.white)
+        font = p.font()
+        font.setBold(True)
+        p.setFont(font)
+        p.drawText(0, 0, 76, 144, Qt.AlignCenter, f"{self.level}%" if self.level is not None else "—")
+
+
 class DeviceCard(QFrame):
     action = Signal(str, str)        # action key, serial
     selection_changed = Signal(str, bool)
@@ -79,61 +152,66 @@ class DeviceCard(QFrame):
                  selected: bool = False, recovering: bool = False,
                  recording: bool = False):
         super().__init__(parent)
-        self.setObjectName("GlassCard")
-        self.setMinimumWidth(320)
-        self.setMaximumWidth(520)
+        self.setObjectName("DeviceRow")
         self.installEventFilter(self)
         self.dev = dev
         self._recording = recording
-        v = QVBoxLayout(self)
-        v.setContentsMargins(18, 16, 18, 14)
-        v.setSpacing(10)
-
-        top = QHBoxLayout()
-        top.setSpacing(12)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(18, 16, 18, 16)
+        row.setSpacing(18)
         if dev.ready:
             self.check = QCheckBox()
             self.check.setToolTip("Select for batch actions")
             self.check.setChecked(selected)
             self.check.toggled.connect(lambda on: self.selection_changed.emit(dev.serial, on))
-            top.addWidget(self.check, 0, Qt.AlignTop)
-        tile = QFrame()
-        tile.setObjectName("DeviceIconTile")
-        tile.setFixedSize(46, 46)
-        tl = QHBoxLayout(tile)
-        tl.setContentsMargins(11, 11, 11, 11)
-        self.icon = IconLabel("smartphone", "cyan" if dev.ready else "subtle", 24)
-        tl.addWidget(self.icon)
-        top.addWidget(tile)
+            row.addWidget(self.check)
+            self.phone = PhoneBattery(compact=True)
+            self.phone.level = dev.info.battery_level if dev.info else None
+            self.phone.clicked.connect(lambda: self.action.emit("control", dev.serial))
+            row.addWidget(self.phone)
+        else:
+            tile = QFrame()
+            tile.setObjectName("DeviceIconTile")
+            tile.setFixedSize(52, 52)
+            tl = QHBoxLayout(tile)
+            tl.addWidget(IconLabel("monitor" if dev.connection == EMULATOR else "smartphone", "muted", 24))
+            row.addWidget(tile)
+        v = QVBoxLayout()
+        v.setSpacing(10)
+        row.addLayout(v, 1)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
         col = QVBoxLayout()
         col.setSpacing(1)
         self.name = ElidedLabel(dev.name)
         self.name.setObjectName("DeviceName")
         col.addWidget(self.name)
-        self.meta = QLabel(self._meta())
+        self.meta = ElidedLabel(self._meta())
+        self.meta.setVisible(self.meta.full_text() != dev.name)
         self.meta.setObjectName("DeviceMeta")
         self.meta.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         col.addWidget(self.meta)
-        self.serial = QLabel(dev.serial)
+        self.serial = ElidedLabel(dev.serial)
         self.serial.setObjectName("DeviceSerial")
         self.serial.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         col.addWidget(self.serial)
         top.addLayout(col, 1)
+        top.addLayout(actions)
         if dev.state != "unauthorized":
             self.star = tool_button("star", "Remove from favorites" if dev.favorite else "Add to favorites",
                                     lambda: self.action.emit("favorite", dev.serial),
                                     role="warning" if dev.favorite else "subtle")
-            top.addWidget(self.star, 0, Qt.AlignTop)
+            top.addWidget(self.star)
         self.more = tool_button("more", "More options", self._more_menu)
-        top.addWidget(self.more, 0, Qt.AlignTop)
+        top.addWidget(self.more)
         v.addLayout(top)
 
         chips = QHBoxLayout()
         chips.setSpacing(6)
-        conn_icon = "usb" if dev.connection == USB else "wifi" if dev.connection == WIFI else "monitor"
-        self.conn_chip = label(f"  {dev.connection_text}", "badge-accent")
+        self.conn_chip = label(dev.connection_text, "badge-accent")
         self.conn_chip.setToolTip(dev.address or dev.usb_port and f"USB port {dev.usb_port}" or "")
-        self._chip_icon = conn_icon
         chips.addWidget(self.conn_chip)
         self.dot = StatusDot(_state_dot(dev), 8)
         chips.addWidget(self.dot)
@@ -149,11 +227,11 @@ class DeviceCard(QFrame):
             chips.addWidget(label("Screen reconnecting…", "badge-warning"))
         chips.addStretch(1)
         if dev.ready and dev.connected_since:
-            self.uptime = label(f"up {fmt_duration(time.monotonic() - dev.connected_since)}", "subtle")
+            self.uptime = label(f"Connected for {fmt_duration(time.monotonic() - dev.connected_since)}", "muted")
             self.uptime.setToolTip("Time since ADB reported this device connected")
             chips.addWidget(self.uptime)
         elif dev.state == SAVED and dev.last_seen:
-            seen = label(f"seen {ago(dev.last_seen)}", "subtle")
+            seen = label(f"Last seen {ago(dev.last_seen)}", "muted")
             seen.setToolTip(f"Last connected {dev.last_seen.replace('T', ' ')}")
             chips.addWidget(seen)
         v.addLayout(chips)
@@ -171,41 +249,35 @@ class DeviceCard(QFrame):
             tags.addStretch(1)
             v.addLayout(tags)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(6)
         fs = facts(dev)
-        for n, (ic, text) in enumerate(fs):
-            cell = QHBoxLayout()
-            cell.setSpacing(6)
-            cell.addWidget(IconLabel(ic, "subtle", 14))
-            t = QLabel(text)
-            t.setObjectName("DeviceFact")
-            cell.addWidget(t, 1)
-            grid.addLayout(cell, n // 2, n % 2)
         if fs:
-            v.addLayout(grid)
+            metrics = QHBoxLayout()
+            metrics.setSpacing(8)
+            for icon, text in fs:
+                metrics.addWidget(self._metric(icon, text), 1)
+            v.addLayout(metrics)
         elif dev.ready:
             from app.ui.components.skeleton import SkeletonLines
             self.loading = SkeletonLines((None, 210))
             self.loading.setToolTip("Reading device information…")
             v.addWidget(self.loading)
         help_text = STATE_HELP.get(dev.state)
+        if dev.state == SAVED:
+            help_text = {USB: "Plug in the USB cable to reconnect.",
+                         EMULATOR: "Start the emulator to reconnect."}.get(dev.connection)
         if help_text:
-            h = label(help_text, "subtle", wrap=True)
-            v.addWidget(h)
+            v.addWidget(label(help_text, "muted", wrap=True))
 
-        actions = QHBoxLayout()
-        actions.setSpacing(6)
         if dev.ready:
-            self.btn_screen = button("Screen", "cast", "primary", "Open the live screen (scrcpy): mouse, keyboard, "
-                                     "clipboard and audio", lambda: self.action.emit("screen", dev.serial))
+            self.btn_screen = button("Stop mirror" if mirroring else "Mirror screen", "stop" if mirroring else "cast",
+                                     None if mirroring else "primary",
+                                     "Close the screen window" if mirroring else "Mirror and control the live screen",
+                                     lambda: self.action.emit("screen", dev.serial))
             actions.addWidget(self.btn_screen)
             actions.addWidget(button("Files", "folder", None, "Browse and transfer files",
                                      lambda: self.action.emit("files", dev.serial)))
             actions.addWidget(button("Info", "info", None, "Device information",
                                      lambda: self.action.emit("info", dev.serial)))
-            actions.addStretch(1)
             if dev.connection == WIFI:
                 self.btn_disconnect = tool_button("power", "Disconnect this Wi-Fi device",
                                                   lambda: self.action.emit("disconnect", dev.serial))
@@ -213,25 +285,51 @@ class DeviceCard(QFrame):
         elif dev.state == SAVED and dev.connection == WIFI:
             actions.addWidget(button("Connect", "plug", "primary", f"Connect to {dev.address}",
                                      lambda: self.action.emit("connect", dev.serial)))
-            actions.addStretch(1)
             actions.addWidget(button("Forget", "trash", "ghost", "Remove this saved device",
                                      lambda: self.action.emit("forget", dev.serial)))
         elif dev.state == SAVED:
-            actions.addWidget(label("Plug in the USB cable to connect.", "subtle"))
-            actions.addStretch(1)
             actions.addWidget(button("Forget", "trash", "ghost", "Remove this saved device",
                                      lambda: self.action.emit("forget", dev.serial)))
         else:
             actions.addWidget(button("Retry", "refresh", None, "Ask ADB to reconnect this device",
                                      lambda: self.action.emit("reconnect", dev.serial)))
-            actions.addStretch(1)
             if dev.connection == WIFI:
                 actions.addWidget(button("Disconnect", "power", "ghost", "Disconnect",
                                          lambda: self.action.emit("disconnect", dev.serial)))
-        v.addLayout(actions)
         self.setProperty("dim", not dev.ready)
         self.setProperty("active", mirroring)
-        self.refresh_theme()
+
+    def _metric(self, icon: str, text: str) -> QFrame:
+        tile = QFrame()
+        tile.setObjectName("DeviceMetric")
+        box = QVBoxLayout(tile)
+        box.setContentsMargins(10, 7, 10, 8)
+        box.setSpacing(4)
+        line = QHBoxLayout()
+        line.setSpacing(6)
+        title, role = {"smartphone": ("System", "purple"), "monitor": ("Display", "cyan"),
+                       "battery": ("Battery", "success"), "disk": ("Free storage", "accent")}[icon]
+        line.addWidget(IconLabel(icon, role, 14))
+        line.addWidget(label(title, "muted"), 1)
+        box.addLayout(line)
+        value = ElidedLabel(text)
+        value.setObjectName("DeviceFact")
+        box.addWidget(value)
+        i = self.dev.info
+        if icon in ("battery", "disk"):
+            bar = QProgressBar()
+            bar.setFixedHeight(4)
+            bar.setTextVisible(False)
+            if icon == "battery":
+                bar.setValue(i.battery_level)
+                bar.setProperty("level", "warn" if i.battery_level < 25 else "ok")
+            else:
+                bar.setValue(round(100 * i.storage_free_kb / i.storage_total_kb))
+                bar.setToolTip(f"{bar.value()}% free")
+            box.addWidget(bar)
+        else:
+            box.addSpacing(4)
+        return tile
 
     def _meta(self) -> str:
         d, i = self.dev, self.dev.info
@@ -246,12 +344,6 @@ class DeviceCard(QFrame):
         if d.state == SAVED:
             return " · ".join(parts) or "Remembered device"
         return " · ".join(parts) or ("Android device" if d.ready else "Details appear after authorization")
-
-    def refresh_theme(self) -> None:
-        p = theme.current()
-        self.conn_chip.setText(f"{self.dev.connection_text}")
-        self.icon.refresh()
-        self.more.setIcon(icons.icon("more", p.muted, 16))
 
     def _more_menu(self) -> None:
         d = self.dev

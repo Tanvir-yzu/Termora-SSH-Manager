@@ -18,19 +18,62 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QUrl, Qt, Signal
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLayout,
-                               QHeaderView, QInputDialog, QLineEdit, QMenu, QProgressBar, QRadioButton, QSplitter,
-                               QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QMimeData, QSignalBlocker, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QCheckBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLineEdit,
+    QMenu,
+    QProgressBar,
+    QRadioButton,
+    QSplitter,
+    QStackedWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.android.adb import AdbError
 from app.android.files import HOME, unique_name
 from app.android.models import AndroidDevice, RemoteEntry
-from app.android.transfers import ACTIVE, CANCELLED, DONE, FAILED, QUEUED, RUNNING, TransferJob, TransferQueue
+from app.android.transfers import (
+    ACTIVE,
+    CANCELLED,
+    DONE,
+    FAILED,
+    QUEUED,
+    RUNNING,
+    TransferJob,
+    TransferQueue,
+)
+from app.core import file_open
 from app.ui.components import icons
-from app.ui.components.widgets import (EmptyState, Spinner, button, confirm, error_text, fmt_bytes, label,
-                                       tool_button)
+from app.ui.components.android.media_preview import (
+    PHOTOS,
+    VIDEOS,
+    MediaPreview,
+    is_media,
+)
+from app.ui.components.widgets import (
+    EmptyState,
+    IconLabel,
+    SearchEdit,
+    Spinner,
+    button,
+    confirm,
+    error_text,
+    fmt_bytes,
+    label,
+    tool_button,
+)
 from app.ui.themes import theme
 from app.workers.tasks import TaskHandle, run_task
 
@@ -130,21 +173,31 @@ class _Pane(QFrame):
 
     def __init__(self, title: str, icon: str):
         super().__init__()
-        self.setObjectName("GlassCard")
+        self.setObjectName("AndroidFilePane")
+        self.setMinimumWidth(330)
         v = QVBoxLayout(self)
-        v.setContentsMargins(12, 10, 12, 10)
-        v.setSpacing(8)
+        v.setContentsMargins(14, 14, 14, 12)
+        v.setSpacing(10)
         head = QHBoxLayout()
         head.setSpacing(6)
-        from app.ui.components.widgets import IconLabel
-        head.addWidget(IconLabel(icon, "cyan", 16))
+        badge = QFrame()
+        badge.setObjectName("FileOrigin")
+        badge.setProperty("device", icon == "smartphone")
+        badge.setFixedSize(34, 34)
+        badge_layout = QHBoxLayout(badge)
+        badge_layout.setContentsMargins(0, 0, 0, 0)
+        badge_layout.addWidget(IconLabel(icon, "success" if icon == "smartphone" else "accent", 18))
+        head.addWidget(badge)
         t = label(title)
         t.setObjectName("PaneTitle")
         head.addWidget(t)
-        head.addStretch(1)
-        strut = QWidget()
-        strut.setFixedSize(0, 32)          # same title-row height in both panes (one has tool buttons)
-        head.addWidget(strut)
+        self.search = SearchEdit("Filter files")
+        self.search.setAccessibleName(f"Filter {title} by name")
+        self.search.setToolTip("Filter the current folder by name")
+        self.search.setMaximumWidth(195)
+        self.search.setMinimumWidth(84)
+        head.addStretch()
+        head.addWidget(self.search, 10)
         self.head = head
         v.addLayout(head)
         nav = QHBoxLayout()
@@ -153,6 +206,8 @@ class _Pane(QFrame):
         self.btn_home = tool_button("home", "Home", self.go_home)
         self.btn_refresh = tool_button("refresh", "Refresh", self.refresh)
         self.path = QLineEdit()
+        self.path.setAccessibleName(f"{title} folder path")
+        self.path.setToolTip("Enter a folder path and press Enter")
         self.path.returnPressed.connect(lambda: self.navigate(self.path.text().strip()))
         for w in (self.btn_up, self.btn_home, self.btn_refresh):
             nav.addWidget(w)
@@ -160,13 +215,19 @@ class _Pane(QFrame):
         v.addLayout(nav)
         self.stack = QStackedWidget()
         self.tree = self._make_tree()
+        self.tree.setObjectName("AndroidFileList")
+        self.tree.setAccessibleName(f"{title} files")
+        self.tree.setTextElideMode(Qt.ElideMiddle)
+        self.tree.setIconSize(QSize(18, 18))
         self.tree.setColumnCount(3)
         self.tree.setHeaderLabels(["Name", "Size", "Modified"])
         hh = self.tree.header()
+        hh.setStretchLastSection(False)
+        self.tree.headerItem().setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.tree.itemDoubleClicked.connect(self._activated)
+        self.tree.itemActivated.connect(self._activated)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         loading = QWidget()
@@ -181,10 +242,21 @@ class _Pane(QFrame):
         self.stack.addWidget(loading)
         self.stack.addWidget(self.error)
         v.addWidget(self.stack, 1)
-        self.status = label("", "subtle")
-        v.addWidget(self.status)
+        self.footer = QHBoxLayout()
+        self.status = label("", "muted", wrap=True)
+        self.status.setTextFormat(Qt.PlainText)
+        self.footer.addWidget(self.status, 1)
+        self.btn_preview = tool_button("eye", "Preview photo or video", self._preview_selected)
+        self.btn_preview.setAccessibleName("Preview photo or video")
+        self.btn_preview.hide()
+        self.footer.addWidget(self.btn_preview)
+        v.addLayout(self.footer)
         self.folder = ""
         self._listing: TaskHandle | None = None
+        self._matches = 0
+        self._folders = 0
+        self.search.textChanged.connect(self._filter)
+        self.tree.itemSelectionChanged.connect(self._update_status)
 
     # subclasses
     def _make_tree(self) -> _Tree: ...
@@ -198,23 +270,100 @@ class _Pane(QFrame):
         self.navigate(self.folder)
 
     def _loading(self, on: bool) -> None:
+        self.search.setEnabled(not on)
         if on:
+            self.tree.clearSelection()
+            self._update_buttons()
+            self.status.clear()
             self.spinner.start()
             self.stack.setCurrentIndex(1)
         else:
             self.spinner.stop()
             self.stack.setCurrentIndex(0)
+            self.path.setToolTip(self.path.text())
+            self._filter()
 
     def _show_error(self, text: str) -> None:
         self.spinner.stop()
         self.stack.setCurrentIndex(2)
         self.status.setText(text)
 
+    def _filter(self) -> None:
+        query = self.search.text().strip().casefold()
+        self._matches = 0
+        with QSignalBlocker(self.tree):
+            for index in range(self.tree.topLevelItemCount()):
+                item = self.tree.topLevelItem(index)
+                visible = query in item.data(0, Qt.UserRole).name.casefold()
+                if not visible:
+                    item.setSelected(False)
+                item.setHidden(not visible)
+                self._matches += int(visible)
+        self._update_status()
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        """Device panes also update their rename and delete actions after filtering."""
+
+    def _update_status(self) -> None:
+        selected = self.selected_items()
+        self.btn_preview.setVisible(len(selected) == 1 and not selected[0].is_dir and is_media(selected[0].name))
+        if selected:
+            suffix = ""
+            if all(not entry.is_dir and entry.size is not None for entry in selected):
+                suffix = f" · {fmt_bytes(sum(entry.size for entry in selected))}"
+            self.status.setText(f"{len(selected)} selected{suffix}")
+        elif self.search.text().strip():
+            self.status.setText(f"{self._matches} of {len(self.entries)} items" if self._matches else "No matches")
+        else:
+            files = len(self.entries) - self._folders
+            parts = [f"{n} {name}" + ("s" if n != 1 else "")
+                     for n, name in ((self._folders, "folder"), (files, "file")) if n]
+            self.status.setText(" · ".join(parts) or "Empty folder")
+
+    def _file_icon(self, entry: LocalEntry | RemoteEntry) -> QIcon:
+        p = theme.current()
+        if entry.is_dir:
+            return icons.icon("folder", p.accent, 18) if self.folder else icons.icon("disk", p.muted, 18)
+        suffix = Path(entry.name).suffix.lower()
+        if suffix in PHOTOS:
+            return icons.icon("image", p.purple, 18)
+        if suffix in VIDEOS or suffix in {".mp3", ".wav"}:
+            return icons.icon("play", p.cyan, 18)
+        if suffix in {".zip", ".rar", ".7z", ".apk", ".tar", ".gz"}:
+            return icons.icon("package", p.warning, 18)
+        return icons.icon("file", p.muted, 18)
+
+    def _fill(self) -> None:
+        self.tree.clear()
+        self._folders = sum(entry.is_dir for entry in self.entries)
+        for entry in self.entries:
+            name, tip = entry.name, entry.path
+            if isinstance(entry, RemoteEntry):
+                if entry.is_link and entry.link_target:
+                    name += f"  →  {entry.link_target}"
+                tip += f"\n{entry.permissions}"
+            if not entry.is_dir and is_media(entry.name):
+                tip += "\nDouble-click to download and preview" if isinstance(entry, RemoteEntry) else "\nDouble-click to preview"
+            it = QTreeWidgetItem([name, "" if entry.is_dir else fmt_bytes(entry.size), entry.modified.split(" ")[0]])
+            it.setIcon(0, self._file_icon(entry))
+            it.setData(0, Qt.UserRole, entry)
+            it.setToolTip(0, tip)
+            it.setToolTip(2, entry.modified)
+            it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            self.tree.addTopLevelItem(it)
+
     def selected_items(self) -> list:
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
 
+    def _preview_selected(self) -> None:
+        items = self.tree.selectedItems()
+        if len(items) == 1:
+            self._activated(items[0])
+
 
 class LocalPane(_Pane):
+    open_requested = Signal(str)
     download_drop = Signal(list)       # device entries dropped here (dicts)
 
     def __init__(self, start: str):
@@ -242,6 +391,8 @@ class LocalPane(_Pane):
             self.status.setText(f"{folder} is not a folder")
             self.path.setText(self.folder)
             return
+        if folder != self.folder:
+            self.search.clear()
         if self._listing:
             self._listing.cancel()
         self._loading(True)
@@ -253,24 +404,14 @@ class LocalPane(_Pane):
             self.entries = entries
             self._fill()
             self._loading(False)
-            self.status.setText(f"{len(entries)} item(s)" if folder else "Drives")
+            if not folder:
+                self.status.setText("Drives")
 
         def failed(e: BaseException) -> None:
             self._listing = None
             self._show_error(f"{folder}: {e}")
 
         self._listing = run_task(list_local, folder, on_done=done, on_error=failed, context=self)
-
-    def _fill(self) -> None:
-        self.tree.clear()
-        p = theme.current()
-        fi, ff, fd = icons.icon("folder", p.accent, 16), icons.icon("file", p.muted, 16), icons.icon("disk", p.muted, 16)
-        for e in self.entries:
-            it = QTreeWidgetItem([e.name, "" if e.is_dir else fmt_bytes(e.size), e.modified])
-            it.setIcon(0, (fi if self.folder else fd) if e.is_dir else ff)
-            it.setData(0, Qt.UserRole, e)
-            it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-            self.tree.addTopLevelItem(it)
 
     def go_up(self) -> None:
         if not self.folder:
@@ -285,9 +426,14 @@ class LocalPane(_Pane):
         e: LocalEntry = item.data(0, Qt.UserRole)
         if e.is_dir:
             self.navigate(e.path)
+        else:
+            self.open_requested.emit(e.path)
 
     def _menu(self, pos) -> None:
         m = QMenu(self)
+        sel = self.selected_items()
+        if len(sel) == 1 and not sel[0].is_dir:
+            m.addAction("Preview" if is_media(sel[0].path) else "Open", lambda: self.open_requested.emit(sel[0].path))
         m.addAction(icons.icon("folder", theme.current().muted, 16), "Open in Explorer",
                     lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.folder or str(Path.home()))))
         m.addAction(icons.icon("refresh", theme.current().muted, 16), "Refresh", self.refresh)
@@ -298,7 +444,7 @@ class DevicePane(_Pane):
     upload_drop = Signal(list)          # local paths dropped here
 
     def __init__(self, fm: "FileManager"):
-        super().__init__("Android device", "smartphone")
+        super().__init__("Android", "smartphone")
         self.fm = fm
         self.ctx = fm.ctx
         self.entries: list[RemoteEntry] = []
@@ -329,14 +475,23 @@ class DevicePane(_Pane):
 
     def set_device(self, dev: AndroidDevice | None) -> None:
         ready = bool(dev and dev.ready)
-        changed = (dev.serial if dev else "") != self.serial
-        self.serial = dev.serial if dev else ""
+        serial = dev.serial if ready else ""
+        changed = serial != self.serial
+        self.serial = serial
         self.setEnabled(ready)
+        if changed:
+            if self._listing:
+                self._listing.cancel()
+                self._listing = None
+            self.folder = ""
+            self.path.clear()
+            self.search.clear()
+            self.tree.clear()
+            self.entries = []
         if ready and changed:
             self.navigate(self.ctx.settings.get("adb_remote_start_dir") or HOME)
         elif not ready:
-            self.tree.clear()
-            self.entries = []
+            self._loading(False)
             self.status.setText("The device is not connected.")
         self._update_buttons()
 
@@ -344,6 +499,8 @@ class DevicePane(_Pane):
         if not self.serial:
             return
         folder = (folder or HOME).rstrip("/") or "/"
+        if folder != self.folder:
+            self.search.clear()
         if self._listing:
             self._listing.cancel()
         self._loading(True)
@@ -356,8 +513,6 @@ class DevicePane(_Pane):
             self.entries = entries
             self._fill()
             self._loading(False)
-            dirs = sum(1 for e in entries if e.is_dir)
-            self.status.setText(f"{dirs} folder(s), {len(entries) - dirs} file(s)")
 
         def failed(e: BaseException) -> None:
             self._listing = None
@@ -369,20 +524,6 @@ class DevicePane(_Pane):
 
         self._listing = run_task(self.ctx.android.files.list, serial, folder, on_done=done, on_error=failed,
                                  context=self)
-
-    def _fill(self) -> None:
-        self.tree.clear()
-        p = theme.current()
-        fi, ff = icons.icon("folder", p.accent, 16), icons.icon("file", p.muted, 16)
-        for e in self.entries:
-            it = QTreeWidgetItem([e.name + (f"  →  {e.link_target}" if e.is_link and e.link_target else ""),
-                                  "" if e.is_dir else fmt_bytes(e.size), e.modified])
-            it.setIcon(0, fi if e.is_dir else ff)
-            it.setData(0, Qt.UserRole, e)
-            it.setToolTip(0, f"{e.path}\n{e.permissions}")
-            it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-            self.tree.addTopLevelItem(it)
-        self._update_buttons()
 
     def _update_buttons(self) -> None:
         n = len(self.tree.selectedItems())
@@ -401,13 +542,16 @@ class DevicePane(_Pane):
         if e.is_dir:
             self.navigate(e.link_target.rstrip("/") if e.is_link and e.link_target.startswith("/") else e.path)
         else:
-            self.fm.download_entries([e])
+            self.fm.download_entries([e], preview=is_media(e.name))
 
     def _menu(self, pos) -> None:
         m = QMenu(self)
         muted = theme.current().muted
         sel = self.selected_items()
         if sel:
+            if len(sel) == 1 and not sel[0].is_dir and is_media(sel[0].name):
+                m.addAction(icons.icon("eye", muted, 16), "Download and preview",
+                            lambda: self.fm.download_entries(sel, preview=True))
             m.addAction(icons.icon("download", muted, 16), "Download to the PC folder",
                         lambda: self.fm.download_entries(sel))
             m.addAction(icons.icon("copy", muted, 16), "Copy device path",
@@ -513,42 +657,48 @@ class QueueView(QFrame):
         super().__init__()
         self.ctx = ctx
         self.queue = queue
-        self.setObjectName("GlassCard")
+        self.compact = compact
+        self.setObjectName("AndroidQueue" if compact else "GlassCard")
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 10, 12, 10)
         v.setSpacing(6)
         head = QHBoxLayout()
+        head.addWidget(IconLabel("rows", "accent", 17))
         head.addWidget(label("Transfer queue", "h2"))
-        self.summary = label("", "subtle")
+        self.summary = label("", "muted")
         head.addWidget(self.summary)
         head.addStretch(1)
         self.btn_pause = QCheckBox("Pause queue")
+        self.btn_pause.setChecked(queue.paused)
         self.btn_pause.setToolTip("Running transfers finish; queued ones wait until you resume. "
                                   "ADB cannot pause a single transfer mid-file.")
         self.btn_pause.toggled.connect(self._pause)
         head.addWidget(self.btn_pause)
-        head.addWidget(button("Cancel", "x", "ghost", "Cancel the selected transfers (all active ones if none is "
-                              "selected)", self.cancel))
-        head.addWidget(button("Retry", "refresh", "ghost", "Retry the selected failed / cancelled transfers",
-                              self.retry))
-        head.addWidget(button("Clear finished", "eraser", "ghost", on_click=self.clear))
+        self.job_controls = QWidget()
+        controls = QHBoxLayout(self.job_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(2)
+        controls.addWidget(button("Cancel", "x", "ghost", "Cancel selected transfers or all active transfers",
+                                  self.cancel))
+        controls.addWidget(button("Retry", "refresh", "ghost", "Retry failed or cancelled transfers", self.retry))
+        controls.addWidget(button("Clear finished", "eraser", "ghost", on_click=self.clear))
+        head.addWidget(self.job_controls)
         head.addWidget(button("History", "history", "ghost", on_click=self.show_history))
-        head.addWidget(button("Downloads folder", "folder", "ghost", on_click=lambda: QDesktopServices.openUrl(
+        head.addWidget(button("Downloads", "folder", "ghost", "Open the downloads folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(default_download_dir(ctx.settings))))))
         v.addLayout(head)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["File", "Direction", "Device", "Progress", "Status"])
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        if compact:
-            self.tree.setMaximumHeight(190)
         hh = self.tree.header()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         hh.setSectionResizeMode(3, QHeaderView.Fixed)
-        self.tree.setColumnWidth(3, 220)
+        self.tree.setColumnWidth(2, 150)
+        self.tree.setColumnWidth(3, 160 if compact else 220)
         v.addWidget(self.tree)
-        self.empty = label("No transfers. Drag files between the two panes, or from Windows Explorer onto the device.",
-                           "subtle")
+        self.empty = label("Drag files between panes or select files and use the transfer buttons." if compact else
+                           "No transfers yet. Open a device’s Files tab to start a transfer.", "muted", wrap=True)
         v.addWidget(self.empty)
         self.items: dict[int, tuple[QTreeWidgetItem, QProgressBar]] = {}
         self.queue.changed.connect(self.update_job)
@@ -570,11 +720,16 @@ class QueueView(QFrame):
             it = QTreeWidgetItem([job.name, "↑ Upload" if job.direction == "upload" else "↓ Download",
                                   job.device_name, "", ""])
             it.setData(0, Qt.UserRole, job)
+            it.setToolTip(2, job.device_name)
             self.tree.addTopLevelItem(it)
             bar = QProgressBar()
-            bar.setFixedHeight(7)
+            bar.setFixedHeight(8)
             bar.setTextVisible(False)
-            self.tree.setItemWidget(it, 3, bar)
+            track = QWidget()
+            track_layout = QVBoxLayout(track)
+            track_layout.setContentsMargins(6, 0, 6, 0)
+            track_layout.addWidget(bar)
+            self.tree.setItemWidget(it, 3, track)
             entry = (it, bar)
             self.items[job.id] = entry
         it, bar = entry
@@ -602,10 +757,16 @@ class QueueView(QFrame):
 
     def _refresh_summary(self) -> None:
         active = self.queue.active_count()
+        self.job_controls.setVisible(bool(self.items))
         self.empty.setVisible(not self.items)
         self.tree.setVisible(bool(self.items))
+        if self.compact and self.items:
+            header = self.tree.header().sizeHint().height()
+            row = max(self.tree.sizeHintForRow(0), self.tree.fontMetrics().height() + 12)
+            self.tree.setFixedHeight(header + min(4, len(self.items)) * row + 6)
         state = " · paused" if self.queue.paused else ""
-        self.summary.setText(f"{active} active{state}" if active or self.queue.paused else "")
+        self.summary.setText(f"{active} active{state}" if active or self.queue.paused else
+                             f"{len(self.items)} total" if self.items else "Empty")
 
     def _selected_jobs(self) -> list[TransferJob]:
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
@@ -637,30 +798,31 @@ class FileManager(QWidget):
         self.ctx = page.ctx
         self.dev: AndroidDevice | None = None
         self.queue: TransferQueue = page.transfer_queue
+        self._preview_jobs: set[int] = set()
         self.queue.finished.connect(self._job_finished)
         v = QVBoxLayout(self)
-        v.setContentsMargins(10, 10, 10, 10)
-        v.setSpacing(10)
+        v.setContentsMargins(0, 12, 0, 0)
+        v.setSpacing(12)
         split = QSplitter(Qt.Horizontal)
+        split.setObjectName("AndroidFileSplit")
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(12)
         self.local = LocalPane(str(default_download_dir(self.ctx.settings)))
+        self.local.open_requested.connect(self._open_local)
         self.remote = DevicePane(self)
-        mid = QWidget()
-        ml = QVBoxLayout(mid)
-        ml.setContentsMargins(4, 0, 4, 0)
-        ml.addStretch(1)
-        self.btn_upload = button("Upload", "arrow-right", "primary", "Copy the PC selection to the device folder",
+        self.remote.btn_preview.setToolTip("Download and preview on this PC")
+        self.btn_upload = button("Upload to phone", "arrow-right", "primary", "Copy the PC selection to the device folder",
                                  self.upload_selection)
-        self.btn_download = button("Download", "arrow-left", None, "Copy the device selection to the PC folder",
+        self.btn_download = button("Download to PC", "arrow-left", None, "Copy the device selection to the PC folder",
                                    lambda: self.download_entries(self.remote.selected_items()))
-        ml.addWidget(self.btn_upload)
-        ml.addWidget(self.btn_download)
-        ml.addStretch(1)
+        self.btn_upload.setLayoutDirection(Qt.RightToLeft)
+        self.btn_download.setObjectName("DownloadToPC")
+        self.local.footer.addWidget(self.btn_upload)
+        self.remote.footer.insertWidget(0, self.btn_download)
+        self.remote.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         split.addWidget(self.local)
-        split.addWidget(mid)
         split.addWidget(self.remote)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(2, 1)
-        split.setCollapsible(1, False)
+        split.setSizes([500, 500])
         v.addWidget(split, 1)
         self.queue_view = QueueView(self.ctx, self.queue)
         v.addWidget(self.queue_view)
@@ -678,6 +840,12 @@ class FileManager(QWidget):
 
     def active_count(self) -> int:
         return self.queue.active_count()
+
+    def refresh_theme(self) -> None:
+        for pane in (self.local, self.remote):
+            for index in range(pane.tree.topLevelItemCount()):
+                item = pane.tree.topLevelItem(index)
+                item.setIcon(0, pane._file_icon(item.data(0, Qt.UserRole)))
 
     # -- device ----------------------------------------------------------------------------------------------
     def set_device(self, dev: AndroidDevice | None) -> None:
@@ -715,7 +883,18 @@ class FileManager(QWidget):
                    for i in items]
         self.download_entries(entries)
 
-    def download_entries(self, entries: list[RemoteEntry]) -> None:
+    def _open_local(self, path: str) -> None:
+        if is_media(path):
+            MediaPreview(Path(path), self).show()
+            return
+        if file_open.is_executable(path) and not confirm(
+                self, "Run this program?", "Opening this program or script will run it on your PC.",
+                "Run", danger=True, detail=path):
+            return
+        if not file_open.open_with_default_app(path):
+            self.page.toast(f"Could not open {Path(path).name} in the default app.", "warning")
+
+    def download_entries(self, entries: list[RemoteEntry], *, preview: bool = False) -> None:
         if not entries or not (self.dev and self.dev.ready):
             return
         folder = self.local.folder or str(default_download_dir(self.ctx.settings))
@@ -729,8 +908,12 @@ class FileManager(QWidget):
             return
         for src, name in plan:
             base = safe_local_name(src.rstrip("/").rsplit("/", 1)[-1])
-            self.queue.add(TransferJob("download", self.dev.serial, self.dev.name, src, folder,
-                                       None if name == base else name))
+            job = TransferJob("download", self.dev.serial, self.dev.name, src, folder,
+                              None if name == base else name)
+            if preview and is_media(name):
+                self._preview_jobs.add(job.id)
+                self.page.toast("Downloading to this PC. The preview will open when the transfer finishes.", "info")
+            self.queue.add(job)
 
     def _resolve(self, items: list[tuple[str, str]], existing: set[str], where: str) -> list[tuple[str, str]] | None:
         """Apply the conflict choice. Returns [(source, target name)] or None if cancelled."""
@@ -754,6 +937,10 @@ class FileManager(QWidget):
         return out
 
     def _job_finished(self, job: TransferJob) -> None:
+        if job.id in self._preview_jobs:
+            self._preview_jobs.discard(job.id)
+            if job.status == DONE and is_media(job.result) and Path(job.result).is_file():
+                self._open_local(job.result)
         if job.status == DONE:
             if job.direction == "upload" and self.dev and job.serial == self.dev.serial \
                     and job.target_folder.rstrip("/") == (self.remote.folder or "").rstrip("/"):

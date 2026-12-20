@@ -125,25 +125,24 @@ QListWidget#DashList::item:selected {{ background: {p.selection}; }}
 #SetupPill[state="warn"] {{ background: {_soft(p.warning, 0.16)}; color: {p.warning}; }}
 #SetupPill[state="todo"] {{ background: {p.accent_soft}; color: {p.accent}; }}
 /* ---------- home dashboard ---------- */
-#HeroDate {{ color: rgba(255,255,255,0.78); font-size: 8.5pt; font-weight: 700; letter-spacing: 1px; }}
-#HeroTitle {{ color: #ffffff; font-size: 23pt; font-weight: 800; }}
-#HeroText {{ color: rgba(255,255,255,0.86); font-size: 10.5pt; }}
-QPushButton#HeroBtn {{ background: rgba(255,255,255,0.14); color: #ffffff; border: 1px solid rgba(255,255,255,0.30);
-    border-radius: 11px; padding: 9px 16px; font-weight: 600; }}
+#HeroDate {{ color: #9dcaff; font-size: 8.5pt; font-weight: 700; letter-spacing: 1px; }}
+#HeroTitle {{ color: #ffffff; font-size: 21pt; font-weight: 700; }}
+#HeroText {{ color: #c2d7f5; font-size: 10pt; }}
+QPushButton#HeroBtn {{ background: rgba(255,255,255,0.09); color: #ffffff; border: 1px solid rgba(191,215,255,0.32);
+    border-radius: 10px; padding: 8px 14px; font-weight: 600; }}
 QPushButton#HeroBtn:hover {{ background: rgba(255,255,255,0.24); }}
-QPushButton#HeroBtnPrimary {{ background: #ffffff; color: #3b4fd8; border: none; border-radius: 11px; padding: 9px 18px;
+QPushButton#HeroBtnPrimary {{ background: #2563eb; color: #ffffff; border: 1px solid #538eff; border-radius: 10px; padding: 8px 16px;
     font-weight: 700; }}
-QPushButton#HeroBtnPrimary:hover {{ background: #eef2ff; }}
-#DashTile, #ServerTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 16px; }}
-#DashTile:hover, #ServerTile:hover {{ border-color: {p.border_strong}; background: {p.surface2}; }}
-#TileValue {{ font-size: 21pt; font-weight: 800; }}
-#PcValue {{ font-size: 18pt; font-weight: 800; }}
+QPushButton#HeroBtnPrimary:hover {{ background: #3579f8; }}
+#DashTile, #ServerTile, #PcTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; }}
+#DashTile:hover, #DashTile:focus, #ServerTile:hover {{ border-color: {p.accent}; background: {p.surface2}; }}
+#TileValue {{ font-size: 18pt; font-weight: 700; }}
+#PcValue {{ font-size: 16pt; font-weight: 700; }}
 QLineEdit#PaneSearch {{ border-radius: 10px; padding: 6px 8px; background: {p.surface}; }}
 #TileLabel {{ color: {p.text}; font-size: 10pt; font-weight: 600; }}
 #TileCaption {{ color: {p.muted}; font-size: 8.5pt; }}
 #SectionTitle {{ font-size: 13.5pt; font-weight: 700; }}
-#ActionTitle {{ font-size: 10.5pt; font-weight: 700; }}
-#ActionText {{ color: {p.muted}; font-size: 9pt; }}
+#ActionTitle {{ font-size: 10pt; font-weight: 600; }}
 #ServerName {{ font-size: 11pt; font-weight: 700; }}
 #ServerTarget {{ color: {p.muted}; font-size: 9pt; }}
 #RowTitle {{ font-weight: 600; }}
@@ -354,10 +353,45 @@ QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 
 #GlassCard[active="true"] {{ border-color: {_soft(p.cyan, 0.6)}; }}
 #GlassCard[dim="true"] {{ background: {_soft(p.surface, 0.55)}; }}
 #DeviceIconTile {{ border-radius: 12px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {_soft(p.purple, 0.28)}, stop:1 {_soft(p.cyan, 0.20)}); }}
-#DeviceName {{ font-size: 11.5pt; font-weight: 650; }}
+#Card[compact="true"] #StatValue {{ font-size: 16pt; }}
+#DeviceOverview #Segment QPushButton {{ padding: 6px 11px; }}
+#DeviceWorkspace > QPushButton {{ padding: 7px 10px; }}
+#DeviceTabs::tab {{ padding: 8px 16px; margin-right: 5px; border: 1px solid transparent;
+    background: transparent; border-radius: 10px; color: {p.muted}; }}
+#DeviceTabs::tab:hover {{ background: {p.hover}; color: {p.text}; }}
+#DeviceTabs::tab:selected {{ background: {p.accent_soft}; color: {p.accent}; border-color: {_soft(p.accent, 0.32)}; }}
+#AndroidFilePane, #AndroidQueue {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 16px; }}
+#AndroidFilePane #PaneTitle {{ font-size: 11pt; }}
+#FileOrigin {{ background: {p.accent_soft}; border-radius: 11px; }}
+#FileOrigin[device="true"] {{ background: {_soft(p.success, 0.14)}; }}
+#AndroidFilePane QToolButton {{ padding: 5px; border-radius: 8px; }}
+#AndroidFilePane QLineEdit {{ padding: 6px 9px; }}
+#AndroidFileSplit::handle:horizontal {{ background: transparent; width: 12px; }}
+#AndroidFileSplit::handle:horizontal:hover {{ background: {p.accent_soft}; border-radius: 6px; }}
+#AndroidFileList {{ background: {p.surface}; border: none; }}
+#AndroidFileList QHeaderView::section {{ background: {p.surface2}; border: none; padding: 7px 8px; }}
+#AndroidFileList QHeaderView::section:first {{ border-top-left-radius: 8px; border-bottom-left-radius: 8px; }}
+#AndroidFileList QHeaderView::section:last {{ border-top-right-radius: 8px; border-bottom-right-radius: 8px; }}
+#AndroidFileList::item {{ padding: 7px 6px; }}
+#AndroidFileList::item:hover {{ background: {p.hover}; }}
+#AndroidFileList::item:selected {{ background: {p.selection}; }}
+#DownloadToPC {{ background: {_soft(p.success, 0.13)}; color: {p.text}; font-weight: 600;
+    border: 1px solid {_soft(p.success, 0.38)}; }}
+#DownloadToPC:hover {{ background: {_soft(p.success, 0.24)}; }}
+#DownloadToPC:disabled {{ color: {p.subtle}; background: {p.surface}; border-color: {p.border}; }}
+#AndroidQueue QPushButton {{ padding: 6px 8px; }}
+#DeviceRow {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {p.surface2},stop:1 {p.surface});
+    border: 1px solid {p.border_strong}; border-radius: 18px; }}
+#DeviceRow[dim="true"] {{ background: {p.surface}; border-color: {p.border}; }}
+#DeviceRow[active="true"] {{ border-color: {_soft(p.cyan, 0.52)}; }}
+#DeviceRow[hover="true"] {{ border-color: {p.accent}; }}
+#DeviceMetric {{ background: {_soft(p.window, 0.58)}; border-radius: 11px; }}
+#DeviceMetric QProgressBar {{ background: {p.border}; border-radius: 2px; }}
+#DeviceMetric QProgressBar::chunk {{ border-radius: 2px; }}
+#DeviceName {{ font-size: 13pt; font-weight: 650; }}
 #DeviceMeta {{ color: {p.muted}; font-size: 9pt; }}
 #DeviceSerial {{ color: {p.subtle}; font-family: "Cascadia Mono", Consolas, monospace; font-size: 8.5pt; }}
-#DeviceFact {{ color: {p.muted}; font-size: 8.8pt; }}
+#DeviceFact {{ color: {p.text}; font-size: 9.2pt; font-weight: 550; }}
 #Segment {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}
 #Segment QPushButton {{ background: transparent; border: none; border-radius: 8px; padding: 6px 14px; color: {p.muted}; font-weight: 500; }}
 #Segment QPushButton:hover {{ color: {p.text}; }}

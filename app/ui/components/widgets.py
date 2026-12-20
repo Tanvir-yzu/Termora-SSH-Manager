@@ -173,7 +173,7 @@ class PageHeader(QWidget):
         super().__init__()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 4)
-        col = QVBoxLayout()
+        self.text_layout = col = QVBoxLayout()
         col.setSpacing(2)
         t = QLabel(title)
         t.setObjectName("PageTitle")
@@ -192,7 +192,7 @@ class PageHeader(QWidget):
 
 class StatCard(Card):
     def __init__(self, icon_name: str, title: str, value: str = "—", role: str = "accent",
-                 on_click: Callable[[], None] | None = None):
+                 on_click: Callable[[], None] | None = None, *, compact: bool = False):
         super().__init__(margins=16, spacing=6)
         self._role = role
         self._on_click = on_click
@@ -214,15 +214,25 @@ class StatCard(Card):
         self._badge = badge
         self.refresh_theme()
         top.addWidget(badge)
-        top.addStretch(1)
         self.lay.addLayout(top)
         self.value = QLabel(value)
         self.value.setObjectName("StatValue")
-        self.lay.addWidget(self.value)
         self.title = QLabel(title)
         self.title.setObjectName("StatLabel")
-        self.lay.addWidget(self.title)
-        self.setMinimumWidth(170)
+        if compact:
+            self.setProperty("compact", True)
+            self.lay.setContentsMargins(14, 10, 14, 10)
+            top.setSpacing(12)
+            text = QVBoxLayout()
+            text.setSpacing(0)
+            text.addWidget(self.value)
+            text.addWidget(self.title)
+            top.addLayout(text, 1)
+        else:
+            top.addStretch(1)
+            self.lay.addWidget(self.value)
+            self.lay.addWidget(self.title)
+            self.setMinimumWidth(170)
 
     def set_value(self, v: str) -> None:
         if v == self.value.text():
@@ -257,7 +267,7 @@ class StatCard(Card):
         else:
             c = QColor(getattr(p, self._role, p.muted))
             bg = f"rgba({c.red()},{c.green()},{c.blue()},0.14)"
-        self._badge.setStyleSheet(f"background: {bg}; border-radius: 10px;")
+        self._badge.setStyleSheet(f"QFrame {{background: {bg}; border-radius: 10px;}} QLabel {{background: transparent;}}")
 
 
 class StatusDot(QWidget):

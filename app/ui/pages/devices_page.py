@@ -26,12 +26,12 @@ from app.ui.components.widgets import (EmptyState, IconLabel, PageHeader, Search
 from app.ui.pages.base import Page
 from app.workers.tasks import run_task
 
-FILTERS = (("all", "All devices"), ("usb", "USB"), ("wifi", "Wi-Fi"), ("favorites", "★ Favorites"))
+FILTERS = (("all", "All devices"), ("connected", "Connected"), ("usb", "USB"), ("wifi", "Wi-Fi"),
+           ("favorites", "★ Favorites"))
 SORTS = (("status", "Status"), ("name", "Name"), ("recent", "Recently connected"), ("battery", "Battery"))
 GROUPS = (("status", "Group by status"), ("connection", "Group by connection"), ("custom", "Group by my groups"),
           ("none", "No grouping"))
 TABS = ("info", "screen", "files", "apps", "logcat")
-CARD_MIN = 360
 
 
 def _status_group(d: AndroidDevice) -> str:
@@ -108,6 +108,7 @@ class DevicesPage(Page):
     # ======================================================================================== overview
     def _build_overview(self) -> QWidget:
         w = QWidget()
+        w.setObjectName("DeviceOverview")
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
@@ -116,8 +117,17 @@ class DevicesPage(Page):
         self.btn_apk = button("Install APK", "package", None, "Install an APK on one or more devices",
                               self.install_apk)
         self.btn_refresh = button("Refresh", "refresh", None, "Scan for devices now", self.refresh)
-        self.header = PageHeader("Remote Devices", "Android phones and tablets over USB and Wi-Fi (ADB).",
-                                 [self.btn_refresh, self.btn_apk, self.btn_wifi])
+        self.header = PageHeader("Remote Devices", actions=[
+            button("History", "history", "ghost", "Connection history", self.show_history),
+            self.btn_refresh, self.btn_apk, self.btn_wifi])
+        self.adb_dot = StatusDot("unknown", 8)
+        self.adb_label = label("", "muted")
+        status = QHBoxLayout()
+        status.setSpacing(6)
+        status.addWidget(self.adb_dot)
+        status.addWidget(self.adb_label)
+        status.addStretch()
+        self.header.text_layout.addLayout(status)
         v.addWidget(self.header)
 
         self.setup = QFrame()
@@ -133,18 +143,22 @@ class DevicesPage(Page):
         v.addWidget(self.setup)
 
         stats = QHBoxLayout()
-        stats.setSpacing(14)
-        self.st_total = StatCard("smartphone", "Known devices", "0", "purple", lambda: self.set_filter("all"))
-        self.st_connected = StatCard("check", "Connected", "0", "success", lambda: self.set_filter("all"))
-        self.st_usb = StatCard("usb", "USB connected", "0", "accent", lambda: self.set_filter("usb"))
-        self.st_wifi = StatCard("wifi", "Wi-Fi connected", "0", "cyan", lambda: self.set_filter("wifi"))
+        stats.setSpacing(12)
+
+        def counter(icon, title, role, key):
+            return StatCard(icon, title, "0", role, lambda: self.set_filter(key), compact=True)
+
+        self.st_total = counter("smartphone", "Known devices", "purple", "all")
+        self.st_connected = counter("check", "Connected", "success", "connected")
+        self.st_usb = counter("usb", "USB connected", "accent", "usb")
+        self.st_wifi = counter("wifi", "Wi-Fi connected", "cyan", "wifi")
         for c in (self.st_total, self.st_connected, self.st_usb, self.st_wifi):
-            stats.addWidget(c)
+            stats.addWidget(c, 1)
         v.addLayout(stats)
 
         # -- toolbar ---------------------------------------------------------------------------------------
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        self.filters = QGridLayout()
+        self.filters.setSpacing(10)
         seg = QFrame()
         seg.setObjectName("Segment")
         sg = QHBoxLayout(seg)
@@ -157,34 +171,30 @@ class DevicesPage(Page):
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, k=key: self.set_filter(k))
-            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(text) + 40)
             self.seg_group.addButton(b)
             self.seg_buttons[key] = b
             sg.addWidget(b)
         self.seg_buttons["all"].setChecked(True)
-        row.addWidget(seg)
-        self.search = SearchEdit("Search name, model, serial, IP…")
+        self.filters.addWidget(seg, 0, 0)
+        self.search = SearchEdit("Search devices…")
+        self.search.setToolTip("Search by name, model, serial, IP, Android version or tag")
         self.search.setObjectName("DeviceSearch")
         self.search.textChanged.connect(self._search_changed)
-        row.addWidget(self.search, 1)
+        self.filters.addWidget(self.search, 0, 1)
+        self.filters.setColumnStretch(1, 1)
         self.sort_box = QComboBox()
         for key, text in SORTS:
             self.sort_box.addItem(f"Sort: {text}", key)
         self.sort_box.setCurrentIndex(max(0, self.sort_box.findData(self.sort)))
         self.sort_box.currentIndexChanged.connect(self._sort_changed)
-        row.addWidget(self.sort_box)
         self.group_box = QComboBox()
         for key, text in GROUPS:
             self.group_box.addItem(text, key)
         self.group_box.setCurrentIndex(max(0, self.group_box.findData(self.group)))
         self.group_box.currentIndexChanged.connect(self._group_changed)
-        row.addWidget(self.group_box)
-        row.addWidget(button("History", "history", "ghost", "Connection history", self.show_history))
-        self.adb_dot = StatusDot("unknown", 8)
-        self.adb_label = label("", "subtle")
-        row.addWidget(self.adb_dot)
-        row.addWidget(self.adb_label)
-        v.addLayout(row)
+        self._narrow = None
+        self._layout_filters(True)
+        v.addLayout(self.filters)
 
         # -- batch bar -------------------------------------------------------------------------------------
         self.batch = QFrame()
@@ -220,8 +230,9 @@ class DevicesPage(Page):
         sk = QGridLayout(self.skeletons)
         sk.setContentsMargins(0, 0, 0, 0)
         sk.setSpacing(14)
-        for i in range(3):
-            sk.addWidget(SkeletonCard(), 0, i)
+        skeleton = SkeletonCard()
+        skeleton.setFixedHeight(190)
+        sk.addWidget(skeleton, 0, 0)
         sk.setRowStretch(1, 1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -230,8 +241,7 @@ class DevicesPage(Page):
         self.grid_host.setObjectName("ScrollContent")
         self.grid = QGridLayout(self.grid_host)
         self.grid.setContentsMargins(0, 0, 4, 0)
-        self.grid.setHorizontalSpacing(14)
-        self.grid.setVerticalSpacing(14)
+        self.grid.setVerticalSpacing(10)
         self.grid.setAlignment(Qt.AlignTop)
         self.scroll.setWidget(self.grid_host)
         self.empty = EmptyState("smartphone", "No Android devices",
@@ -261,6 +271,7 @@ class DevicesPage(Page):
         from app.ui.components.android.logcat_panel import LogcatPanel
         from app.ui.components.android.screen_control import ScreenControlPanel
         w = QWidget()
+        w.setObjectName("DeviceWorkspace")
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
@@ -277,7 +288,7 @@ class DevicesPage(Page):
         col.addWidget(self.ws_meta)
         top.addLayout(col, 1)
         self.ws_state = label("", "badge")
-        top.addWidget(self.ws_state)
+        top.addWidget(self.ws_state, 0, Qt.AlignVCenter)
         self.ws_screen = button("Screen", "cast", "primary", "Live screen with mouse and keyboard (scrcpy)",
                                 lambda: self.do_action("screen", self.current_serial or ""))
         self.ws_shell = button("ADB Shell", "terminal", None, "Open an Android shell in the Terminal",
@@ -288,10 +299,15 @@ class DevicesPage(Page):
                                  "Mirror with the phone's own display turned off (it comes back on when you close "
                                  "the window)", lambda: self.do_action("screen_private", self.current_serial or ""))
         for b in (self.ws_shot, self.ws_shell, self.ws_private, self.ws_screen):
+            b.setAccessibleName(b.text())
             top.addWidget(b)
+        self._layout_workspace_actions()
         v.addLayout(top)
         self.ws_tabs = QTabWidget()
         self.ws_tabs.setDocumentMode(True)
+        self.ws_tabs.tabBar().setObjectName("DeviceTabs")
+        self.ws_tabs.tabBar().setDrawBase(False)
+        self.ws_tabs.tabBar().setExpanding(False)
         self._info_panel = InfoPanel(self)
         self._screen_panel = ScreenControlPanel(self)
         self._files_panel = FileManager(self)
@@ -302,10 +318,21 @@ class DevicesPage(Page):
         self.ws_tabs.addTab(self._files_panel, "Files")
         self.ws_tabs.addTab(self._apps_panel, "Apps")
         self.ws_tabs.addTab(self._logcat_panel, "Logcat")
+        self._refresh_tab_icons()
         v.addWidget(self.ws_tabs, 1)
         self._workspace = w
         self.stack.addWidget(w)
         return w
+
+    def _refresh_tab_icons(self) -> None:
+        from app.ui.components import icons
+        from app.ui.themes import theme
+        for index, icon in enumerate(("dashboard", "cast", "folder", "grid", "logs")):
+            self.ws_tabs.setTabIcon(index, icons.icon(icon, theme.current().muted, 16))
+
+    def _layout_workspace_actions(self) -> None:
+        for action in (self.ws_shot, self.ws_shell, self.ws_private):
+            action.setText("" if self.width() < 970 else action.accessibleName())
 
     @property
     def info_panel(self):
@@ -413,7 +440,9 @@ class DevicesPage(Page):
         for toolbar in self.toolbars.values():
             toolbar.refresh_theme()
         if self._workspace is not None:
+            self._refresh_tab_icons()
             self._info_panel.refresh_theme()
+            self._files_panel.refresh_theme()
         self._last_sig = None
         self._render()
         for c in (self.st_total, self.st_connected, self.st_usb, self.st_wifi):
@@ -536,7 +565,9 @@ class DevicesPage(Page):
             b.setEnabled(adb.available)
 
     def _filtered(self) -> list[AndroidDevice]:
-        if self.filter == "usb":
+        if self.filter == "connected":
+            out = [d for d in self.devices if d.ready]
+        elif self.filter == "usb":
             out = [d for d in self.devices if d.connection in (USB, "emulator")]
         elif self.filter == "wifi":
             out = [d for d in self.devices if d.connection == WIFI]
@@ -575,13 +606,13 @@ class DevicesPage(Page):
             return
         mirroring = set(self.scrcpy.running_serials())
         waiting = set(self.scrcpy.waiting())
-        cols = max(1, min(3, (self.scroll.viewport().width() or 1000) // CARD_MIN))
         recording = {r.serial for r in self.recorder.active()}
-        sig = (tuple((d.serial, d.state, d.name, d.last_seen, d.info and (d.info.battery_level, d.info.storage_free_kb,
+        sig = (tuple((d.serial, d.state, d.name, d.last_seen, d.info and (d.info.battery_level, d.info.battery_status,
+                                                                       d.info.storage_free_kb,
                                                                        d.info.resolution),
                       d.serial in mirroring, d.serial in waiting, d.serial in self.selected, d.favorite,
                       tuple(d.tags), d.group_name, d.serial in recording) for d in shown),
-               self.filter, self.group, self.sort, cols, int(time.monotonic() // 30))
+               self.filter, self.group, self.sort, int(time.monotonic() // 30))
         if sig == self._last_sig:
             return
         self._last_sig = sig
@@ -591,8 +622,6 @@ class DevicesPage(Page):
                                           else self.empty)
             return
         self.content.setCurrentWidget(self.scroll)
-        for c in range(3):                       # equal-width columns
-            self.grid.setColumnStretch(c, 1 if c < cols else 0)
         groups: list[tuple[str, list[AndroidDevice]]] = []
         if self.group == "none":
             groups = [("", shown)]
@@ -613,17 +642,17 @@ class DevicesPage(Page):
             if title:
                 head = label(f"{title}  ·  {len(devs)}", "section")
                 head.setObjectName("GroupHeader")
-                self.grid.addWidget(head, row, 0, 1, cols)
+                self.grid.addWidget(head, row, 0)
                 self.cards.append(head)  # type: ignore[arg-type]
                 row += 1
-            for n, d in enumerate(devs):
+            for d in devs:
                 card = DeviceCard(d, d.serial in mirroring, selected=d.serial in self.selected,
                                   recovering=d.serial in waiting, recording=d.serial in recording)
                 card.action.connect(self.do_action)
                 card.selection_changed.connect(self._selection_changed)
-                self.grid.addWidget(card, row + n // cols, n % cols)
+                self.grid.addWidget(card, row, 0)
                 self.cards.append(card)
-            row += (len(devs) + cols - 1) // cols
+                row += 1
 
     def _clear_cards(self) -> None:
         for c in self.cards:
@@ -634,9 +663,19 @@ class DevicesPage(Page):
     def device_cards(self) -> list[DeviceCard]:
         return [c for c in self.cards if isinstance(c, DeviceCard)]
 
+    def _layout_filters(self, narrow: bool) -> None:
+        if self._narrow == narrow:
+            return
+        self._narrow = narrow
+        for index, widget in enumerate((self.sort_box, self.group_box)):
+            self.filters.removeWidget(widget)
+            self.filters.addWidget(widget, 1 if narrow else 0, index if narrow else index + 2)
+
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
-        QTimer.singleShot(0, self._render)
+        self._layout_filters(self.width() < 960)
+        if self._workspace is not None:
+            self._layout_workspace_actions()
 
     # ======================================================================================== selection
     def _selection_changed(self, serial: str, on: bool) -> None:
@@ -716,8 +755,8 @@ class DevicesPage(Page):
             lay.addWidget(label(f"{dev.name if dev else serial}: waiting for the device…", "badge-warning"))
         lay.addStretch(1)
         if sessions:
-            hint = label("In the window: Alt+O phone display off · Alt+Shift+O on · Alt+F fullscreen", "subtle")
-            hint.setToolTip("The phone keeps running and stays visible in the mirror while its own display is off.")
+            hint = IconLabel("info", "muted", 16)
+            hint.setToolTip("Alt+O turns the phone display off. Alt+Shift+O turns it on. Alt+F toggles fullscreen.")
             lay.addWidget(hint)
         if len(sessions) > 1:
             lay.addWidget(button("Close all", "x", "ghost", on_click=self._stop_all_screens))

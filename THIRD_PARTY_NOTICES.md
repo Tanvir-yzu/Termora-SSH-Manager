@@ -9,6 +9,7 @@ full text.
 | Component                      | Used for                         | License                          |
 | -------------------------------- | ---------------------------------- | ---------------------------------- |
 | PySide6 / Qt 6 (Qt for Python) | User interface                   | LGPL-3.0 (also GPL / commercial) |
+| FFmpeg libraries supplied with Qt | Media playback                | LGPL-2.1-or-later                |
 | pyte                           | Terminal emulation               | LGPL-3.0                         |
 | wcwidth                        | Character widths in the terminal | MIT                              |
 | keyring                        | OS credential store              | MIT                              |
@@ -26,6 +27,7 @@ of the same library. The LGPL source code for these libraries is available from 
 
 - PySide6 / Qt: https://code.qt.io and https://pypi.org/project/PySide6/
 - pyte: https://github.com/selectel/pyte
+- FFmpeg: https://ffmpeg.org/download.html
 
 External programs such as OpenSSH, adb and scrcpy are not part of Termora. Termora runs the copies already
 installed on your system, or downloaded from their official sources by the Remote Devices setup

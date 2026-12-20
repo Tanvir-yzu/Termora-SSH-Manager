@@ -81,6 +81,29 @@ def test_device_dashboard(qtbot, window, fake):
     assert not panel.text.text() and panel.phone.level is None
 
 
+def test_device_row_metrics_and_emulator_hint(qtbot):
+    from PySide6.QtWidgets import QProgressBar
+
+    from app.android.models import EMULATOR, READY, SAVED, USB, AndroidDevice, DeviceInfo
+
+    info = DeviceInfo(device_name="Xiaomi Civi 4 Pro", battery_level=61, battery_status="Charging",
+                      storage_total_kb=100000, storage_free_kb=70000, resolution="1236x2750", android_version="17")
+    row = DeviceCard(AndroidDevice("usb-1", READY, USB, info=info))
+    qtbot.addWidget(row)
+    row.resize(800, row.sizeHint().height())
+    row.show()
+    assert row.name.text() == info.device_name
+    assert sorted(bar.value() for bar in row.findChildren(QProgressBar)) == [61, 70]
+    with qtbot.waitSignal(row.action) as signal:
+        row.phone.click()
+    assert signal.args == ["control", "usb-1"]
+
+    saved = DeviceCard(AndroidDevice("emulator-5554", SAVED, EMULATOR))
+    qtbot.addWidget(saved)
+    texts = " ".join(lb.text() for lb in saved.findChildren(QLabel))
+    assert "Start the emulator" in texts and "Wi-Fi" not in texts and "USB cable" not in texts
+
+
 def test_missing_adb_shows_setup(qtbot, tmp_path, fake, memory_keyring):
     ctx = AppContext(tmp_path / "x.db", credentials=CredentialStore("DevTest"), openssh=detect(probe_version=False))
     ctx.android = AndroidManager(ctx.settings, ctx.android_repo, adb_command=[], scrcpy_command=[])
@@ -112,6 +135,9 @@ def test_usb_devices_filters_and_unplug(qtbot, window, fake):
     texts = " ".join(lb.text() for lb in unauth.findChildren(QLabel))
     assert unauth.dev.info is None and "Allow USB debugging" in texts and "Unauthorized" in texts
     assert not hasattr(unauth, "btn_screen")            # no actions on an unauthorized device
+    qtbot.mouseClick(page.st_connected, Qt.LeftButton)
+    assert page.seg_buttons["connected"].isChecked()
+    assert {c.dev.serial for c in page.device_cards()} == {USB1["serial"], USB2["serial"]}
     assert "Remote Devices" in w.nav_buttons["devices"].text() and "(2)" in w.nav_buttons["devices"].text()
     w.navigate("devices:wifi")
     assert page.filter == "wifi" and page.device_cards() == [] and page.content.currentWidget() is page.no_match
@@ -214,6 +240,52 @@ def test_scrcpy_launch_and_failure(qtbot, window, fake):
 
 
 # 9. file manager: browse, upload through the panel (with history), download
+def test_file_media_preview(qtbot, window, fake, tmp_path):
+    from PySide6.QtGui import QImage
+
+    from app.ui.components.android.media_preview import MediaPreview
+
+    ctx, w = window
+    fake.set(devices=[USB1])
+    local = tmp_path / "photos"
+    local.mkdir()
+    ctx.settings.set("adb_download_dir", str(local))
+    phone = fake.storage(USB1["serial"]) / "sdcard"
+    phone.mkdir(parents=True, exist_ok=True)
+    pic = QImage(80, 60, QImage.Format_RGB32)
+    pic.fill(Qt.blue)
+    for dest in (local / "local.png", phone / "remote.PNG", phone / "save.png"):
+        assert pic.save(str(dest))
+    w.navigate("devices")
+    page = page_of(w)
+    wait_devices(qtbot, page, 1, ready=1)
+    page.open_device(USB1["serial"], "files")
+    fm = page.files_panel
+    qtbot.waitUntil(lambda: len(fm.local.entries) == 1 and len(fm.remote.entries) == 2, timeout=10000)
+
+    def check_preview(name):
+        qtbot.waitUntil(lambda: fm.findChild(MediaPreview) is not None, timeout=10000)
+        dialog = fm.findChild(MediaPreview)
+        assert dialog.path == local / name
+        qtbot.waitUntil(lambda: bool(dialog.photo.scene().items()))
+        assert dialog.photo.scene().items()[0].pixmap().size() == pic.size()
+        dialog.close()
+        qtbot.waitUntil(lambda: fm.findChild(MediaPreview) is None)
+
+    tree = fm.local.tree
+    point = tree.visualItemRect(tree.topLevelItem(0)).center()
+    qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=point)
+    qtbot.mouseDClick(tree.viewport(), Qt.LeftButton, pos=point)
+    check_preview("local.png")
+    fm.remote.tree.topLevelItem(0).setSelected(True)
+    assert fm.remote.btn_preview.isVisible()
+    fm.remote.btn_preview.click()
+    check_preview("remote.PNG")
+    fm.download_entries([fm.entries[1]])
+    qtbot.waitUntil(lambda: (local / "save.png").exists() and not fm.active_count(), timeout=10000)
+    assert fm.findChild(MediaPreview) is None
+
+
 def test_files_panel_upload_download(qtbot, window, fake, tmp_path):
     ctx, w = window
     fake.set(devices=[USB1])
@@ -222,6 +294,8 @@ def test_files_panel_upload_download(qtbot, window, fake, tmp_path):
     (root / "sdcard" / "notes.txt").write_text("from phone")
     dl = tmp_path / "dl"
     dl.mkdir()
+    local = dl / "photo.jpg"
+    local.write_bytes(b"\xff\xd8jpeg")
     ctx.settings.set("adb_download_dir", str(dl))
     w.navigate("devices")
     page = page_of(w)
@@ -231,13 +305,23 @@ def test_files_panel_upload_download(qtbot, window, fake, tmp_path):
     qtbot.waitUntil(lambda: fm.remote.tree.topLevelItemCount() == 2, timeout=10000)
     assert fm.remote.tree.topLevelItem(0).text(0) == "Download"
     qtbot.waitUntil(lambda: fm.local.folder == str(dl), timeout=10000)
-    local = tmp_path / "photo.jpg"
-    local.write_bytes(b"\xff\xd8jpeg")
-    fm.upload_paths([str(local)])
+    fm.local.tree.topLevelItem(0).setSelected(True)
+    assert "1 selected" in fm.local.status.text()
+    fm.remote.search.setText("NOTES")
+    assert fm.remote.tree.topLevelItem(0).isHidden()
+    assert not fm.remote.tree.topLevelItem(1).isHidden()
+    assert fm.local.selected_items()[0].name == "photo.jpg"
+    fm.remote.tree.topLevelItem(1).setSelected(True)
+    fm.remote.search.setText("no match")
+    assert not fm.remote.selected_items() and not fm.remote.btn_delete.isEnabled()
+    assert fm.remote.status.text() == "No matches"
+    fm.remote.search.clear()
+    qtbot.mouseClick(fm.btn_upload, Qt.LeftButton)
     qtbot.waitUntil(lambda: (root / "sdcard" / "photo.jpg").exists() and not fm.active_count(), timeout=15000)
     qtbot.waitUntil(lambda: fm.remote.tree.topLevelItemCount() == 3, timeout=10000)
-    notes = next(e for e in fm.entries if e.name == "notes.txt")
-    fm.download_entries([notes])
+    notes = next(i for i, e in enumerate(fm.entries) if e.name == "notes.txt")
+    fm.remote.tree.topLevelItem(notes).setSelected(True)
+    qtbot.mouseClick(fm.btn_download, Qt.LeftButton)
     qtbot.waitUntil(lambda: (dl / "notes.txt").exists() and not fm.active_count(), timeout=15000)
     assert (dl / "notes.txt").read_text() == "from phone"
     qtbot.waitUntil(lambda: any(e.name == "notes.txt" for e in fm.local.entries), timeout=10000)

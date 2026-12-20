@@ -4,9 +4,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -20,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.android.models import AndroidDevice
-from app.ui.components.android.device_card import ago
+from app.ui.components.android.device_card import PhoneBattery, ago
 from app.ui.components.widgets import (
     MetricBar,
     button,
@@ -31,40 +29,6 @@ from app.ui.components.widgets import (
     set_icon,
 )
 from app.ui.themes import theme
-
-
-class PhoneBattery(QAbstractButton):
-    level: int | None = None
-
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(76, 144)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Open interactive screen")
-        self.setAccessibleName("Open interactive screen")
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        gradient = QLinearGradient(0, 0, 76, 144)
-        gradient.setColorAt(0, QColor("#e1544e"))
-        gradient.setColorAt(1, QColor("#76272c"))
-        p.setBrush(gradient)
-        edge = theme.current().accent if self.hasFocus() or self.underMouse() else "#421b21"
-        p.setPen(QPen(QColor(edge), 3))
-        p.drawRoundedRect(2, 2, 72, 140, 11, 11)
-        p.drawPoint(38, 9)
-        p.setPen(QPen(QColor("#50ffffff"), 3))
-        p.drawLine(26, 134, 50, 134)
-        p.drawArc(12, 46, 52, 52, 0, 5760)
-        if self.level is not None:
-            p.setPen(QPen(QColor("#69f1ac"), 3))
-            p.drawArc(12, 46, 52, 52, 1440, -round(self.level * 57.6))
-        p.setPen(Qt.white)
-        font = p.font()
-        font.setBold(True)
-        p.setFont(font)
-        p.drawText(self.rect(), Qt.AlignCenter, f"{self.level}%" if self.level is not None else "—")
 
 
 def card():

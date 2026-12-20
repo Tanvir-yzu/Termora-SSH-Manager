@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem
 from app.models.models import Server
 from app.ui.components.dashboard_widgets import (ActionTile, Chip, Hero, PcTile, ResponsiveGrid, Ring, ServerCard,
                                                  StatTile, hero_button)
-from app.ui.components.widgets import Card, EmptyState, IconLabel, button, label, tool_button
+from app.ui.components.widgets import Card, IconLabel, button, label, tool_button
 from app.ui.pages.base import Page
 from app.workers.tasks import run_task
 
@@ -73,8 +73,8 @@ class DashboardPage(Page):
         body = QWidget()
         body.setObjectName("ScrollContent")
         self.v = QVBoxLayout(body)
-        self.v.setContentsMargins(30, 26, 30, 28)
-        self.v.setSpacing(20)
+        self.v.setContentsMargins(24, 20, 24, 24)
+        self.v.setSpacing(14)
         scroll.setWidget(body)
         self.root.addWidget(scroll)
         self._build()
@@ -102,8 +102,8 @@ class DashboardPage(Page):
         # hero
         self.hero = Hero()
         hl = QHBoxLayout(self.hero)
-        hl.setContentsMargins(30, 26, 30, 26)
-        hl.setSpacing(24)
+        hl.setContentsMargins(26, 20, 38, 20)
+        hl.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(4)
         self.date = QLabel("")
@@ -116,10 +116,12 @@ class DashboardPage(Page):
         col.addWidget(self.date)
         col.addWidget(self.greeting)
         col.addWidget(self.subtitle)
-        col.addSpacing(12)
+        col.addSpacing(8)
         acts = QHBoxLayout()
         acts.setSpacing(10)
-        acts.addWidget(hero_button("New terminal", "terminal", True, lambda: self._open_local("cmd")))
+        local = hero_button("New terminal", "terminal", True, lambda: self._open_local("cmd"))
+        local.setToolTip("Open Command Prompt" if sys.platform == "win32" else "Open local shell")
+        acts.addWidget(local)
         self.btn_connect = hero_button("Connect to server", "plug", False, self._connect_menu)
         acts.addWidget(self.btn_connect)
         acts.addWidget(hero_button("Add server", "plus", False, lambda: self.shell.pages["servers"].add_server()))
@@ -145,15 +147,30 @@ class DashboardPage(Page):
         self.s_servers = StatTile("server", "Servers", "accent", lambda: nav("servers"))
         self.s_online = StatTile("activity", "Online now", "success", lambda: nav("monitoring"))
         self.s_sessions = StatTile("terminal", "Open sessions", "violet", lambda: nav("terminal"))
-        self.s_services = StatTile("link", "Tunnels & sharing", "orange", lambda: nav("tunnels"))
-        stats = ResponsiveGrid(min_width=200, spacing=14)
+        self.s_services = StatTile("link", "Services", "orange", lambda: nav("tunnels"))
+        stats = ResponsiveGrid(min_width=178, spacing=12, balanced=True)
         stats.set_widgets([self.s_servers, self.s_online, self.s_sessions, self.s_services])
         self.v.addWidget(stats)
 
+        # quick actions
+        self.v.addLayout(self._section("Quick actions"))
+        actions = ResponsiveGrid(min_width=174, spacing=10, balanced=True)
+        actions.set_widgets([
+            ActionTile("smartphone", "Remote Devices", "Manage Android phones and tablets", "teal",
+                       lambda: nav("devices")),
+            ActionTile("braces", "PowerShell", "Local PowerShell terminal", "sky",
+                       lambda: self._open_local("powershell")),
+            ActionTile("folder", "SFTP files", "Browse and transfer server files", "warning", lambda: nav("sftp")),
+            ActionTile("link", "Port forwarding", "Reach databases and admin panels", "orange", lambda: nav("tunnels")),
+            ActionTile("globe", "LAN Share", "Send files to your phone by QR", "accent", lambda: nav("share")),
+            ActionTile("sparkles", "AI Assistant", "Explain errors, plan fixes", "violet", lambda: nav("ai")),
+        ])
+        self.v.addWidget(actions)
+
         # this PC (live, like Task Manager)
-        pc_head = self._section("This PC", "Live performance of this computer")
-        self.pc_sub = pc_head.itemAt(0).layout().itemAt(1).widget()
-        self.pc_uptime = label("", "subtle")
+        self.pc_sub = label("Live performance of this computer", "muted", wrap=True)
+        pc_head = self._section("This PC", self.pc_sub)
+        self.pc_uptime = label("", "muted")
         pc_head.addWidget(self.pc_uptime)
         pc_head.addWidget(button("Task Manager", "activity", on_click=self._open_task_manager))
         self.v.addLayout(pc_head)
@@ -162,39 +179,31 @@ class DashboardPage(Page):
         self.pc_disk = PcTile("disk", "Disk", "#22c55e")
         self.pc_net = PcTile("network", "Wi-Fi", "#f97316", second="#fbbf24", auto=True)
         self.pc_gpu = PcTile("chart", "GPU", "#14b8a6")
-        self.pc_grid = ResponsiveGrid(min_width=200, spacing=14)
+        self.pc_grid = ResponsiveGrid(min_width=150, spacing=12, balanced=True)
         self.pc_grid.set_widgets([self.pc_cpu, self.pc_mem, self.pc_disk, self.pc_net, self.pc_gpu])
+        self.pc_grid.set_item_visible(self.pc_gpu, False)
         self.v.addWidget(self.pc_grid)
         self._sampler = None
         self._sampling = False
         self._pc_timer = QTimer(self, interval=2000, timeout=self._sample_pc)
 
-        # quick actions
-        self.v.addLayout(self._section("Quick actions", "Start something in one click"))
-        actions = ResponsiveGrid(min_width=170, spacing=14)
-        actions.set_widgets([
-            ActionTile("terminal", *(("Command Prompt", "Local CMD terminal") if sys.platform == "win32"
-                                     else ("Terminal", "Local shell")), "accent", lambda: self._open_local("cmd")),
-            ActionTile("braces", "PowerShell", "Local PowerShell terminal", "sky",
-                       lambda: self._open_local("powershell")),
-            ActionTile("folder", "SFTP files", "Browse and transfer server files", "warning", lambda: nav("sftp")),
-            ActionTile("link", "Port forwarding", "Reach databases and admin panels", "orange", lambda: nav("tunnels")),
-            ActionTile("globe", "LAN Share", "Send files to your phone by QR", "teal", lambda: nav("share")),
-            ActionTile("sparkles", "AI Assistant", "Explain errors, plan fixes", "violet", lambda: nav("ai")),
-        ])
-        self.v.addWidget(actions)
-
         # servers
-        head = self._section("Your servers", "Double-click a card to open a terminal")
+        self.server_hint = label("Double-click a card to open a terminal", "muted")
+        head = self._section("Your servers", self.server_hint)
         head.addWidget(tool_button("refresh", "Check all servers now", self.shell.status.probe_all))
         head.addWidget(button("Manage", "server", on_click=lambda: nav("servers")))
         self.v.addLayout(head)
         self.servers = ResponsiveGrid(min_width=300, spacing=14)
         self.v.addWidget(self.servers)
         self.servers_empty = Card(margins=18, spacing=8)
-        self.servers_empty.lay.addWidget(EmptyState(
-            "server", "No servers yet", "Add your first server to see its status, load and quick actions here.",
-            button("Add server", "plus", "primary", on_click=lambda: self.shell.pages["servers"].add_server())))
+        empty = QHBoxLayout()
+        empty.setSpacing(14)
+        empty.addWidget(Chip("server", "accent"))
+        empty.addWidget(label("Add your first server to monitor its status and open SSH sessions here.",
+                              "muted", wrap=True), 1)
+        empty.addWidget(button("Add server", "plus", "primary",
+                               on_click=lambda: self.shell.pages["servers"].add_server()))
+        self.servers_empty.lay.addLayout(empty)
         self.v.addWidget(self.servers_empty)
 
         # recent + activity (stack vertically when the window is narrow)
@@ -220,7 +229,7 @@ class DashboardPage(Page):
         self.v.addStretch(1)
 
     @staticmethod
-    def _section(title: str, sub: str) -> QHBoxLayout:
+    def _section(title: str, sub: QLabel | None = None) -> QHBoxLayout:
         h = QHBoxLayout()
         h.setSpacing(10)
         col = QVBoxLayout()
@@ -228,7 +237,8 @@ class DashboardPage(Page):
         t = QLabel(title)
         t.setObjectName("SectionTitle")
         col.addWidget(t)
-        col.addWidget(label(sub, "subtle"))
+        if sub is not None:
+            col.addWidget(sub)
         h.addLayout(col, 1)
         return h
 
@@ -293,9 +303,7 @@ class DashboardPage(Page):
             self.pc_gpu.set("—" if g.util is None else f"{g.util:.0f}%", "\n".join(bits),
                             f"{g.temp:.0f} °C" if g.temp is not None else "")
             self.pc_gpu.chart.push(g.util)
-            self.pc_gpu.show()
-        else:
-            self.pc_gpu.hide()
+        self.pc_grid.set_item_visible(self.pc_gpu, bool(s.gpus))
 
     @staticmethod
     def _open_task_manager() -> None:
@@ -337,8 +345,8 @@ class DashboardPage(Page):
         bits = [f"{len(servers)} server{'s' if len(servers) != 1 else ''}"]
         if sessions:
             bits.append(f"{sessions} open session{'s' if sessions != 1 else ''}")
-        bits.append(ver or "OpenSSH not found")
-        self.subtitle.setText("Your Servers. One Terminal.   ·   " + "  ·  ".join(bits))
+        bits.append(ver or ("OpenSSH ready" if self.ctx.openssh.available else "OpenSSH not found"))
+        self.subtitle.setText("  ·  ".join(bits))
         self.ring.set_values(online, len(servers), "online")
 
         fav = sum(1 for s in servers if s.favorite)
@@ -387,6 +395,7 @@ class DashboardPage(Page):
                 on_terminal=lambda sid=s.id: self.ctx.bus.open_terminal.emit(sid),
                 on_sftp=lambda sid=s.id: self.ctx.bus.open_sftp.emit(sid)))
         self.servers.set_widgets(cards)
+        self.server_hint.setVisible(bool(cards))
         self.servers.setVisible(bool(cards))
         self.servers_empty.setVisible(not cards)
 
