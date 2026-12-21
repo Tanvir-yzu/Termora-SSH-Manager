@@ -143,7 +143,7 @@ class MonitorManager(QObject):
             self.ctx.bus.monitoring_changed.emit()
 
     def stop_all(self) -> None:
-        for sid in list(self.timers):
+        for sid in self.timers.keys() | self.inflight.keys():
             self.stop(sid, persist=False)
 
     def set_interval(self, server_id: int, interval: int) -> None:
@@ -155,11 +155,14 @@ class MonitorManager(QObject):
 
     def _prune_deleted(self) -> None:
         ids = {s.id for s in self.ctx.servers.list()}
-        for sid in list(self.timers):
+        for sid in self.timers.keys() | self.inflight.keys():
             if sid not in ids:
                 self.stop(sid)
+        for sid in (self.last.keys() | self.errors.keys()) - ids:
+            self.last.pop(sid, None)
+            self.errors.pop(sid, None)
 
-    def collect(self, server_id: int) -> None:
+    def collect(self, server_id: int, *, manual: bool = False) -> None:
         if server_id in self.inflight and self.inflight[server_id].active:
             return  # previous collection still running -> skip this tick
         server = self.ctx.servers.get(server_id)
@@ -176,7 +179,7 @@ class MonitorManager(QObject):
 
         def done(snap: MonitoringSnapshot) -> None:
             self.inflight.pop(server_id, None)
-            if server_id not in self.timers:
+            if not manual and server_id not in self.timers:
                 return
             if snap.ssh_ok:
                 self.last[server_id] = snap
@@ -186,7 +189,7 @@ class MonitorManager(QObject):
                 self.errors[server_id] = snap.error
                 if first_failure:
                     self.ctx.log_activity("monitoring", f"Monitoring {server.name} failed: {snap.error}", "warning", server)
-                if snap.error_kind in PAUSE_ON:
+                if snap.error_kind in PAUSE_ON and server_id in self.timers:
                     # Retrying a rejected login every few seconds gets the client IP banned by
                     # fail2ban/sshguard, and a changed host key needs the user's decision.
                     self.ctx.bus.snapshot.emit(server_id, snap)
@@ -205,7 +208,8 @@ class MonitorManager(QObject):
         self.inflight[server_id] = run_task(work, on_done=done, on_error=failed, context=self)
 
     def collect_now(self, server_id: int) -> None:
-        self.collect(server_id)
+        # A manual reading should update the UI even when there is no polling timer.
+        self.collect(server_id, manual=True)
 
     @staticmethod
     def now() -> datetime:

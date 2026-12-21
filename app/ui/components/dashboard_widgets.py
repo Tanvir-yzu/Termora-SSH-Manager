@@ -92,8 +92,9 @@ class Ring(QWidget):
 class Hero(QFrame):
     """Gradient welcome banner."""
 
-    def __init__(self):
+    def __init__(self, *, contour_opacity=1.0):
         super().__init__()
+        self.contour_opacity = contour_opacity
         self.setObjectName("Hero")
 
     def paintEvent(self, _e) -> None:
@@ -119,6 +120,7 @@ class Hero(QFrame):
         ink.setColorAt(.67, QColor(111, 223, 255, 125))
         ink.setColorAt(.82, QColor(166, 172, 255, 100))
         ink.setColorAt(1, QColor(186, 146, 255, 65))
+        p.setOpacity(self.contour_opacity)
         p.setPen(QPen(ink, 1))
         for i in range(24):
             t = i / 23
@@ -127,6 +129,7 @@ class Hero(QFrame):
                           .72 * w, (.38 + .26 * t) * h)
             curve.cubicTo(.84 * w, (1.04 - .8 * t) * h, .89 * w, (.3 - .8 * t) * h, w, (1 - t) * h)
             p.drawPath(curve)
+        p.setOpacity(1.0)
         p.setPen(QPen(QColor(146, 195, 255, 62), 1))
         p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 20, 20)
         p.end()

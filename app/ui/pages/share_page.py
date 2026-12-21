@@ -7,16 +7,47 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFileIconProvider,
-                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.core import file_open
 from app.core.qr import encode, to_qimage
-from app.services.lan_share import DEFAULT_PORT, LanShareServer, fmt_size, lan_addresses
+from app.services.lan_share import (
+    DEFAULT_PORT,
+    LanShareServer,
+    file_kind,
+    fmt_size,
+    lan_addresses,
+)
 from app.services.public_tunnel import available_providers
-from app.ui.components.widgets import (Card, IconLabel, PageHeader, button, confirm, error_text, hbox, label,
-                                       show_error)
+from app.ui.components.dashboard_widgets import Chip, Hero, hero_button
+from app.ui.components.share_widgets import DETAIL, KIND, TRAILING, ShareArt, ShareRows
+from app.ui.components.widgets import (
+    Card,
+    StatusDot,
+    button,
+    confirm,
+    error_text,
+    hbox,
+    label,
+    set_icon,
+    show_error,
+    tool_button,
+)
 from app.ui.pages.base import Page
 
 
@@ -29,9 +60,32 @@ class DropList(QListWidget):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("ShareList")
+        self.setAccessibleName("Shared files and folders")
+        self.setItemDelegate(ShareRows(self))
+        self.setMouseTracking(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DropOnly)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.hint = QFrame(self.viewport())
+        self.hint.setObjectName("ShareDrop")
+        self.hint.setAttribute(Qt.WA_TransparentForMouseEvents)
+        layout = QVBoxLayout(self.hint)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(5)
+        layout.addStretch()
+        self.art = ShareArt()
+        layout.addWidget(self.art, 0, Qt.AlignHCenter)
+        layout.addWidget(label("Drop files or folders here", "h2"), 0, Qt.AlignHCenter)
+        layout.addWidget(label("Folders can be browsed or saved as a ZIP.", "muted"), 0, Qt.AlignHCenter)
+        layout.addStretch()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.hint.setGeometry(self.viewport().rect())
+        self.art.setVisible(self.viewport().height() >= 178)
 
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
@@ -52,7 +106,7 @@ class DropList(QListWidget):
             e.acceptProposedAction()
 
 
-QR_SIZE = 220
+QR_SIZE = 196
 
 
 def default_receive_dir() -> Path:
@@ -76,7 +130,6 @@ class SharePage(Page):
         except (TypeError, ValueError):
             quota_gb = 20
         self.server.upload_quota = quota_gb * 1024 ** 3
-        self._icons = QFileIconProvider()
         from app.services.public_tunnel import PublicTunnel
         self.tunnel = PublicTunnel(self)
         self.tunnel.state_changed.connect(self._tunnel_changed)
@@ -96,117 +149,182 @@ class SharePage(Page):
 
     # -- build --------------------------------------------------------------------------------------------
     def _build(self) -> None:
-        self.btn_toggle = button("Start sharing", "globe", "primary", on_click=self.toggle)
-        self.root.addWidget(PageHeader("LAN Share", "Share files with phones and other devices on the same "
-                                       "Wi-Fi or network: they scan the QR code — no app needed.",
-                                       [self.btn_toggle]))
-        body = QHBoxLayout()
-        body.setSpacing(18)
+        self.root.setContentsMargins(22, 18, 22, 16)
+        self.root.setSpacing(14)
+        title = label("LAN Share")
+        title.setObjectName("PageTitle")
+        self.status_dot = StatusDot("disconnected", 9)
+        self.status = label("", "muted")
+        self.btn_toggle = button("Start sharing", "wifi", "primary", on_click=self.toggle)
+        self.root.addLayout(hbox(Chip("share", "accent", 44, 23), title, self.status_dot, self.status, None,
+                                 self.btn_toggle, spacing=10))
 
-        # shared files
-        files = Card(margins=14, spacing=10)
-        head = hbox(IconLabel("file", "accent", 16), label("Shared files", "h2"), None, spacing=8)
-        self.count = label("", "subtle")
-        head.addWidget(self.count)
-        files.lay.addLayout(head)
+        body = QHBoxLayout()
+        body.setSpacing(14)
+        self.root.addLayout(body, 1)
+        left = QVBoxLayout()
+        left.setSpacing(14)
+        left.addWidget(self._files_card(), 2)
+        left.addWidget(self._activity_card(), 1)
+        body.addLayout(left, 3)
+
+        holder = QWidget()
+        holder.setObjectName("ScrollContent")
+        side = QVBoxLayout(holder)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(12)
+        side.addWidget(self._link_card())
+        side.addWidget(self._receive_card())
+        side.addWidget(self._internet_card())
+        side.addStretch(1)
+        self.side_scroll = QScrollArea()
+        self.side_scroll.setWidgetResizable(True)
+        self.side_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.side_scroll.setWidget(holder)
+        self.side_scroll.setMinimumWidth(348)
+        self.side_scroll.setMaximumWidth(424)
+        body.addWidget(self.side_scroll, 2)
+
+    def _files_card(self):
+        card = Card(margins=16, spacing=12)
+        self.btn_files = button("Add files", "plus", on_click=self.add_files, icon_role="accent")
+        self.btn_folder = button("Add folder", "folder-plus", on_click=self.add_folder, icon_role="accent")
+        card.lay.addLayout(hbox(Chip("folder", "accent", 32, 17), label("Shared items", "h2"), None,
+                                 self.btn_files, self.btn_folder))
         self.list = DropList()
-        self.list.setObjectName("ShareList")
         self.list.files_dropped.connect(self.share_paths)
         self.list.itemDoubleClicked.connect(lambda it: file_open.open_with_default_app(it.data(Qt.UserRole + 1)))
-        files.lay.addWidget(self.list, 1)
-        self.drop_hint = label("Drag files or folders here. On the phone, folders open like a file browser "
-                               "and can be downloaded as one ZIP; videos play right in the browser.",
-                               "subtle", wrap=True)
-        files.lay.addWidget(self.drop_hint)
-        files.lay.addLayout(hbox(button("Add files…", "plus", on_click=self.add_files),
-                                 button("Add folder…", "folder-plus", on_click=self.add_folder),
-                                 button("Remove", "trash", on_click=self.remove_selected), None,
-                                 button("Clear", on_click=self.clear_files)))
-        body.addWidget(files, 3)
+        self.list.itemSelectionChanged.connect(self._selection_changed)
+        card.lay.addWidget(self.list, 1)
+        self.count = label("", "muted")
+        self.remove = button("Remove", "trash", "ghost", "Remove selected items from this share", self.remove_selected)
+        self.clear = button("Clear all", "eraser", "ghost", "Remove all items from this share", self.clear_files)
+        card.lay.addLayout(hbox(self.count, None, self.remove, self.clear, spacing=5))
+        return card
 
-        # link + QR + receive
-        side = QVBoxLayout()
-        side.setSpacing(14)
-        link = Card(margins=16, spacing=10)
-        link.lay.addWidget(label("Open on another device", "h2"))
+    def _activity_card(self):
+        card = Card(margins=16, spacing=8)
+        card.lay.addLayout(hbox(Chip("activity", "cyan", 32, 17), label("Recent activity", "h2"), None))
+        self.activity = QListWidget()
+        self.activity.setObjectName("ShareActivity")
+        self.activity.setAccessibleName("Sharing activity")
+        self.activity.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.activity.setItemDelegate(ShareRows(self.activity, compact=True))
+        self.activity.setMouseTracking(True)
+        self.activity.itemDoubleClicked.connect(self._activity_open)
+        self.activity.hide()
+        card.lay.addWidget(self.activity, 1)
+        self.no_activity = label("Activity will appear here when you start sharing.", "muted", wrap=True)
+        self.no_activity.setAlignment(Qt.AlignCenter)
+        card.lay.addWidget(self.no_activity, 1)
+        return card
+
+    def _link_card(self):
+        panel = Hero()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+        self.link_title = label("")
+        self.link_title.setObjectName("ShareLinkTitle")
+        layout.addWidget(self.link_title, 0, Qt.AlignHCenter)
+        self.phone = ShareArt(phone=True)
+        layout.addWidget(self.phone, 0, Qt.AlignHCenter)
         self.qr = QLabel()
+        self.qr.setObjectName("ShareQR")
         self.qr.setAlignment(Qt.AlignCenter)
         self.qr.setFixedSize(QR_SIZE, QR_SIZE)
-        self.qr.setStyleSheet("background: #ffffff; border-radius: 10px; color: #6b7280;")
-        link.lay.addWidget(self.qr, 0, Qt.AlignHCenter)
+        layout.addWidget(self.qr, 0, Qt.AlignHCenter)
+        self.state = label("", wrap=True)
+        self.state.setAlignment(Qt.AlignCenter)
+        self.state.setObjectName("HeroText")
+        layout.addWidget(self.state)
         self.address = QComboBox()
-        self.address.currentIndexChanged.connect(lambda _i: self._refresh_link())
-        link.lay.addWidget(self.address)
-        self.url = label("", "mono", wrap=True, selectable=True)
+        self.address.setAccessibleName("Link address")
+        self.address.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.address.currentIndexChanged.connect(self._refresh_link)
+        layout.addWidget(self.address)
+        self.link_row = QWidget()
+        self.link_row.setObjectName("ShareLinks")
+        links = QVBoxLayout(self.link_row)
+        links.setContentsMargins(0, 0, 0, 0)
+        links.setSpacing(9)
+        self.url = QLineEdit()
+        self.url.setObjectName("ShareURL")
+        self.url.setAccessibleName("Sharing link")
+        self.url.setReadOnly(True)
         self.url.setAlignment(Qt.AlignCenter)
-        link.lay.addWidget(self.url)
-        self.btn_copy = button("Copy link", "copy", on_click=self.copy_link)
-        self.btn_open = button("Open", "globe", on_click=lambda: QDesktopServices.openUrl(QUrl(self.current_url())))
-        self.btn_new = button("New link", "refresh", tooltip="Make a new secret link; devices that had the old "
-                                                            "one lose access", on_click=self.new_link)
-        link.lay.addLayout(hbox(self.btn_copy, self.btn_open, self.btn_new))
-        self.state = label("", "subtle", wrap=True)
-        link.lay.addWidget(self.state)
-        side.addWidget(link)
+        links.addWidget(self.url)
+        self.btn_copy = hero_button("Copy link", "copy", True, self.copy_link)
+        self.btn_open = hero_button("Open", "globe", False, lambda: QDesktopServices.openUrl(QUrl(self.current_url())))
+        self.btn_new = hero_button("New link", "refresh", False, self.new_link)
+        self.btn_open.setToolTip("Open in browser")
+        self.btn_new.setToolTip("Create a new link and revoke the old links and QR codes")
+        links.addLayout(hbox(self.btn_copy, self.btn_open, self.btn_new, spacing=6))
+        layout.addWidget(self.link_row)
+        return panel
 
-        net = Card(margins=16, spacing=8)
-        net.lay.addLayout(hbox(IconLabel("globe", "accent", 16), label("Share over the internet", "h2"), None,
-                               spacing=8))
-        self.net_info = label("", "subtle", wrap=True)
-        net.lay.addWidget(self.net_info)
+    def _receive_card(self):
+        card = Card(margins=16, spacing=10)
+        self.allow = QCheckBox("Allow devices on this network to send files")
+        self.allow.setChecked(self.server.allow_uploads)
+        self.allow.toggled.connect(self._set_allow)
+        card.lay.addLayout(hbox(Chip("download", "success", 32, 17), label("Receive files", "h2"), None))
+        card.lay.addWidget(self.allow)
+        self.recv_dir = label(str(self.receive_dir()), "muted", wrap=True, selectable=True)
+        self.recv_dir.setTextFormat(Qt.PlainText)
+        self.recv_dir.setToolTip(self.recv_dir.text())
+        self.recv_dir.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        card.lay.addWidget(self.recv_dir)
+        card.lay.addLayout(hbox(button("Open folder", "folder", on_click=self.open_receive_dir),
+                                button("Change", "edit", on_click=self.change_receive_dir), None))
+        return card
+
+    def _internet_card(self):
+        card = Card(margins=16, spacing=10)
+        self.net_toggle = button("Internet sharing", "globe", "ghost", on_click=self._toggle_options,
+                                 icon_role="purple")
+        self.net_toggle.setObjectName("ShareOptions")
+        self.net_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.net_status = label("Off", "muted")
+        self.net_arrow = tool_button("chevron-down", "Show internet sharing options", self._toggle_options)
+        card.lay.addLayout(hbox(self.net_toggle, self.net_status, self.net_arrow))
+        self.options = QWidget()
+        net = QVBoxLayout(self.options)
+        net.setContentsMargins(0, 0, 0, 0)
+        net.setSpacing(9)
+        self.net_info = label("", "muted", wrap=True)
+        self.net_info.setTextFormat(Qt.PlainText)
+        self.net_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        net.addWidget(self.net_info)
         self.provider = QComboBox()
+        self.provider.setAccessibleName("Internet sharing provider")
+        self.provider.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for p in available_providers():
             self.provider.addItem(p.name, p.key)
         self.duration = QComboBox()
+        self.duration.setAccessibleName("Internet sharing duration")
         for text, minutes in (("Stop after 30 minutes", 30), ("Stop after 1 hour", 60), ("Stop after 4 hours", 240),
                               ("Keep on until I stop it", 0)):
             self.duration.addItem(text, minutes)
         self.duration.setCurrentIndex(1)
-        self.public_uploads = QCheckBox("Also let internet visitors send files to this PC")
+        self.public_uploads = QCheckBox("Allow uploads from internet visitors")
         self.public_uploads.toggled.connect(lambda on: setattr(self.server, "allow_public_uploads", on))
         self.btn_net = button("Share over the internet", "globe", on_click=self.toggle_public)
-        net.lay.addWidget(self.provider)
-        net.lay.addWidget(self.duration)
-        net.lay.addWidget(self.public_uploads)
-        net.lay.addWidget(self.btn_net)
-        self.btn_guide = button("Setup guide (ngrok / Cloudflare)", "info",
-                                on_click=lambda: self.shell.pages["settings"].show_internet_sharing())
-        net.lay.addWidget(self.btn_guide)
-        side.addWidget(net)
+        self.btn_guide = button("Setup guide", "info", on_click=lambda: self.shell.pages["settings"].show_internet_sharing())
+        for w in (self.provider, self.duration, self.public_uploads, self.btn_net, self.btn_guide):
+            net.addWidget(w)
+        self.options.hide()
+        card.lay.addWidget(self.options)
+        return card
 
-        recv = Card(margins=16, spacing=8)
-        recv.lay.addWidget(label("Receive files", "h2"))
-        self.allow = QCheckBox("Let devices send files to this PC")
-        self.allow.setChecked(self.server.allow_uploads)
-        self.allow.toggled.connect(self._set_allow)
-        recv.lay.addWidget(self.allow)
-        self.recv_dir = label(str(self.receive_dir()), "subtle", wrap=True, selectable=True)
-        recv.lay.addWidget(self.recv_dir)
-        recv.lay.addLayout(hbox(button("Open folder", "folder", on_click=self.open_receive_dir),
-                                button("Change…", on_click=self.change_receive_dir), None))
-        side.addWidget(recv)
-
-        act = Card(margins=16, spacing=8)
-        act.lay.addWidget(label("Activity", "h2"))
-        self.activity = QListWidget()
-        self.activity.setObjectName("ShareActivity")
-        self.activity.itemDoubleClicked.connect(self._activity_open)
-        self.activity.setMinimumHeight(110)
-        act.lay.addWidget(self.activity, 1)
-        side.addWidget(act, 1)
-
-        holder = QWidget()
-        holder.setObjectName("ScrollContent")
-        holder.setLayout(side)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setWidget(holder)
-        scroll.setMinimumWidth(360)
-        scroll.setMaximumWidth(440)
-        body.addWidget(scroll, 2)
-        self.root.addLayout(body, 1)
+    def _toggle_options(self):
+        expand = self.options.isHidden()
+        self.options.setVisible(expand)
+        self.net_arrow.setToolTip(("Hide" if expand else "Show") + " internet sharing options")
+        set_icon(self.net_arrow, "chevrons-up" if expand else "chevron-down")
+        if expand:
+            QTimer.singleShot(0, self, lambda: self.side_scroll.ensureWidgetVisible(self.btn_guide))
 
     # -- files --------------------------------------------------------------------------------------------
     def receive_dir(self) -> Path:
@@ -229,7 +347,8 @@ class SharePage(Page):
         if files or folders:
             parts = ([f"{folders} folder{'s' if folders != 1 else ''}"] if folders else []) + \
                     ([f"{files} file{'s' if files != 1 else ''}"] if files else [])
-            self.toast(f"Sharing {' and '.join(parts)}" + ("" if self.server.running else " — click Start sharing"),
+            verb = "Sharing" if self.server.running else "Added"
+            self.toast(f"{verb} {' and '.join(parts)}" + ("" if self.server.running else " — click Start sharing"),
                        "success")
 
     def add_folder(self) -> None:
@@ -258,17 +377,33 @@ class SharePage(Page):
         self.ctx.settings.set("share_files", [f.path for f in self.server.files()])
 
     def _refresh_files(self) -> None:
-        from PySide6.QtCore import QFileInfo
         self.list.clear()
         files = self.server.files()
+        folders = sum(f.is_dir for f in files)
+        n = len(files) - folders
+        counts = ((folders, "folder"), (n, "file"))
+        self._item_summary = "  ·  ".join(f"{num} {kind}{'s' if num != 1 else ''}" for num, kind in counts if num)
         for f in files:
-            detail = "folder" if f.is_dir else fmt_size(f.size)
-            it = QListWidgetItem(self._icons.icon(QFileInfo(f.path)), f"{f.name}    ·    {detail}")
+            detail = "Folder" if f.is_dir else fmt_size(f.size)
+            it = QListWidgetItem(f.name)
             it.setData(Qt.UserRole, f.id)
             it.setData(Qt.UserRole + 1, f.path)
+            it.setData(KIND, "folder" if f.is_dir else file_kind(f.name))
+            it.setData(DETAIL, str(Path(f.path).parent))
+            it.setData(TRAILING, detail)
+            it.setData(Qt.AccessibleTextRole, f"{f.name}, {detail}")
             it.setToolTip(f.path)
             self.list.addItem(it)
-        self.count.setText(f"{len(files)} file{'s' if len(files) != 1 else ''}")
+        self.list.hint.setVisible(not files)
+        self.clear.setVisible(bool(files))
+        self.remove.setVisible(bool(files))
+        self._selection_changed()
+
+    def _selection_changed(self):
+        selected = len(self.list.selectedItems())
+        self.remove.setEnabled(bool(selected))
+        self.count.setText(f"{selected} selected" if selected else self._item_summary)
+        self.count.setVisible(bool(self.list.count()))
 
     def on_show(self) -> None:
         self.reload_providers()
@@ -328,18 +463,18 @@ class SharePage(Page):
             minutes = self.duration.currentData() or 0
             if minutes:
                 self._net_timer.start(minutes * 60 * 1000)
-            self._log(f"Internet link ready ({self.tunnel.provider.name})")
+            self._log(f"Internet link ready ({self.tunnel.provider.name})", kind="internet")
             self.toast("Internet link ready — share the link or QR code", "success")
             self._select_public = True
         elif state == FAILED:
             self.server.stop_public()
             self._net_timer.stop()
-            self._log("Internet sharing failed")
+            self._log("Internet sharing failed", kind="internet")
             show_error(self, "Internet sharing failed", text)
         elif state == STOPPED:
             self.server.stop_public()
             self._net_timer.stop()
-            self._log("Internet sharing stopped")
+            self._log("Internet sharing stopped", kind="internet")
             self.ctx.log_activity("share", "Internet sharing stopped")
         self._refresh_public()
         self._rebuild_addresses()
@@ -354,27 +489,26 @@ class SharePage(Page):
         from app.services.public_tunnel import STARTING
         has = self.provider.count() > 0
         active = self.tunnel.active
+        starting = self.tunnel.state == STARTING
         for w in (self.provider, self.duration, self.public_uploads):
             w.setVisible(has)
             w.setEnabled(not active)
-        self.btn_net.setVisible(has)
-        self.btn_net.setText("Connecting…" if self.tunnel.state == STARTING else
+        self.btn_net.setVisible(has or active)
+        self.net_status.setText("Connecting…" if starting else "Live" if active else "Off")
+        self.btn_net.setText("Cancel connection" if starting else
                              "Stop internet sharing" if active else "Share over the internet")
         self.btn_net.setProperty("variant", "danger" if active else None)
+        set_icon(self.btn_net, "stop" if active else "globe", "danger" if active else "muted")
         self.btn_net.style().unpolish(self.btn_net)
         self.btn_net.style().polish(self.btn_net)
-        if not has:
-            self.net_info.setText("To share with people outside your Wi-Fi, install one of these (free), then "
-                                  "come back to this page:\n• Cloudflare (no account): winget install "
-                                  "Cloudflare.cloudflared\n• ngrok: winget install ngrok.ngrok, then ngrok config "
-                                  "add-authtoken <token>")
-        elif self.tunnel.state == STARTING:
+        if starting:
             self.net_info.setText(getattr(self, "_tunnel_msg", "") or "Connecting…")
         elif self.tunnel.url:
-            self.net_info.setText(f"Live on the internet: {self.tunnel.url}  ·  pick “Internet” under the QR code.")
+            self.net_info.setText("Anyone with the internet link can open these items. Stop sharing when finished.")
+        elif not has:
+            self.net_info.setText("Use the setup guide to connect an internet sharing provider, then return here.")
         else:
-            self.net_info.setText("Get an https link that works from anywhere (mobile data, another city…). "
-                                  "Off until you start it.")
+            self.net_info.setText("Create a public link for people outside your network.")
 
     def _rebuild_addresses(self) -> None:
         current = self.address.currentData()
@@ -388,7 +522,7 @@ class SharePage(Page):
             want = "public" if getattr(self, "_select_public", False) else current
             self._select_public = False
             i = self.address.findData(want)
-            self.address.setCurrentIndex(i if i >= 0 else 0)
+            self.address.setCurrentIndex(max(i, 0))
         self.address.blockSignals(False)
 
     # -- sharing ------------------------------------------------------------------------------------------
@@ -425,31 +559,49 @@ class SharePage(Page):
         running = self.server.running
         if (running and self.address.count() == 0) or (not running and self.address.count()):
             self._rebuild_addresses()
+        public = bool(self.tunnel.url) and running
+        self.status_dot.set_state("connecting" if public else "connected" if running else "disconnected")
+        self.status.setText("LAN and internet sharing active" if public else
+                            "Sharing on this network" if running else "Sharing off")
+        self.status_dot.setToolTip(self.status.text())
         self.address.setVisible(running and self.address.count() > 1)
+        self.address.setToolTip(self.address.currentText())
+        self.qr.setVisible(running)
+        self.phone.setVisible(not running)
+        self.link_row.setVisible(running)
         for b in (self.btn_copy, self.btn_open, self.btn_new):
             b.setEnabled(running)
         self.btn_toggle.setText("Stop sharing" if running else "Start sharing")
         self.btn_toggle.setProperty("variant", "danger" if running else "primary")
+        set_icon(self.btn_toggle, "stop" if running else "wifi", "danger" if running else "accent_text")
         self.btn_toggle.style().unpolish(self.btn_toggle)
         self.btn_toggle.style().polish(self.btn_toggle)
         if running:
             url = self.current_url()
-            img = to_qimage(encode(url), scale=7, border=3)
-            self.qr.setPixmap(QPixmap.fromImage(img).scaled(QR_SIZE - 8, QR_SIZE - 8, Qt.KeepAspectRatio,
-                                                            Qt.FastTransformation))
+            self.link_title.setText("Scan to open")
+            modules = encode(url)
+            # Integer module sizes preserve the quiet zone and crisp edges for phone cameras.
+            scale = max(1, int((QR_SIZE - 12) * self.devicePixelRatioF()) // (len(modules) + 8))
+            pixmap = QPixmap.fromImage(to_qimage(modules, scale=scale, border=4))
+            pixmap.setDevicePixelRatio(self.devicePixelRatioF())
+            self.qr.setPixmap(pixmap)
+            if url != self.url.text():
+                self.side_scroll.verticalScrollBar().setValue(0)
             self.url.setText(url)
+            self.url.setCursorPosition(0)
+            self.url.setToolTip(url)
             if self.address.currentData() == "public":
-                self.state.setText("Internet link: works from anywhere. Anyone who gets it can open the shared "
-                                   "files — stop internet sharing when you are done.")
+                self.state.setText("Anyone with this public link can open your shared items from the internet.")
+            elif self.address.currentData() == "localhost":
+                self.state.setText("This link works only on this PC. Connect to a network and restart sharing.")
             else:
-                self.state.setText("Phones must be on the same Wi-Fi. If they can't connect, allow Termora in "
-                                   "Windows Firewall for private networks. Anyone with this link on your network "
-                                   "can open the shared files.")
+                self.state.setText("Anyone on your network with this link can open the shared items.")
         else:
+            self.link_title.setText("Connect a device")
             self.qr.clear()
-            self.qr.setText("Click “Start sharing”\nto get a QR code")
-            self.url.setText("")
-            self.state.setText("Not sharing. Nothing on this PC is reachable from the network.")
+            self.url.clear()
+            self.url.setToolTip("")
+            self.state.setText("Start sharing to get a QR code.\nScan it on a phone using the same Wi-Fi.")
 
     def copy_link(self) -> None:
         QGuiApplication.clipboard().setText(self.current_url())
@@ -471,10 +623,18 @@ class SharePage(Page):
             self.ctx.settings.set("share_receive_dir", d)
             self.server.receive_dir = Path(d)
             self.recv_dir.setText(d)
+            self.recv_dir.setToolTip(d)
 
     # -- events -------------------------------------------------------------------------------------------
-    def _log(self, text: str, path: str = "") -> None:
-        it = QListWidgetItem(f"{time.strftime('%H:%M')}  {text}")
+    def _log(self, text: str, path: str = "", kind: str = "session") -> None:
+        self.no_activity.hide()
+        self.activity.show()
+        stamp = time.strftime("%H:%M")
+        it = QListWidgetItem(text)
+        it.setData(TRAILING, stamp)
+        it.setData(KIND, kind)
+        it.setData(Qt.AccessibleTextRole, f"{stamp} {text}")
+        it.setToolTip(text)
         if path:
             it.setData(Qt.UserRole, path)
             it.setToolTip(f"{path}\nDouble-click to show in File Explorer")
@@ -485,11 +645,16 @@ class SharePage(Page):
     def _on_event(self, kind: str, info: dict) -> None:
         who = info.get("client", "?")
         if kind == "upload":
-            self._log(f"Received {info['name']} ({fmt_size(info['size'])}) from {who}", info["path"])
+            self._log(f"Received {info['name']} ({fmt_size(info['size'])}) from {who}", info["path"], kind)
             self.ctx.log_activity("share", f"Received {info['name']} ({fmt_size(info['size'])}) from {who}")
             self.toast(f"Received {info['name']} from {who}", "success")
         elif kind == "download":
-            self._log(f"{who} opened {info['name']}")
+            self._log(f"{who} opened {info['name']}", kind=kind)
+
+    def on_theme_changed(self):
+        self.list.viewport().update()
+        self.activity.viewport().update()
+        self.list.art.update()
 
     def _activity_open(self, it: QListWidgetItem) -> None:
         path = it.data(Qt.UserRole)

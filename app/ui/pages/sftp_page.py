@@ -67,9 +67,10 @@ from app.services.sftp_service import (
 from app.ui.components import icons
 from app.ui.components.dashboard_widgets import Chip
 from app.ui.components.explorer import BreadcrumbBar, CommandBar, FolderTabs
-from app.ui.components.sftp_widgets import ConnectionArt, FileColumns, ShortLabel
+from app.ui.components.sftp_widgets import ConnectionArt, FileColumns
 from app.ui.components.widgets import (
     Card,
+    ShortLabel,
     Spinner,
     StatusDot,
     button,

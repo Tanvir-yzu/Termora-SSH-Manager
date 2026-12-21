@@ -328,6 +328,30 @@ QPushButton:checked {{ background: {p.accent_soft}; border-color: {p.accent}; }}
 #EngineTitle {{ font-size: 10.5pt; font-weight: 700; }}
 #SetupPill[state="bad"] {{ background: {_soft(p.danger, 0.16)}; color: {p.danger}; }}
 #PaneHeader {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 10px; }}
+/* ---------- Server monitoring ---------- */
+#MonitorStatus {{ color: #deecff; font-size: 9pt; font-weight: 600; }}
+#MonitorName {{ color: #ffffff; font-size: 15pt; font-weight: 700; }}
+#MonitorCaption {{ color: #cbe1ff; font-size: 9pt; }}
+#MonitorValue {{ color: #ffffff; font-size: 13pt; font-weight: 700; }}
+#MonitorDivider {{ background: rgba(201, 224, 255, 0.23); }}
+#UsageValue {{ color: {p.text}; font-size: 18pt; font-weight: 700; }}
+#MonitorRanges {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 11px; }}
+#MonitorRanges QPushButton {{ border: none; padding: 5px 12px; border-radius: 8px; background: transparent;
+    color: {p.muted}; font-size: 9.5pt; font-weight: 600; }}
+#MonitorRanges QPushButton:hover {{ background: {p.hover}; }}
+#MonitorRanges QPushButton:checked {{ background: {p.accent_soft}; color: {p.accent}; }}
+#MonitorMounts {{ background: transparent; border: none; padding: 0; }}
+#MonitorMounts QHeaderView::section {{ padding: 7px 4px; color: {p.muted}; }}
+#MonitorMounts::item {{ padding: 4px 3px; }}
+/* ---------- LAN Share ---------- */
+#ShareList, #ShareActivity {{ background: transparent; border: none; padding: 0; outline: none; }}
+#ShareDrop {{ background: {_soft(p.accent, 0.045)}; border: 1px dashed {p.border_strong}; border-radius: 14px; }}
+#ShareLinkTitle {{ color: #ffffff; font-size: 14pt; font-weight: 700; }}
+#ShareQR {{ background: #ffffff; border-radius: 14px; }}
+#ShareURL {{ background: rgba(5, 16, 44, 0.62); border: 1px solid rgba(197, 217, 255, 0.22);
+    color: #e2efff; font-size: 9.5pt; border-radius: 10px; }}
+#ShareLinks QPushButton {{ padding: 7px 6px; font-size: 9.5pt; }}
+QPushButton#ShareOptions {{ font-size: 11pt; font-weight: 600; padding: 6px 4px; text-align: left; }}
 /* ---------- SFTP file manager ---------- */
 #ExplorerPane {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 16px; }}
 #ExplorerPane #PaneTitle {{ font-size: 11pt; }}

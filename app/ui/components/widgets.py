@@ -168,6 +168,29 @@ def hbox(*widgets: QWidget | int | None, spacing: int = 8, margins: int = 0) -> 
     return lay
 
 
+class ShortLabel(QLabel):
+    """Keep long paths, transfer names and errors available on hover."""
+
+    def __init__(self, text="", role="muted"):
+        super().__init__()
+        self.setProperty("role", role)
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full_text = text
+        self.setToolTip(text)
+        self._fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        super().setText(self.fontMetrics().elidedText(self._full_text, Qt.ElideMiddle, self.contentsRect().width()))
+
+
 class PageHeader(QWidget):
     def __init__(self, title: str, subtitle: str = "", actions: Iterable[QWidget] = ()):
         super().__init__()

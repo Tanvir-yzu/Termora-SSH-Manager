@@ -1,43 +1,49 @@
-"""Server Monitoring: live metrics, history charts, per-server intervals."""
+"""Server monitoring with per-server schedules, manual readings and history."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-import pyqtgraph as pg
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QListWidget,
-                               QListWidgetItem, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget, QAbstractItemView, QScrollArea)
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QProgressBar,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.models.models import MonitoringSnapshot, Server
-from app.ui.components.widgets import (Card, EmptyState, IconLabel, MetricBar, PageHeader, StatusDot, button,
-                                       fmt_bytes, fmt_duration, label, set_icon)
+from app.ui.components.dashboard_widgets import Chip, Hero
+from app.ui.components.monitor_widgets import HistoryChart, ResourceCard, SummaryValue
+from app.ui.components.widgets import (
+    Card,
+    EmptyState,
+    ShortLabel,
+    StatusDot,
+    button,
+    fmt_bytes,
+    fmt_duration,
+    fmt_pct,
+    hbox,
+    label,
+    level_for,
+    repolish,
+    set_icon,
+)
 from app.ui.pages.base import Page, dot_icon
-from app.ui.themes import theme
 from app.workers.managers import INTERVALS
 
-RANGES = (("Last 15 minutes", 15), ("Last hour", 60), ("Last 6 hours", 360), ("Last 24 hours", 1440),
-          ("Last 7 days", 10080))
-
-
-class ValueTile(Card):
-    def __init__(self, icon_name: str, title: str):
-        super().__init__(margins=14, spacing=4)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addWidget(IconLabel(icon_name, "muted", 15))
-        row.addWidget(label(title, "muted"))
-        row.addStretch(1)
-        self.lay.addLayout(row)
-        self.value = label("—")
-        self.value.setStyleSheet("font-size: 15pt; font-weight: 700;")
-        self.lay.addWidget(self.value)
-        self.sub = label("", "subtle")
-        self.lay.addWidget(self.sub)
-
-    def set(self, value: str, sub: str = "") -> None:
-        self.value.setText(value)
-        self.sub.setText(sub)
+RANGES = (("15m", 15), ("1h", 60), ("6h", 360), ("24h", 1440), ("7d", 10080))
 
 
 class MonitoringPage(Page):
@@ -54,215 +60,242 @@ class MonitoringPage(Page):
         self.ctx.bus.open_monitor.connect(self.open_server)
         self._fill_list()
 
-    # ----------------------------------------------------------------- build
-    def _build(self) -> None:
-        self.root.addWidget(PageHeader("Monitoring", "Read-only metrics collected over SSH (/proc, df) on a schedule."))
-        split = QSplitter(Qt.Horizontal)
-        split.setChildrenCollapsible(False)
-        left = Card(margins=10, spacing=6)
-        left.lay.addWidget(label("SERVERS", "subtle"))
-        self.list = QListWidget()
-        self.list.setStyleSheet("QListWidget { border: none; background: transparent; }")
-        self.list.currentItemChanged.connect(lambda cur, _prev: self._select(cur.data(Qt.UserRole) if cur else None))
-        left.lay.addWidget(self.list, 1)
-        left.setMinimumWidth(210)
-        left.setMaximumWidth(280)
-        split.addWidget(left)
+    def _build(self):
+        self.root.setContentsMargins(22, 18, 22, 16)
+        self.root.setSpacing(14)
+        title = label("Monitoring")
+        title.setObjectName("PageTitle")
+        head = hbox(Chip("activity", "accent", 44, 23), title, spacing=10)
+        self.active_count = label("", "badge")
+        head.addWidget(self.active_count, 0, Qt.AlignVCenter)
+        head.addStretch(1)
+        self.servers = QComboBox()
+        self.servers.setAccessibleName("Monitored server")
+        self.servers.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.servers.setMinimumWidth(162)
+        self.servers.setMaximumWidth(344)
+        self.servers.currentIndexChanged.connect(self._select)
+        head.addWidget(self.servers, 3)
+        self.interval = QComboBox()
+        self.interval.setAccessibleName("Collection interval")
+        for seconds in INTERVALS:
+            self.interval.addItem(f"Every {seconds} s", seconds)
+        self.interval.currentIndexChanged.connect(self._interval_changed)
+        self.btn_refresh = button("", "refresh", tooltip="Collect now", on_click=self._collect_now)
+        self.btn_refresh.setAccessibleName("Collect now")
+        self.btn_toggle = button("Start monitoring", "play", "primary", on_click=self._toggle)
+        for w in (self.interval, self.btn_refresh, self.btn_toggle):
+            head.addWidget(w)
+        self.root.addLayout(head)
 
         self.stack = QStackedWidget()
-        self.empty = EmptyState("activity", "Select a server", "Choose a server on the left to view or start monitoring.")
+        self.root.addWidget(self.stack, 1)
+        self.empty = EmptyState("server", "Add a server to monitor",
+                                "Save an SSH connection to track CPU, memory, disk and network use.",
+                                button("Add server", "plus", "primary",
+                                       on_click=lambda: self.shell.pages["servers"].add_server()))
         self.stack.addWidget(self.empty)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
         body.setObjectName("ScrollContent")
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(4, 0, 4, 0)
-        self.body.setSpacing(14)
-        scroll.setWidget(body)
-        self.stack.addWidget(scroll)
-        split.addWidget(self.stack)
-        split.setStretchFactor(1, 1)
-        self.root.addWidget(split, 1)
-        self._build_detail()
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(12)
+        self.scroll.setWidget(body)
+        self.stack.addWidget(self.scroll)
+        self._build_overview()
+        self._build_history()
 
-    def _build_detail(self) -> None:
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        self.h_dot = StatusDot("unknown", 10)
-        self.h_name = label("", "h2")
-        self.h_host = label("", "muted")
-        self.h_state = label("", "badge")
-        head.addWidget(self.h_dot)
-        head.addWidget(self.h_name)
-        head.addWidget(self.h_host)
-        head.addWidget(self.h_state)
-        head.addStretch(1)
-        self.interval = QComboBox()
-        for s in INTERVALS:
-            self.interval.addItem(f"Every {s} s", s)
-        self.interval.currentIndexChanged.connect(self._interval_changed)
-        self.range = QComboBox()
-        for text, minutes in RANGES:
-            self.range.addItem(text, minutes)
-        self.range.setCurrentIndex(1)
-        self.range.currentIndexChanged.connect(lambda _i: self._load_history())
-        self.btn_refresh = button("", "refresh", tooltip="Collect now", on_click=self._collect_now)
-        self.btn_toggle = button("Start monitoring", "play", "primary", on_click=self._toggle)
-        head.addWidget(self.range)
-        head.addWidget(self.interval)
-        head.addWidget(self.btn_refresh)
-        head.addWidget(self.btn_toggle)
-        self.body.addLayout(head)
+    def _build_overview(self):
+        hero = Hero(contour_opacity=0.24)
+        row = QHBoxLayout(hero)
+        row.setContentsMargins(20, 16, 20, 16)
+        row.setSpacing(14)
+        identity = QVBoxLayout()
+        identity.setSpacing(3)
+        self.h_dot = StatusDot("unknown", 9)
+        self.h_state = label("")
+        self.h_state.setObjectName("MonitorStatus")
+        identity.addLayout(hbox(self.h_dot, self.h_state, None, spacing=6))
+        self.h_name = ShortLabel()
+        self.h_name.setObjectName("MonitorName")
+        self.h_host = ShortLabel()
+        self.h_host.setObjectName("MonitorCaption")
+        identity.addWidget(self.h_name)
+        identity.addWidget(self.h_host)
+        row.addLayout(identity, 16)
+        self.t_uptime = SummaryValue("Uptime")
+        self.t_latency = SummaryValue("Latency")
+        self.t_load = SummaryValue("Load average")
+        self.t_net = SummaryValue("Network")
+        for tile, width in ((self.t_uptime, 10), (self.t_latency, 9), (self.t_load, 12), (self.t_net, 11)):
+            divider = QFrame()
+            divider.setObjectName("MonitorDivider")
+            divider.setFixedSize(1, 56)
+            row.addWidget(divider)
+            row.addWidget(tile, width)
+        self.body.addWidget(hero)
+
         self.error = label("", wrap=True, selectable=True)
         self.error.setObjectName("BannerDanger")
+        self.error.setTextFormat(Qt.PlainText)
         self.error.setContentsMargins(12, 8, 12, 8)
         self.error.hide()
         self.body.addWidget(self.error)
 
-        bars = Card(margins=16, spacing=14)
-        g = QGridLayout()
-        g.setHorizontalSpacing(28)
-        g.setVerticalSpacing(14)
-        self.m_cpu = MetricBar("CPU", "cpu")
-        self.m_mem = MetricBar("Memory", "memory")
-        self.m_disk = MetricBar("Disk (/)", "disk")
-        self.m_swap = MetricBar("Swap", "database")
-        g.addWidget(self.m_cpu, 0, 0)
-        g.addWidget(self.m_mem, 0, 1)
-        g.addWidget(self.m_disk, 1, 0)
-        g.addWidget(self.m_swap, 1, 1)
-        bars.lay.addLayout(g)
-        self.body.addWidget(bars)
+        self.m_cpu = ResourceCard("CPU", "cpu", "accent")
+        self.m_mem = ResourceCard("Memory", "memory", "cyan")
+        self.m_disk = ResourceCard("Disk", "disk", "purple")
+        self.m_swap = ResourceCard("Swap", "database", "warning")
+        resources = QHBoxLayout()
+        resources.setSpacing(12)
+        for tile in (self.m_cpu, self.m_mem, self.m_disk, self.m_swap):
+            resources.addWidget(tile, 1)
+        self.body.addLayout(resources)
 
-        tiles = QGridLayout()
-        tiles.setSpacing(12)
-        self.t_load = ValueTile("activity", "Load average")
-        self.t_net = ValueTile("network", "Network")
-        self.t_uptime = ValueTile("clock", "Uptime")
-        self.t_latency = ValueTile("zap", "Latency")
-        for i, t in enumerate((self.t_load, self.t_net, self.t_uptime, self.t_latency)):
-            tiles.addWidget(t, 0, i)
-        self.body.addLayout(tiles)
+    def _build_history(self):
+        self.sample_count = label("", "muted")
+        self.ranges = QButtonGroup(self)
+        period = QFrame()
+        period.setObjectName("MonitorRanges")
+        options = QHBoxLayout(period)
+        options.setContentsMargins(3, 3, 3, 3)
+        options.setSpacing(2)
+        for text, minutes in RANGES:
+            b = button(text)
+            b.setCheckable(True)
+            b.setChecked(minutes == 60)
+            self.ranges.addButton(b, minutes)
+            options.addWidget(b)
+        self.ranges.idClicked.connect(self._load_history)
+        self.body.addLayout(hbox(label("History", "h2"), self.sample_count, None, period, spacing=10))
 
-        pg.setConfigOptions(antialias=True)
-        charts = QGridLayout()
-        charts.setSpacing(12)
-        self.cpu_plot, self.cpu_curves = self._chart("CPU & memory (%)", [("CPU", "accent"), ("Memory", "success")], percent=True)
-        self.net_plot, self.net_curves = self._chart("Network (KB/s)", [("Receive", "accent"), ("Transmit", "warning")])
-        self.disk_plot, self.disk_curves = self._chart("Disk & load", [("Disk %", "danger"), ("Load ×10", "muted")])
-        charts.addWidget(self.cpu_plot[0], 0, 0)
-        charts.addWidget(self.net_plot[0], 0, 1)
-        charts.addWidget(self.disk_plot[0], 1, 0, 1, 2)
-        self.body.addLayout(charts)
+        self.history_panel = QWidget()
+        grid = QGridLayout(self.history_panel)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(12)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        self.cpu_chart = HistoryChart("CPU & memory", [
+            ("CPU %", "cpu_percent", "accent", 1), ("Memory %", "mem_percent", "cyan", 1)], percent=True)
+        self.net_chart = HistoryChart("Network (KB/s)", [
+            ("In", "net_rx_rate", "success", 1 / 1024), ("Out", "net_tx_rate", "warning", 1 / 1024)],
+            placeholder="Network speed needs two readings.")
+        self.disk_chart = HistoryChart("Disk & load", [
+            ("Disk %", "disk_percent", "purple", 1), ("Load ×10", "load1", "warning", 10)])
+        grid.addWidget(self.cpu_chart, 0, 0)
+        grid.addWidget(self.net_chart, 0, 1)
+        grid.addWidget(self.disk_chart, 1, 0)
+        grid.addWidget(self._mount_card(), 1, 1)
+        self.body.addWidget(self.history_panel, 1)
+        self.no_data = Card()
+        self.hint = label("", "muted", wrap=True)
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.no_data.lay.addStretch()
+        self.no_data.lay.addWidget(Chip("chart", "accent", 46, 24), 0, Qt.AlignCenter)
+        self.no_data.lay.addWidget(label("No readings in this period", "h2"), 0, Qt.AlignCenter)
+        self.no_data.lay.addWidget(self.hint)
+        self.no_data.lay.addWidget(button("Collect now", "refresh", on_click=self._collect_now), 0, Qt.AlignCenter)
+        self.no_data.lay.addStretch()
+        self.no_data.setMinimumHeight(218)
+        self.body.addWidget(self.no_data, 1)
 
-        mounts = Card(margins=14, spacing=8)
-        mounts.lay.addWidget(label("Filesystems", "h2"))
+    def _mount_card(self):
+        card = Card(margins=14, spacing=8)
+        card.lay.addLayout(hbox(label("Filesystems", "h2"), None, label("Latest reading", "muted")))
         self.mounts = QTableWidget(0, 5)
-        self.mounts.setHorizontalHeaderLabels(["Mount", "Filesystem", "Size", "Used", "Use %"])
+        self.mounts.setObjectName("MonitorMounts")
+        self.mounts.setHorizontalHeaderLabels(["Mount", "Filesystem", "Size", "Used", "Usage"])
         self.mounts.verticalHeader().hide()
+        self.mounts.verticalHeader().setDefaultSectionSize(34)
         self.mounts.setShowGrid(False)
         self.mounts.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.mounts.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.mounts.setMinimumHeight(150)
-        mounts.lay.addWidget(self.mounts)
-        self.body.addWidget(mounts)
-        self.body.addStretch(1)
+        self.mounts.setSelectionBehavior(QAbstractItemView.SelectRows)
+        header = self.mounts.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.mounts.setMinimumHeight(136)
+        self.mounts.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        card.lay.addWidget(self.mounts, 1)
+        self.no_mounts = label("Collect a new reading to see mounted filesystems.", "muted", wrap=True)
+        self.no_mounts.setAlignment(Qt.AlignCenter)
+        card.lay.addWidget(self.no_mounts, 1)
+        return card
 
-    def _chart(self, title: str, series: list[tuple[str, str]], percent: bool = False):
-        card = Card(margins=12, spacing=6)
-        card.lay.addWidget(label(title, "h2"))
-        p = theme.current()
-        plot = pg.PlotWidget(axisItems={"bottom": pg.DateAxisItem()})
-        plot.setBackground(None)
-        plot.setMinimumHeight(190)
-        plot.showGrid(x=True, y=True, alpha=0.12)
-        plot.setMenuEnabled(False)
-        plot.setMouseEnabled(x=False, y=False)
-        plot.hideButtons()
-        if percent:
-            plot.setYRange(0, 100, padding=0.02)
-        legend = plot.addLegend(offset=(8, 4), labelTextColor=p.muted)
-        curves = []
-        for name, role in series:
-            color = getattr(p, role)
-            curves.append(plot.plot([], [], name=name, pen=pg.mkPen(color, width=2)))
-        self._style_plot(plot)
-        card.lay.addWidget(plot)
-        return (card, plot, legend), curves
-
-    def _style_plot(self, plot: pg.PlotWidget) -> None:
-        p = theme.current()
-        for ax in ("left", "bottom"):
-            a = plot.getAxis(ax)
-            a.setPen(pg.mkPen(p.border))
-            a.setTextPen(pg.mkPen(p.muted))
-
-    # ----------------------------------------------------------------- list
-    def _fill_list(self) -> None:
-        cur = self.current.id if self.current else None
-        self.list.blockSignals(True)
-        self.list.clear()
+    def _fill_list(self):
+        selected = self.current.id if self.current else None
         mm = self.shell.monitors
-        for s in self.ctx.servers.list():
-            it = QListWidgetItem(s.name)
-            it.setData(Qt.UserRole, s.id)
-            if mm.is_monitored(s.id):
-                state = "offline" if s.id in mm.errors else "online"
-                it.setText(f"{s.name}   ·  {mm.intervals[s.id]}s")
-            else:
-                state = "unknown"
-            it.setIcon(dot_icon(state))
-            it.setToolTip(s.target)
-            self.list.addItem(it)
-            if s.id == cur:
-                self.list.setCurrentItem(it)
-        self.list.blockSignals(False)
-        if self.current:
-            self._update_header()
+        servers = self.ctx.servers.list()
+        with QSignalBlocker(self.servers):
+            self.servers.clear()
+            for i, server in enumerate(servers):
+                self.servers.addItem(server.name, server.id)
+                self.servers.setItemData(i, server.target, Qt.ToolTipRole)
+                self._update_choice(i)
+            self.servers.setCurrentIndex(max(0, self.servers.findData(selected)) if servers else -1)
+        count = sum(mm.is_monitored(s.id) for s in servers)
+        self.active_count.setText(f"{count} active")
+        for w in (self.servers, self.active_count, self.interval, self.btn_refresh, self.btn_toggle):
+            w.setVisible(bool(servers))
+        self._select()
 
-    def open_server(self, server_id: int) -> None:
+    def _update_choice(self, index):
+        mm = self.shell.monitors
+        sid = self.servers.itemData(index)
+        state = "offline" if sid in mm.errors else "online" if mm.is_monitored(sid) else "unknown"
+        self.servers.setItemIcon(index, dot_icon(state))
+
+    def open_server(self, server_id: int):
         self.ctx.bus.navigate.emit(self.key)
-        for i in range(self.list.count()):
-            if self.list.item(i).data(Qt.UserRole) == server_id:
-                self.list.setCurrentRow(i)
-                return
+        index = self.servers.findData(server_id)
+        if index >= 0:
+            self.servers.setCurrentIndex(index)
 
-    def _select(self, server_id: int | None) -> None:
-        self.current = self.ctx.servers.get(server_id) if server_id else None
+    def _select(self):
+        sid = self.servers.currentData()
+        changed = not self.current or self.current.id != sid
+        self.current = self.ctx.servers.get(sid) if sid is not None else None
         if not self.current:
             self.stack.setCurrentWidget(self.empty)
             return
-        self.stack.setCurrentIndex(1)
-        self._update_header()
-        last = self.shell.monitors.last.get(self.current.id) or self.ctx.monitoring_repo.latest(self.current.id)
-        self._show_snapshot(last)
-        self._load_history()
-
-    def _update_header(self) -> None:
-        s = self.current
+        self.stack.setCurrentWidget(self.scroll)
+        if changed:
+            self.scroll.verticalScrollBar().setValue(0)
         mm = self.shell.monitors
-        on = mm.is_monitored(s.id)
-        self.h_name.setText(s.name)
-        self.h_host.setText(s.target)
-        err = mm.errors.get(s.id)
+        if changed or mm.is_monitored(sid):
+            iv = mm.intervals.get(sid, int(self.ctx.settings.get("monitor_interval")))
+            with QSignalBlocker(self.interval):
+                self.interval.setCurrentIndex(max(0, self.interval.findData(iv)))
+        self._update_header()
+        if self.isVisible():
+            last = mm.last.get(sid) or self.ctx.monitoring_repo.latest(sid)
+            self._show_snapshot(last)
+            self._load_history()
+
+    def _update_header(self):
+        server = self.current
+        mm = self.shell.monitors
+        on = mm.is_monitored(server.id)
+        err = mm.errors.get(server.id)
+        self.servers.setToolTip(server.target)
+        self.h_name.setText(server.name)
+        self.h_host.setText(server.target)
         self.h_dot.set_state("offline" if err else "online" if on else "unknown")
-        self.h_state.setText("Monitoring" if on else "Paused")
-        self.h_state.setProperty("role", "badge-success" if on and not err else "badge-danger" if err else "badge")
-        self.h_state.style().polish(self.h_state)
+        self.h_state.setText("Collection failed" if err and on else "Monitoring" if on else "Paused")
+        self.h_dot.setToolTip(self.h_state.text())
         self.btn_toggle.setText("Stop monitoring" if on else "Start monitoring")
         self.btn_toggle.setProperty("variant", "danger" if on else "primary")
         set_icon(self.btn_toggle, "stop" if on else "play", "danger" if on else "accent_text")
-        self.btn_toggle.style().polish(self.btn_toggle)
-        self.interval.blockSignals(True)
-        iv = mm.intervals.get(s.id, int(self.ctx.settings.get("monitor_interval")))
-        self.interval.setCurrentIndex(max(0, self.interval.findData(iv)))
-        self.interval.blockSignals(False)
+        repolish(self.btn_toggle)
         self.error.setVisible(bool(err))
-        self.error.setText(f"Last collection failed: {err}" if err else "")
+        self.error.setText(f"Last collection failed. {err}" if err else "")
+        self.hint.setText("Waiting for a successful SSH reading." if on else
+                          "Collect once or start monitoring to record metrics on a schedule.")
 
-    # ----------------------------------------------------------------- actions
-    def _toggle(self) -> None:
+    def _toggle(self):
         s = self.current
         if not s:
             return
@@ -271,94 +304,122 @@ class MonitoringPage(Page):
             mm.stop(s.id)
             self.ctx.log_activity("monitoring", f"Stopped monitoring {s.name}", server=s)
         else:
-            mm.start(s.id, self.interval.currentData())
-            self.ctx.log_activity("monitoring", f"Started monitoring {s.name} every {self.interval.currentData()}s", server=s)
-        self._update_header()
+            seconds = self.interval.currentData()
+            mm.start(s.id, seconds)
+            self.ctx.log_activity("monitoring", f"Started monitoring {s.name} every {seconds}s", server=s)
 
-    def _interval_changed(self) -> None:
+    def _interval_changed(self):
         if self.current and self.shell.monitors.is_monitored(self.current.id):
             self.shell.monitors.set_interval(self.current.id, self.interval.currentData())
 
-    def _collect_now(self) -> None:
+    def _collect_now(self):
         if self.current:
             self.shell.monitors.collect_now(self.current.id)
             self.toast(f"Collecting metrics from {self.current.name}…")
 
-    # ----------------------------------------------------------------- data
-    def _on_snapshot(self, server_id: int, snap: MonitoringSnapshot) -> None:
-        self._fill_list()
+    def _on_snapshot(self, server_id: int, snap: MonitoringSnapshot):
+        i = self.servers.findData(server_id)
+        if i >= 0:
+            self._update_choice(i)
         if self.current and server_id == self.current.id and self.isVisible():
             self._update_header()
             if snap.ssh_ok:
                 self._show_snapshot(snap)
-                self._load_history()
+            self._load_history()
 
-    def _show_snapshot(self, s: MonitoringSnapshot | None) -> None:
+    @staticmethod
+    def _capacity(used, total):
+        if used is None or not total:
+            return ""
+        return f"{fmt_bytes(used * 1024)} / {fmt_bytes(total * 1024)}"
+
+    def _show_snapshot(self, s: MonitoringSnapshot | None):
         if not s or not s.ssh_ok:
-            for m in (self.m_cpu, self.m_mem, self.m_disk, self.m_swap):
-                m.set(None)
-            for t in (self.t_load, self.t_net, self.t_uptime, self.t_latency):
-                t.set("—")
-            self.mounts.setRowCount(0)
+            for tile in (self.m_cpu, self.m_mem, self.m_disk, self.m_swap):
+                tile.set(None)
+            for tile in (self.t_load, self.t_net, self.t_uptime, self.t_latency):
+                tile.set("—")
+            self._show_mounts([])
             return
-        self.m_cpu.set(s.cpu_percent, f"{s.cpu_percent:.0f}%  ·  {s.cpu_count or '?'} cores" if s.cpu_percent is not None else None)
-        self.m_mem.set(s.mem_percent, f"{fmt_bytes((s.mem_used_kb or 0) * 1024)} / {fmt_bytes((s.mem_total_kb or 0) * 1024)}"
-                       if s.mem_total_kb else None)
-        self.m_disk.set(s.disk_percent, f"{fmt_bytes((s.disk_used_kb or 0) * 1024)} / {fmt_bytes((s.disk_total_kb or 0) * 1024)}"
-                        if s.disk_total_kb else None)
-        self.m_swap.set(s.swap_percent, None if s.swap_percent is not None else "no swap")
-        self.t_load.set(f"{s.load1:.2f}" if s.load1 is not None else "—",
-                        f"5m {s.load5:.2f} · 15m {s.load15:.2f}" if s.load5 is not None else "")
+        self.m_cpu.set(s.cpu_percent, f"{s.cpu_count} logical cores" if s.cpu_count else "Processor usage")
+        self.m_mem.set(s.mem_percent, self._capacity(s.mem_used_kb, s.mem_total_kb))
+        self.m_disk.set(s.disk_percent, self._capacity(s.disk_used_kb, s.disk_total_kb))
+        self.m_swap.set(s.swap_percent, "Swap space used" if s.swap_percent is not None else "No swap reported")
+        averages = [f"{mins}m {v:.2f}" for mins, v in ((5, s.load5), (15, s.load15)) if v is not None]
+        self.t_load.set(f"{s.load1:.2f}" if s.load1 is not None else "—", " · ".join(averages))
         self.t_net.set(f"↓ {fmt_bytes(s.net_rx_rate, '/s')}" if s.net_rx_rate is not None else "—",
-                       f"↑ {fmt_bytes(s.net_tx_rate, '/s')}" if s.net_tx_rate is not None else "rate after 2nd sample")
-        self.t_uptime.set(fmt_duration(s.uptime_seconds), f"sampled {s.ts.replace('T', ' ')}")
-        self.t_latency.set(f"{s.latency_ms:.0f} ms" if s.latency_ms is not None else "—", "TCP connect time")
-        self.mounts.setRowCount(len(s.mounts))
-        for r, m in enumerate(s.mounts):
-            for c, v in enumerate([m["mount"], m["fs"], fmt_bytes(m["total_kb"] * 1024), fmt_bytes(m["used_kb"] * 1024),
-                                   f"{m['percent']:.0f}%"]):
-                self.mounts.setItem(r, c, QTableWidgetItem(v))
+                       f"↑ {fmt_bytes(s.net_tx_rate, '/s')}" if s.net_tx_rate is not None else "Need 2 readings")
+        try:
+            sampled = datetime.fromisoformat(s.ts).strftime("%d %b %H:%M")
+        except ValueError:
+            sampled = s.ts
+        self.t_uptime.set(fmt_duration(s.uptime_seconds), sampled)
+        self.t_uptime.sub.setToolTip(f"Last successful sample at {s.ts.replace('T', ' ')}")
+        self.t_latency.set(f"{s.latency_ms:.0f} ms" if s.latency_ms is not None else "—", "TCP connect")
+        self._show_mounts(s.mounts)
 
-    def _load_history(self) -> None:
+    def _show_mounts(self, mounts):
+        self.no_mounts.setVisible(not mounts)
+        self.mounts.setVisible(bool(mounts))
+        self.mounts.setRowCount(len(mounts))
+        for row, mount in enumerate(mounts):
+            values = [mount["mount"], mount["fs"], fmt_bytes(mount["total_kb"] * 1024),
+                      fmt_bytes(mount["used_kb"] * 1024)]
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                self.mounts.setItem(row, col, item)
+            bar = QProgressBar()
+            bar.setTextVisible(False)
+            bar.setFixedHeight(5)
+            bar.setProperty("level", level_for(mount["percent"]))
+            bar.setValue(min(100, max(0, round(mount["percent"]))))
+            usage = QWidget()
+            usage.setAttribute(Qt.WA_TransparentForMouseEvents)
+            layout = QVBoxLayout(usage)
+            layout.setContentsMargins(5, 1, 6, 4)
+            layout.setSpacing(1)
+            layout.addWidget(label(fmt_pct(mount["percent"])))
+            layout.addWidget(bar)
+            self.mounts.setCellWidget(row, 4, usage)
+
+    def _load_history(self):
         if not self.current:
             return
-        minutes = self.range.currentData()
-        hist = [h for h in self.ctx.monitoring_repo.history(self.current.id, datetime.now() - timedelta(minutes=minutes))
-                if h.ssh_ok]
-        xs = []
-        for h in hist:
+        now = datetime.now()
+        start = now - timedelta(minutes=self.ranges.checkedId())
+        limit = 5000
+        rows = self.ctx.monitoring_repo.history(self.current.id, start, limit=limit)
+        times = []
+        snapshots = []
+        for sample in rows:
             try:
-                xs.append(datetime.fromisoformat(h.ts).timestamp())
-            except ValueError:
-                xs.append(0)
+                stamp = datetime.fromisoformat(sample.ts).timestamp()
+            except (ValueError, OSError, OverflowError):
+                continue
+            times.append(stamp)
+            snapshots.append(sample)
+        readings = [t for t, s in zip(times, snapshots) if s.ssh_ok]
+        self.history_panel.setVisible(bool(readings))
+        self.no_data.setVisible(not readings)
+        if readings:
+            last = datetime.fromtimestamp(readings[-1])
+            stamp = last.strftime("%H:%M:%S" if last.date() == now.date() else "%d %b %H:%M")
+            count = len(readings)
+            prefix = "Latest " if len(rows) == limit else ""
+            self.sample_count.setText(f"{prefix}{count:,} reading{'s' if count != 1 else ''}  ·  Last at {stamp}")
+        else:
+            self.sample_count.clear()
+        for chart in (self.cpu_chart, self.net_chart, self.disk_chart):
+            chart.display(times, snapshots, start.timestamp(), now.timestamp())
 
-        def series(attr, scale=1.0):
-            return [(getattr(h, attr) or 0) * scale for h in hist]
+    def on_show(self):
+        self._select()
 
-        self.cpu_curves[0].setData(xs, series("cpu_percent"))
-        self.cpu_curves[1].setData(xs, series("mem_percent"))
-        self.net_curves[0].setData(xs, series("net_rx_rate", 1 / 1024))
-        self.net_curves[1].setData(xs, series("net_tx_rate", 1 / 1024))
-        self.disk_curves[0].setData(xs, series("disk_percent"))
-        self.disk_curves[1].setData(xs, series("load1", 10))
-        now = datetime.now().timestamp()
-        for _card, plot, _legend in (self.cpu_plot, self.net_plot, self.disk_plot):
-            plot.setXRange(now - minutes * 60, now, padding=0.01)
-
-    def on_show(self) -> None:
-        if self.current:
-            self._select(self.current.id)
-        elif self.list.count():
-            self.list.setCurrentRow(0)
-
-    def on_theme_changed(self) -> None:
-        p = theme.current()
-        colors = [[p.accent, p.success], [p.accent, p.warning], [p.danger, p.muted]]
-        for (card, plot, legend), curves, cols in ((self.cpu_plot, self.cpu_curves, colors[0]),
-                                                   (self.net_plot, self.net_curves, colors[1]),
-                                                   (self.disk_plot, self.disk_curves, colors[2])):
-            self._style_plot(plot)
-            for c, col in zip(curves, cols):
-                c.setPen(pg.mkPen(col, width=2))
-            legend.setLabelTextColor(p.muted)
-        self._fill_list()
+    def on_theme_changed(self):
+        for chart in (self.cpu_chart, self.net_chart, self.disk_chart):
+            chart.style_plot()
+        for tile in (self.m_cpu, self.m_mem, self.m_disk, self.m_swap):
+            tile.ring.update()
+        for i in range(self.servers.count()):
+            self._update_choice(i)

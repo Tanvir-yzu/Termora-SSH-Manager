@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QWidget
 
 from app.ui.components import icons
 from app.ui.themes import theme
@@ -38,29 +38,6 @@ class FileColumns(QObject):
     def _toggle(self, checked):
         self.show_all = checked
         self.fit()
-
-
-class ShortLabel(QLabel):
-    """Keep long paths, transfer names and errors available on hover."""
-
-    def __init__(self, text="", role="muted"):
-        super().__init__()
-        self.setProperty("role", role)
-        self.setTextFormat(Qt.PlainText)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.setText(text)
-
-    def setText(self, text):
-        self._full_text = text
-        self.setToolTip(text)
-        self._fit()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._fit()
-
-    def _fit(self):
-        super().setText(self.fontMetrics().elidedText(self._full_text, Qt.ElideMiddle, self.contentsRect().width()))
 
 
 class ConnectionArt(QWidget):
