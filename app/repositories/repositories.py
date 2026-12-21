@@ -425,6 +425,7 @@ class SettingsRepository:
 
     DEFAULTS: dict[str, Any] = {
         "theme": "dark",
+        "startup_intro": True,
         "openssh_dir": "",
         "known_hosts_file": "",
         "strict_host_key_checking": "yes",

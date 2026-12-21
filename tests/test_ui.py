@@ -47,6 +47,10 @@ def test_main_window_builds_all_pages(qtbot, ctx):
         assert w.stack.currentWidget() is w.pages[key]
     w.set_theme("light")
     w.set_theme("dark")
+    intro = w.pages["settings"].startup_intro
+    assert intro.isChecked()
+    intro.click()
+    assert ctx.settings.get("startup_intro") is False
     w.shutdown()
 
 

@@ -95,6 +95,9 @@ def _run_gui(argv: list[str]) -> int:
         return 1
     apply_theme(app, ctx.settings.get("theme"))
     window = MainWindow(ctx)
+    if not internal and ctx.settings.get("startup_intro"):
+        from app.ui.components.startup_intro import StartupIntro
+        StartupIntro(window, window.app_logo(120))
     window.show()
     window.start()
     instance = single_instance.InstanceServer(app)

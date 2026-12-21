@@ -75,6 +75,10 @@ class SettingsPage(Page):
         self.theme.setCurrentIndex(self.theme.findData(s.get("theme")))
         self.theme.currentIndexChanged.connect(lambda _i: self.shell.set_theme(self.theme.currentData()))
         f.addRow("Theme", self.theme)
+        self.startup_intro = QCheckBox("Show intro animation when Termora starts")
+        self.startup_intro.setChecked(bool(s.get("startup_intro")))
+        self.startup_intro.toggled.connect(lambda enabled: self._set("startup_intro", enabled))
+        f.addRow("", self.startup_intro)
         v.addWidget(box)
 
         # openssh
