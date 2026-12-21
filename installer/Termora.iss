@@ -7,6 +7,10 @@
 ; installer replaces that installation, removes its old program folder and shortcuts, and the app
 ; migrates the user data folder on first start. Saved passwords and API keys are kept.
 
+#if Ver < EncodeVer(6, 7, 0)
+  #error The Termora wizard requires Inno Setup 6.7 or newer
+#endif
+
 #define AppName "Termora"
 #define AppFullName "Termora SSH Manager"
 #define AppExe "Termora.exe"
@@ -47,15 +51,46 @@ MinVersion=10.0.17763
 OutputDir={#OutDir}
 OutputBaseFilename=Termora-Setup-{#AppVersion}
 SetupIconFile=..\resources\icons\app.ico
-WizardImageFile=..\resources\brand\installer_large.bmp,..\resources\brand\installer_large@2x.bmp
-WizardSmallImageFile=..\resources\brand\installer_small.bmp,..\resources\brand\installer_small@2x.bmp
+WizardStyle=modern dark polar hidebevels
+WizardBackColor=#0B1120
+WizardImageFile=..\resources\icons\app.png
+WizardImageBackColor=none
+WizardSmallImageFile=..\resources\icons\app.png
+WizardSmallImageBackColor=none
+DisableWelcomePage=no
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppFullName}
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+
+[Messages]
+SetupWindowTitle=Termora Setup
+PrivilegesRequiredOverrideInstruction=Who will use Termora?
+WelcomeLabel1=Welcome to Termora
+WelcomeLabel2=SSH terminals, file transfers and server monitoring in one workspace.
+ClickNext=
+ButtonNext=&Continue
+ButtonBack=&Back
+WizardLicense=License agreement
+LicenseLabel=Review the terms for using Termora.
+LicenseLabel3=To continue, read and accept the license agreement.
+WizardSelectDir=Installation folder
+SelectDirDesc=Choose where to install Termora.
+SelectDirBrowseLabel=Choose Browse to change the folder.
+WizardSelectTasks=Shortcuts and integration
+SelectTasksDesc=Choose how to open Termora from Windows.
+SelectTasksLabel2=You can change File Explorer integration later in Settings.
+WizardReady=Ready to install
+ReadyLabel1=Review your choices before installing Termora.
+ReadyLabel2a=Choose Install to begin or Back to make changes.
+WizardInstalling=Installing Termora
+InstallingLabel=Setting up your workspace.
+FinishedHeadingLabel=Termora is installed
+FinishedLabel=Your workspace is ready.
+FinishedLabelNoIcons=Your workspace is ready.
+ClickFinish=
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
@@ -96,6 +131,8 @@ Filename: "{app}\{#AppExe}"; Parameters: "--no-terminal"; WorkingDir: "{app}"; F
 Type: filesandordirs; Name: "{app}\runtime"
 
 [Code]
+#include "Wizard.iss"
+
 function RelaunchRequested(): Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
