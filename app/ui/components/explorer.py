@@ -2,13 +2,21 @@
 command bar. The widgets know nothing about files; the page supplies paths, titles and actions."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLineEdit, QMenu, QSizePolicy, QTabBar, QToolButton,
-                               QWidget)
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLineEdit,
+    QMenu,
+    QSizePolicy,
+    QTabBar,
+    QToolButton,
+    QWidget,
+)
 
 from app.ui.components.widgets import set_icon
 
@@ -27,7 +35,8 @@ class BreadcrumbBar(QFrame):
         super().__init__(parent)
         self.setObjectName("Breadcrumb")
         self.setCursor(Qt.IBeamCursor)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setMinimumWidth(125)
         self._children = children
         self._crumbs: list[Crumb] = []
         self._items: list[Crumb] = []
@@ -77,8 +86,9 @@ class BreadcrumbBar(QFrame):
         root_label, root_path = crumbs[0] if crumbs else ("", "")
         self.root_btn.setToolTip(root_label)
         items = crumbs[1:] if len(crumbs) > 1 else list(crumbs)
-        if len(crumbs) > 1:                                  # icon › first folder …
-            self._crumb_lay.addWidget(self._chevron(root_path))
+        self._root_chevron = self._chevron(root_path) if len(crumbs) > 1 else None
+        if self._root_chevron:
+            self._crumb_lay.addWidget(self._root_chevron)
         for lbl, path in items:
             btn = QToolButton()
             btn.setObjectName("Crumb")
@@ -126,13 +136,23 @@ class BreadcrumbBar(QFrame):
         if not self._widgets:
             self.overflow.hide()
             return
+        self._widgets[-1][0].setText(self._items[-1][0])
         widths = [b.sizeHint().width() + c.sizeHint().width() for b, c in self._widgets]
-        avail = self.width() - self.root_btn.sizeHint().width() - 40
+        prefix = self._root_chevron.sizeHint().width() if self._root_chevron else 0
+        avail = self.width() - self.root_btn.sizeHint().width() - 12 - prefix
         total, first = sum(widths), 0
         while first < len(widths) - 1 and total > avail:
             total -= widths[first]
             first += 1
+        if self._root_chevron:
+            self._root_chevron.setVisible(first == 0)
+        if first:
+            avail += prefix - self.overflow.sizeHint().width()
         for i, (b, c) in enumerate(self._widgets):
+            if i == len(widths) - 1:
+                # Elide a long leaf instead of forcing the whole splitter wider.
+                room = avail - (total - widths[i]) - c.sizeHint().width()
+                b.setText(b.fontMetrics().elidedText(self._items[i][0], Qt.ElideMiddle, max(24, room - 16)))
             b.setVisible(i >= first and not self.editing)
             c.setVisible(i >= first and not self.editing)
         menu = self.overflow.menu()
@@ -398,6 +418,7 @@ class CommandBar(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("CommandBar")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(4, 2, 4, 2)
         self.lay.setSpacing(2)

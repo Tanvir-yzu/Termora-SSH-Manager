@@ -9,27 +9,78 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import (QTimer, QAbstractTableModel, QDir, QFileInfo, QItemSelection, QItemSelectionModel,
-                            QMimeData, QModelIndex, QSortFilterProxyModel, Qt, QUrl, Signal)
-from PySide6.QtGui import QActionGroup, QDesktopServices, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QToolButton, QStackedWidget, QListWidgetItem, QListWidget, QAbstractItemView, QComboBox,
-                               QFileIconProvider, QFileSystemModel, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
-                               QMessageBox, QProgressBar, QScrollArea, QSplitter, QTableView, QTreeView, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QDir,
+    QFileInfo,
+    QItemSelection,
+    QItemSelectionModel,
+    QMimeData,
+    QModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import (
+    QActionGroup,
+    QDesktopServices,
+    QGuiApplication,
+    QKeySequence,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QFileIconProvider,
+    QFileSystemModel,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QStackedWidget,
+    QTableView,
+    QToolButton,
+    QTreeView,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.core.errors import ValidationError
 from app.models.models import RemoteEntry, Server
-from app.services.sftp_service import (  # noqa: F401 - safe_local_name is re-exported
+from app.services.sftp_service import (
     TransferJob,
     download_target,
     remote_join,
     safe_local_name,
     unsafe_local_name,
 )
-from app.ui.components.widgets import (Card, IconLabel, PageHeader, Spinner, StatusDot, button, confirm,
-                                       error_text, fmt_bytes, label, show_error, tool_button)
 from app.ui.components import icons
+from app.ui.components.dashboard_widgets import Chip
 from app.ui.components.explorer import BreadcrumbBar, CommandBar, FolderTabs
+from app.ui.components.sftp_widgets import ConnectionArt, FileColumns, ShortLabel
+from app.ui.components.widgets import (
+    Card,
+    Spinner,
+    StatusDot,
+    button,
+    confirm,
+    error_text,
+    fmt_bytes,
+    label,
+    set_icon,
+    show_error,
+    tool_button,
+)
 from app.ui.dialogs.misc_dialogs import ChmodDialog, ask_text
 from app.ui.flows import ensure_host_trusted
 from app.ui.pages.base import Page
@@ -197,10 +248,10 @@ class RemoteModel(QAbstractTableModel):
         self.entries = entries
         self.endResetModel()
 
-    def rowCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self.entries)
+    def rowCount(self, parent=None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(self.entries)
 
-    def columnCount(self, parent=QModelIndex()) -> int:
+    def columnCount(self, parent=None) -> int:
         return len(self.HEAD)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
@@ -277,9 +328,7 @@ class RemoteView(QTableView):
         self.setDropIndicatorShown(True)
 
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls() and e.source() is None:
-            e.acceptProposedAction()
-        elif e.mimeData().hasUrls():
+        if e.mimeData().hasUrls():
             e.acceptProposedAction()
         else:
             super().dragEnterEvent(e)
@@ -347,20 +396,25 @@ class TransferRow(QFrame):
     def __init__(self, job: TransferJob, on_cancel):
         super().__init__()
         self.job = job
-        self.setObjectName("CardFlat")
+        self.setObjectName("TransferJob")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 7, 8, 7)
         lay.setSpacing(10)
-        lay.addWidget(IconLabel("upload" if job.direction == "upload" else "download", "accent", 16))
+        upload = job.direction == "upload"
+        glyph = Chip(job.direction, "accent" if upload else "cyan", 34, 17)
+        glyph.setToolTip("Upload" if upload else "Download")
+        lay.addWidget(glyph)
         col = QVBoxLayout()
         col.setSpacing(4)
-        self.title = label(job.name)
-        self.title.setStyleSheet("font-weight: 600;")
-        self.sub = label("Queued", "subtle")
+        self.title = ShortLabel(job.name, "h3")
+        self.sub = ShortLabel("Queued")
+        self.sub.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         top = QHBoxLayout()
-        top.addWidget(self.title)
-        top.addStretch(1)
-        top.addWidget(self.sub)
+        top.setSpacing(14)
+        top.addWidget(self.title, 3)
+        top.addWidget(self.sub, 2)
+        if job.size:
+            top.addWidget(label(fmt_bytes(job.size), "muted"))
         col.addLayout(top)
         self.bar = QProgressBar()
         self.bar.setRange(0, 100)
@@ -376,13 +430,13 @@ class TransferRow(QFrame):
         self.bar.setValue(j.percent)
         if j.status == "running":
             cur = f" · {j.current_file}" if j.current_file and j.current_file != j.name else ""
-            self.sub.setText(f"{j.percent}%{cur}")
+            self.sub.setText(f"{'Uploading' if j.direction == 'upload' else 'Downloading'}{cur} · {j.percent}%")
         elif j.status == "done":
             self.sub.setText("Completed")
             self.bar.setProperty("level", "ok")
             self.bar.style().polish(self.bar)
         elif j.status in ("failed", "cancelled"):
-            self.sub.setText(("Cancelled" if j.status == "cancelled" else f"Failed: {j.message}")[:90])
+            self.sub.setText("Cancelled" if j.status == "cancelled" else f"Failed: {j.message}")
             self.sub.setToolTip(j.message)
             self.bar.setProperty("level", "crit")
             self.bar.style().polish(self.bar)
@@ -397,7 +451,8 @@ class SftpPage(Page):
 
     def __init__(self, shell):
         super().__init__(shell)
-        self.root.setContentsMargins(20, 18, 20, 14)
+        self.root.setContentsMargins(22, 18, 22, 16)
+        self.root.setSpacing(14)
         self.server: Server | None = None
         self.remote_path = ""
         self.remote_home = "/"
@@ -406,6 +461,7 @@ class SftpPage(Page):
         self._job_seq = 0
         self._running = 0
         self._list_handle = None
+        self._connecting = False
         from app.core.edit_sync import EditSync
         self.edits = EditSync(self)                     # opened remote files, uploaded back on save
         self.edits.changed.connect(self._edit_saved)
@@ -423,12 +479,33 @@ class SftpPage(Page):
 
     # ------------------------------------------------------------------- build
     def _build(self) -> None:
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        header.addWidget(Chip("folder", "accent", 44, 23))
+        title = label("SFTP File Manager")
+        title.setObjectName("PageTitle")
+        header.addWidget(title)
+        self.remote_dot = StatusDot("disconnected", 9)
+        header.addWidget(self.remote_dot)
+        self.connection_state = label("Disconnected", "muted")
+        header.addWidget(self.connection_state)
+        header.addStretch(1)
         self.server_combo = QComboBox()
-        self.server_combo.setMinimumWidth(260)
+        self.server_combo.setObjectName("SftpServer")
+        self.server_combo.setAccessibleName("SFTP server")
+        self.server_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.server_combo.setMinimumWidth(210)
+        self.server_combo.setMaximumWidth(358)
+        self.server_combo.currentIndexChanged.connect(self._sync_target)
+        header.addWidget(self.server_combo, 3)
         self.btn_connect = button("Connect", "plug", "primary", on_click=self._toggle_connect)
-        self.root.addWidget(PageHeader("SFTP File Manager", "Transfer files between this PC and your servers over OpenSSH SFTP.",
-                                       [self.server_combo, self.btn_connect]))
+        self.btn_add = button("Add server", "plus", "primary",
+                              on_click=lambda: self.shell.pages["servers"].add_server())
+        header.addWidget(self.btn_connect)
+        header.addWidget(self.btn_add)
+        self.root.addLayout(header)
         split = QSplitter(Qt.Horizontal)
+        split.setHandleWidth(12)
         split.setChildrenCollapsible(False)
         self.local_pane = self._build_local()
         split.addWidget(self.local_pane)
@@ -437,26 +514,30 @@ class SftpPage(Page):
         split.setSizes([1, 1])
         self.main_split = split
         self.set_remote_visible(bool(self.ctx.settings.get("sftp_remote_visible", True)), save=False)
-        vsplit = QSplitter(Qt.Vertical)
-        vsplit.setChildrenCollapsible(False)
-        vsplit.addWidget(split)
-        vsplit.addWidget(self._build_transfers())
-        vsplit.setStretchFactor(0, 4)
-        vsplit.setStretchFactor(1, 1)
-        self.root.addWidget(vsplit, 1)
+        self.vsplit = QSplitter(Qt.Vertical)
+        self.vsplit.setHandleWidth(12)
+        self.vsplit.setChildrenCollapsible(False)
+        self.vsplit.addWidget(split)
+        self.queue = self._build_transfers()
+        self.vsplit.addWidget(self.queue)
+        self.vsplit.setStretchFactor(0, 1)
+        self.vsplit.setStretchFactor(1, 0)
+        self.root.addWidget(self.vsplit, 1)
+        self._update_summary()
 
     # -- Explorer-style pane chrome ----------------------------------------------------------------------
     def _pane_frame(self, icon_name: str, title: str):
-        """A pane like a Windows 11 Explorer window: tab strip, then address row + command bar, then the files."""
+        """Shared folder tabs, navigation and file area."""
         pane = QFrame()
         pane.setObjectName("ExplorerPane")
+        pane.setMinimumWidth(374)
         v = QVBoxLayout(pane)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         tabrow = QHBoxLayout()
-        tabrow.setContentsMargins(10, 6, 8, 0)
+        tabrow.setContentsMargins(12, 11, 10, 9)
         tabrow.setSpacing(6)
-        tag = IconLabel(icon_name, "accent", 16)
+        tag = Chip(icon_name, "accent" if icon_name == "monitor" else "cyan", 32, 17)
         tag.setToolTip(title)
         tabrow.addWidget(tag, 0, Qt.AlignVCenter)
         name = label(title)
@@ -466,33 +547,34 @@ class SftpPage(Page):
         chrome = QFrame()
         chrome.setObjectName("ExplorerChrome")
         cv = QVBoxLayout(chrome)
-        cv.setContentsMargins(8, 7, 8, 4)
-        cv.setSpacing(4)
+        cv.setContentsMargins(10, 7, 10, 6)
+        cv.setSpacing(6)
         v.addWidget(chrome)
         body = QVBoxLayout()
-        body.setContentsMargins(6, 6, 6, 6)
+        body.setContentsMargins(10, 8, 10, 10)
+        body.setSpacing(8)
         v.addLayout(body, 1)
         return pane, tabrow, cv, body
 
     def _nav_row(self, actions, crumbs: BreadcrumbBar, search: QLineEdit) -> tuple[QHBoxLayout, list[QToolButton]]:
         row = QHBoxLayout()
-        row.setSpacing(2)
+        row.setSpacing(1)
         buttons = []
         for icon_name, tip, fn in actions:
             b = QToolButton()
             b.setObjectName("NavButton")
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(tip)
-            from app.ui.components.widgets import set_icon
             set_icon(b, icon_name, "muted", 16)
             b.clicked.connect(lambda _=False, f=fn: f())
             row.addWidget(b)
             buttons.append(b)
-        row.addSpacing(6)
-        row.addWidget(crumbs, 1)
-        row.addSpacing(6)
-        search.setMinimumWidth(120)
-        search.setMaximumWidth(230)
+        row.addSpacing(2)
+        row.addWidget(crumbs, 2)
+        row.addSpacing(4)
+        search.setMinimumWidth(98)
+        search.setMaximumWidth(190)
+        search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         row.addWidget(search, 1)
         return row, buttons
 
@@ -506,9 +588,11 @@ class SftpPage(Page):
     def _build_local(self) -> QWidget:
         pane, tabrow, chrome, body = self._pane_frame("monitor", "Local")
         self.local_tabs = FolderTabs(self.local_cd, self._local_title, "folder", lambda: str(Path.home()))
+        self.local_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.local_tabs.changed.connect(self._local_tabs_changed)
         tabrow.addWidget(self.local_tabs, 1)
         self.btn_cmd = self._terminal_button()
+        self.btn_cmd.setObjectName("FolderTerminal")
         tabrow.addWidget(self.btn_cmd, 0, Qt.AlignVCenter)
         self.btn_remote = tool_button("server", "Show or hide the Remote pane", self.toggle_remote)
         self.btn_remote.setCheckable(True)
@@ -540,8 +624,6 @@ class SftpPage(Page):
         self.lc_paste = cb.add("paste", "Paste (Ctrl+V)", self.local_paste)
         self.lc_rename = cb.add("rename", "Rename (F2)", self._local_rename_selected)
         self.lc_share = cb.add("share", "Share on my network (phone, tablet…)", self._local_share_selected)
-        self.btn_upload = cb.add("upload", "Upload the selected items to the remote folder", self.upload_selected,
-                                 role="accent")
         self.lc_delete = cb.add("trash", "Delete (Del): move to the Recycle Bin", self._local_delete_selected)
         cb.separator()
         self.local_sort_menu = QMenu(self)
@@ -576,6 +658,7 @@ class SftpPage(Page):
         self.local_view.setColumnWidth(2, 100)
         self.local_view.setColumnWidth(3, 140)
         self.local_view.header().setMinimumSectionSize(60)
+        self.local_columns = FileColumns(self.local_view, {1: 270, 2: 530, 3: 421})
         self.local_view.doubleClicked.connect(self._local_activate)
         self.local_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.local_view.customContextMenuRequested.connect(self._local_menu)
@@ -606,10 +689,22 @@ class SftpPage(Page):
         self.local_split.addWidget(self.local_stack)
         self.local_split.setStretchFactor(0, 0)
         self.local_split.setStretchFactor(1, 1)
-        self.local_split.setSizes([190, 600])
+        self.local_split.setSizes([150, 600])
         self.quick.setMinimumWidth(130)
         self.quick.setVisible(bool(self.ctx.settings.get("sftp_quick_access_visible")))
         body.addWidget(self.local_split, 1)
+        footer = QHBoxLayout()
+        self.btn_quick = tool_button("columns", "Show or hide Quick access", self.toggle_quick_access)
+        self.btn_quick.setCheckable(True)
+        self.btn_quick.setChecked(not self.quick.isHidden())
+        footer.addWidget(self.btn_quick)
+        self.local_count = label("", "muted")
+        footer.addWidget(self.local_count, 1)
+        self.btn_upload = button("Upload", "upload", "primary", "Upload selected items to the remote folder",
+                                 self.upload_selected)
+        self.btn_upload.setObjectName("FileTransfer")
+        footer.addWidget(self.btn_upload)
+        body.addLayout(footer)
         self._shortcuts(pane, [
             ("Ctrl+T", lambda: self.local_tabs.new_tab()), ("Ctrl+W", self.local_tabs.close_current),
             ("Ctrl+Tab", lambda: self.local_tabs.next_tab(1)), ("Ctrl+Shift+Tab", lambda: self.local_tabs.next_tab(-1)),
@@ -641,7 +736,6 @@ class SftpPage(Page):
 
     def _terminal_button(self) -> QToolButton:
         from app.terminal.profiles import LOCAL_TITLES, available_local_profiles
-        from app.ui.components.widgets import set_icon
 
         def prof_title(kind: str) -> str:
             return LOCAL_TITLES.get(kind, kind)
@@ -693,6 +787,7 @@ class SftpPage(Page):
         self.remote_proxy.beginFilterChange()
         self.remote_proxy.filter_text = text.strip().lower()
         self.remote_proxy.endFilterChange()
+        self._update_commands()
 
     def _local_filter_changed(self, _text: str) -> None:
         if self.results_mode() and not self.local_search.text().strip():
@@ -702,11 +797,15 @@ class SftpPage(Page):
     def _apply_local_filter(self, term: str | None = None) -> None:
         term = (self.local_search.text() if term is None else term).strip().lower()
         root = self.local_view.rootIndex()
+        matches = 0
         for r in range(self.fs_model.rowCount(root)):
             name = self.fs_model.fileName(self.fs_model.index(r, 0, root)).lower()
             self.local_view.setRowHidden(r, root, bool(term) and term not in name)
+            matches += term in name
+        self._local_matches = matches
         if self.icons_mode():
             self.icon_view.set_filter(term)
+        self._update_commands()
 
     def results_mode(self) -> bool:
         return self.local_stack.currentWidget() is self.results
@@ -719,6 +818,7 @@ class SftpPage(Page):
         lay.setSpacing(6)
         bar = QHBoxLayout()
         self.results_title = label("", "subtle")
+        self.results_title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         bar.addWidget(self.results_title, 1)
         self.results_stop = button("Stop", "stop", on_click=self._stop_search)
         bar.addWidget(self.results_stop)
@@ -737,6 +837,7 @@ class SftpPage(Page):
         self.results_tree.setColumnWidth(1, 220)
         self.results_tree.setColumnWidth(2, 80)
         self.results_tree.setColumnWidth(3, 130)
+        self.result_columns = FileColumns(self.results_tree, {1: 420, 2: 510, 3: 650})
         self.results_tree.itemDoubleClicked.connect(lambda it, _c: self._activate_path(it.data(0, Qt.UserRole)))
         self.results_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.results_tree.customContextMenuRequested.connect(
@@ -760,6 +861,7 @@ class SftpPage(Page):
         self.results_tree.setSortingEnabled(False)
         self.results_root = root
         self.local_stack.setCurrentWidget(self.results)
+        self._update_commands()
         self.results_stop.show()
         self.results_title.setText(f"Searching for “{term}” in {root}…")
 
@@ -784,6 +886,7 @@ class SftpPage(Page):
 
     def _add_results(self, batch) -> None:
         from datetime import datetime
+
         from PySide6.QtCore import QFileInfo
         from PySide6.QtWidgets import QTreeWidgetItem
         root = Path(self.results_root)
@@ -803,6 +906,8 @@ class SftpPage(Page):
             n = self.results_tree.topLevelItemCount()
             self.results_title.setText(f"Searching… {n} found so far")
 
+        self._update_commands()
+
     def _stop_search(self) -> None:
         if self._search_task is not None:
             self._search_task.cancel()
@@ -813,6 +918,7 @@ class SftpPage(Page):
         self._stop_search()
         self.local_stack.setCurrentWidget(self.icon_view if self.ctx.settings.get("sftp_local_view") == "icons"
                                           else self.local_view)
+        self._update_commands()
 
     # -- view mode ---------------------------------------------------------------------------------------
     def icons_mode(self) -> bool:
@@ -835,10 +941,9 @@ class SftpPage(Page):
         self._update_commands()
 
     def _sync_view_button(self) -> None:
-        from app.ui.components.widgets import set_icon
         icons = self.icons_mode()
         set_icon(self.btn_view, "list" if icons else "grid", "muted")
-        self.btn_view.setToolTip("Switch to Details" if icons else "Switch to Large icons (grouped by date)")
+        self.btn_view.setToolTip("View options and file layout")
 
     # -- Quick access sidebar -----------------------------------------------------------------------------
     def refresh_quick_access(self) -> None:
@@ -850,6 +955,7 @@ class SftpPage(Page):
     def toggle_quick_access(self) -> None:
         on = self.quick.isHidden()
         self.quick.setVisible(on)
+        self.btn_quick.setChecked(on)
         self.ctx.settings.set("sftp_quick_access_visible", on)
 
     def pin_folder(self, path: str) -> None:
@@ -867,12 +973,14 @@ class SftpPage(Page):
 
     def _build_remote(self) -> QWidget:
         pane, tabrow, chrome, body = self._pane_frame("server", "Remote")
-        self.remote_dot = StatusDot("disconnected", 8)
-        tabrow.addWidget(self.remote_dot, 0, Qt.AlignVCenter)
+        self.remote_chrome = chrome.parentWidget()
         self.remote_tabs = FolderTabs(self.remote_cd, self._remote_title, "folder",
                                       lambda: self.remote_home if self.server else None)
+        self.remote_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.remote_tabs.changed.connect(self._remote_tabs_changed)
         tabrow.addWidget(self.remote_tabs, 1)
+        self.remote_spacer = QWidget()
+        tabrow.addWidget(self.remote_spacer, 1)
         self.spinner = Spinner(16)
         tabrow.addWidget(self.spinner, 0, Qt.AlignVCenter)
         tabrow.addWidget(tool_button("x", "Hide the Remote pane (show it again with the server button on the Local side)",
@@ -901,8 +1009,6 @@ class SftpPage(Page):
                               lambda: self.clip_set("remote", "copy"))
         self.rc_paste = cb.add("paste", "Paste (Ctrl+V)", self.remote_paste)
         self.rc_rename = cb.add("rename", "Rename (F2)", lambda: self._remote_single(self.remote_rename))
-        self.rc_download = cb.add("download", "Download the selected items to the local folder", self.download_selected,
-                                  role="accent")
         self.rc_chmod = cb.add("lock", "Permissions…", lambda: self._remote_single(self.remote_chmod))
         self.rc_delete = cb.add("trash", "Delete (Del)", self._remote_delete_selected)
         cb.separator()
@@ -928,22 +1034,52 @@ class SftpPage(Page):
         self.remote_view.setSortingEnabled(True)
         self.remote_view.sortByColumn(0, Qt.AscendingOrder)
         self.remote_view.verticalHeader().hide()
-        self.remote_view.verticalHeader().setDefaultSectionSize(30)
+        self.remote_view.verticalHeader().setDefaultSectionSize(36)
         self.remote_view.setShowGrid(False)
         self.remote_view.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.remote_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.remote_view.setEditTriggers(QAbstractItemView.NoEditTriggers)
         hh = self.remote_view.horizontalHeader()
+        hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        hh.setMinimumSectionSize(75)
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         for c, wdt in ((1, 80), (2, 130), (3, 95), (4, 90)):
             hh.setSectionResizeMode(c, QHeaderView.Interactive)
             hh.resizeSection(c, wdt)
+        self.remote_columns = FileColumns(self.remote_view, {1: 270, 2: 410, 3: 516, 4: 612})
         self.remote_view.doubleClicked.connect(self._remote_activate)
         self.remote_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.remote_view.customContextMenuRequested.connect(self._remote_menu)
         self.remote_view.files_dropped.connect(self._upload_dropped)
         self.remote_view.selectionModel().selectionChanged.connect(self._update_commands)
         body.addWidget(self.remote_view, 1)
+        self.remote_footer = QWidget()
+        footer = QHBoxLayout(self.remote_footer)
+        footer.setContentsMargins(4, 0, 0, 0)
+        self.remote_count = label("", "muted")
+        footer.addWidget(self.remote_count, 1)
+        self.rc_download = button("Download", "download", "primary", "Download selected items to the local folder",
+                                  self.download_selected)
+        self.rc_download.setObjectName("FileTransfer")
+        footer.addWidget(self.rc_download)
+        body.addWidget(self.remote_footer)
+        self.remote_idle = QWidget()
+        idle = QVBoxLayout(self.remote_idle)
+        idle.setContentsMargins(12, 0, 12, 36)
+        idle.setSpacing(10)
+        idle.addStretch()
+        idle.addWidget(ConnectionArt(), 0, Qt.AlignHCenter)
+        self.idle_title = label("")
+        self.idle_title.setObjectName("SftpIdleTitle")
+        idle.addWidget(self.idle_title, 0, Qt.AlignHCenter)
+        self.idle_caption = ShortLabel()
+        self.idle_caption.setAlignment(Qt.AlignCenter)
+        idle.addWidget(self.idle_caption)
+        idle.addSpacing(4)
+        idle.addWidget(button("Manage servers", "server", on_click=lambda: self.ctx.bus.navigate.emit("servers")),
+                       0, Qt.AlignHCenter)
+        idle.addStretch()
+        body.addWidget(self.remote_idle, 1)
         self._shortcuts(pane, [
             ("Ctrl+T", lambda: self.server and self.remote_tabs.new_tab()), ("Ctrl+W", self.remote_tabs.close_current),
             ("Ctrl+Tab", lambda: self.remote_tabs.next_tab(1)), ("Ctrl+Shift+Tab", lambda: self.remote_tabs.next_tab(-1)),
@@ -961,16 +1097,19 @@ class SftpPage(Page):
     def _build_transfers(self) -> QWidget:
         card = Card(margins=12, spacing=8)
         head = QHBoxLayout()
-        head.addWidget(IconLabel("network", "accent", 16))
-        head.addWidget(label("Transfers", "h2"))
-        self.transfer_summary = label("No transfers", "subtle")
-        head.addWidget(self.transfer_summary)
-        head.addStretch(1)
+        head.setSpacing(10)
+        head.addWidget(Chip("network", "accent", 34, 17))
+        head.addWidget(label("Transfer queue", "h2"))
+        self.transfer_summary = ShortLabel()
+        head.addWidget(self.transfer_summary, 1)
         self.btn_edits = button("Editing", "edit", on_click=self._show_edits_menu)
         self.btn_edits.setToolTip("Files opened from a server: every time you save one, Termora uploads it back")
         self.btn_edits.hide()
         head.addWidget(self.btn_edits)
-        head.addWidget(button("Clear finished", on_click=self.clear_finished))
+        self.clear_jobs = button("Clear finished", "eraser", on_click=self.clear_finished)
+        head.addWidget(self.clear_jobs)
+        self.queue_toggle = tool_button("chevrons-down", "Collapse queue", self._toggle_queue)
+        head.addWidget(self.queue_toggle)
         card.lay.addLayout(head)
         self.transfer_area = QScrollArea()
         self.transfer_area.setWidgetResizable(True)
@@ -982,10 +1121,34 @@ class SftpPage(Page):
         self.transfer_list.addStretch(1)
         self.transfer_area.setWidget(inner)
         card.lay.addWidget(self.transfer_area, 1)
-        card.setMinimumHeight(120)
+        self._queue_height = 156
         return card
 
+    def _toggle_queue(self):
+        self._show_queue(self.transfer_area.isHidden())
+
+    def _show_queue(self, expand):
+        if expand == (not self.transfer_area.isHidden()):
+            return
+        if not expand and self.queue.isVisible():
+            self._queue_height = max(130, self.queue.height())
+        self.transfer_area.setVisible(expand)
+        self.queue.setMaximumHeight(16777215 if expand else self.queue.sizeHint().height())
+        self.queue_toggle.setToolTip("Collapse queue" if expand else "Expand queue")
+        set_icon(self.queue_toggle, "chevrons-down" if expand else "chevrons-up")
+        height = self._queue_height if expand else self.queue.maximumHeight()
+        self.vsplit.setSizes([max(1, self.vsplit.height() - self.vsplit.handleWidth() - height), height])
+
     # ------------------------------------------------------------------- connection
+    def _sync_target(self):
+        available = self.server_combo.currentData() is not None
+        self.btn_add.setVisible(not available)
+        self.btn_connect.setVisible(available)
+        self.server_combo.setVisible(available)
+        self.server_combo.setToolTip(self.server_combo.currentText())
+        self.idle_title.setText("Connect to a server" if available else "Add your first server")
+        self.idle_caption.setText(self.server_combo.currentText() if available else "Save a server to browse its files over SFTP.")
+
     def _fill_servers(self) -> None:
         cur = self.server_combo.currentData()
         self.server_combo.clear()
@@ -995,6 +1158,7 @@ class SftpPage(Page):
             self.server_combo.setCurrentIndex(self.server_combo.findData(cur))
         if self.server and not self.ctx.servers.get(self.server.id):
             self._disconnect()
+        self._sync_target()
         for f in self.edits.files():
             if not self.ctx.servers.get(f.server_id):
                 self.edits.unwatch(f.local_path)
@@ -1003,8 +1167,9 @@ class SftpPage(Page):
         self.ctx.bus.navigate.emit(self.key)
         self.set_remote_visible(True)
         i = self.server_combo.findData(server_id)
-        if i >= 0:
-            self.server_combo.setCurrentIndex(i)
+        if i < 0 or self._connecting:
+            return
+        self.server_combo.setCurrentIndex(i)
         if self.server and self.server.id == server_id:
             return
         self._disconnect()
@@ -1017,21 +1182,38 @@ class SftpPage(Page):
             self._connect()
 
     def _connect(self) -> None:
+        if self._connecting:
+            return
         sid = self.server_combo.currentData()
         server = self.ctx.servers.get(sid) if sid is not None else None
         if not server:
             self.toast("Select a server to connect.", "warning")
             return
+        self.set_remote_visible(True)
+        self._connecting = True
         self.spinner.start()
         self.btn_connect.setEnabled(False)
+        self.server_combo.setEnabled(False)
         self.remote_dot.set_state("connecting")
+        self.connection_state.setText("Connecting…")
+        self.idle_title.setText("Connecting…")
+
+        def finish():
+            self._connecting = False
+            self.spinner.stop()
+            self.btn_connect.setEnabled(True)
+            self.server_combo.setEnabled(True)
+            self._sync_target()
 
         def start() -> None:
             rid = self.ctx.history.start(server, "sftp")
 
             def done(home: str) -> None:
-                self.spinner.stop()
-                self.btn_connect.setEnabled(True)
+                finish()
+                if not self.ctx.servers.get(server.id):
+                    self.ctx.history.finish(rid, "failed", "Server removed")
+                    self._set_connected(False)
+                    return
                 self.server = server
                 self.remote_home = home
                 self.ctx.history.finish(rid, "success", f"SFTP session opened at {home}")
@@ -1044,9 +1226,9 @@ class SftpPage(Page):
                 self.remote_cd(home)
 
             def failed(e: BaseException) -> None:
-                self.spinner.stop()
-                self.btn_connect.setEnabled(True)
+                finish()
                 self.remote_dot.set_state("error")
+                self.connection_state.setText("Connection failed")
                 self.ctx.history.finish(rid, "failed", error_text(e))
                 self.ctx.bus.history_changed.emit()
                 show_error(self, f"SFTP connection to {server.name} failed", e)
@@ -1054,15 +1236,15 @@ class SftpPage(Page):
             run_task(self.ctx.sftp.home, server, on_done=done, on_error=failed, context=self)
 
         def abort(_msg: str) -> None:
-            self.spinner.stop()
-            self.btn_connect.setEnabled(True)
-            self.remote_dot.set_state("disconnected")
+            finish()
+            self._set_connected(False)
 
         ensure_host_trusted(self.ctx, server, self, start, abort)
 
     def _disconnect(self) -> None:
         if self._list_handle:
             self._list_handle.cancel()
+        self.spinner.stop()
         self.server = None
         self.remote_path = ""
         self.remote_model.set_entries([])
@@ -1075,12 +1257,16 @@ class SftpPage(Page):
 
     def _set_connected(self, on: bool) -> None:
         self.remote_dot.set_state("connected" if on else "disconnected")
+        self.connection_state.setText("Connected" if on else "Disconnected")
+        for w in (self.remote_chrome, self.remote_view, self.remote_tabs, self.remote_footer):
+            w.setVisible(on)
+        self.remote_idle.setVisible(not on)
+        self.remote_spacer.setVisible(not on)
         self.remote_edit.setEnabled(on)
         if not on:
             self.remote_edit.clear()
         self._update_commands()
         self.btn_connect.setText("Disconnect" if on else "Connect")
-        from app.ui.components.widgets import set_icon
         set_icon(self.btn_connect, "power" if on else "plug", "accent_text")
         self.server_combo.setEnabled(not on)
 
@@ -1390,6 +1576,7 @@ class SftpPage(Page):
         self.remote_proxy.show_hidden = on
         self.remote_proxy.endFilterChange()
         self.ctx.settings.set("sftp_show_hidden", on)
+        self._update_commands()
 
     def _copy(self, text: str) -> None:
         from PySide6.QtGui import QGuiApplication
@@ -1424,9 +1611,10 @@ class SftpPage(Page):
         name = ask_text(self, "Rename", f"New name for {e.name}", e.name, validator=_valid_name, ok_text="Rename")
         if name and name != e.name:
             new = remote_join(posixpath.dirname(e.path), name)
-            if any(x.name == name for x in self.remote_model.entries):
-                if not confirm(self, "Overwrite?", f"<b>{name}</b> already exists. Replace it?", "Replace", danger=True):
-                    return
+            if any(x.name == name for x in self.remote_model.entries) and not confirm(
+                self, "Overwrite?", f"<b>{name}</b> already exists. Replace it?", "Replace", danger=True
+            ):
+                return
             self._remote_op(self.ctx.sftp.rename, e.path, new, success=f"Renamed to {name}",
                             activity=f"Renamed {e.path} to {new} on {self.server.name}")
 
@@ -1509,8 +1697,7 @@ class SftpPage(Page):
     def _sync_local_crumbs(self) -> None:
         if hasattr(self, "local_crumbs"):
             self.local_crumbs.set_crumbs(self._local_crumbs(), self.local_dir or THIS_PC)
-            title = self._local_title(self.local_dir)
-            self.local_search.setPlaceholderText(f"Search {title}")
+            self.local_search.setPlaceholderText("Search")
 
     def _local_children(self, path: str):
         if not path:
@@ -1552,7 +1739,7 @@ class SftpPage(Page):
             acc += "/" + part
             crumbs.append((part, acc))
         self.remote_crumbs.set_crumbs(crumbs, self.remote_path)
-        self.remote_search.setPlaceholderText(f"Filter {self._remote_title(self.remote_path)}")
+        self.remote_search.setPlaceholderText("Filter")
 
     def _remote_children(self, path: str):
         """Sub-folders for a breadcrumb menu: from this session's listings, else listed now in the background."""
@@ -1581,8 +1768,14 @@ class SftpPage(Page):
         self._update_commands()
 
     # -- command bar state -------------------------------------------------------------------------------
+    @staticmethod
+    def _count_text(total, selected):
+        if selected:
+            return f"{selected} selected"
+        return f"{total} item" if total == 1 else f"{total} items"
+
     def _update_commands(self, *_args) -> None:
-        if not hasattr(self, "rc_new") or not hasattr(self, "local_nav"):
+        if not hasattr(self, "rc_download"):
             return
         on = self.server is not None
         lsel = self._local_selected()
@@ -1590,13 +1783,25 @@ class SftpPage(Page):
         folder = bool(self.local_dir)
         shareable = bool(lsel) or (folder and Path(self.local_dir).parent != Path(self.local_dir))
         listing = not self.icons_mode() and not self.results_mode()
+        if self.results_mode():
+            total = self.results_tree.topLevelItemCount()
+        elif self.icons_mode():
+            total = len(self.icon_view.visible_paths())
+        elif self.local_search.text().strip():
+            total = getattr(self, "_local_matches", 0)
+        else:
+            total = self.fs_model.rowCount(self.local_view.rootIndex())
+        self.local_count.setText(self._count_text(total, len(lsel)))
+        self.remote_count.setText(self._count_text(self.remote_proxy.rowCount(), len(rsel)))
         for b, ok in ((self.lc_new, folder), (self.lc_cut, bool(lsel)), (self.lc_copy, bool(lsel)),
                       (self.lc_paste, folder and self._can_paste_local()), (self.lc_rename, len(lsel) == 1),
-                      (self.lc_share, shareable), (self.btn_upload, on and bool(lsel)), (self.lc_delete, bool(lsel)),
+                      (self.lc_share, shareable), (self.btn_upload, on and bool(self.remote_path) and bool(lsel)),
+                      (self.lc_delete, bool(lsel)),
                       (self.lc_sort, listing),
                       (self.rc_new, on), (self.rc_cut, bool(rsel)), (self.rc_copy, bool(rsel)),
                       (self.rc_paste, self._can_paste_remote()), (self.rc_rename, len(rsel) == 1),
-                      (self.rc_download, bool(rsel)), (self.rc_chmod, len(rsel) == 1), (self.rc_delete, bool(rsel)),
+                      (self.rc_download, folder and bool(rsel)), (self.rc_chmod, len(rsel) == 1),
+                      (self.rc_delete, bool(rsel)),
                       (self.rc_sort, on), (self.rc_view, on), (self.rc_more, on)):
             b.setEnabled(ok)
         back, fwd, up, refresh = self.local_nav
@@ -1930,6 +2135,7 @@ class SftpPage(Page):
         a.setCheckable(True)
         a.setChecked(not self.quick.isHidden())
         a.triggered.connect(self.toggle_quick_access)
+        (self.result_columns if self.results_mode() else self.local_columns).add_option(m)
         a = m.addAction("Hidden items")
         a.setCheckable(True)
         a.setChecked(bool(self.ctx.settings.get("sftp_local_show_hidden")))
@@ -1951,6 +2157,7 @@ class SftpPage(Page):
     def _fill_remote_view_menu(self) -> None:
         m = self.remote_view_menu
         m.clear()
+        self.remote_columns.add_option(m)
         a = m.addAction("Hidden items")
         a.setCheckable(True)
         a.setChecked(self.remote_proxy.show_hidden)
@@ -2075,7 +2282,7 @@ class SftpPage(Page):
             self.rows[job.id].refresh()
 
             def work(progress=None, job=job, server=server) -> TransferJob:
-                self.ctx.sftp.run_transfer(server, job, lambda j: progress(j) if progress else None)
+                self.ctx.sftp.run_transfer(server, job, progress or (lambda _job: None))
                 return job
 
             run_task(work, on_progress=self._job_progress, on_done=self._job_done,
@@ -2148,11 +2355,11 @@ class SftpPage(Page):
             return
         question = None
         if f.remote_stamp and remote is None:
-            question = (f"{f.remote_path} is no longer on {f.server_name} (deleted or moved). "
-                        "Upload your saved copy to create it again?", "Upload my copy")
+            question = ((f"{f.remote_path} is no longer on {f.server_name} (deleted or moved). "
+                         "Upload your saved copy to create it again?"), "Upload my copy")
         elif f.remote_stamp and remote != f.remote_stamp:
-            question = (f"{f.remote_path} on {f.server_name} was changed by someone else after you opened it. "
-                        "Uploading your saved copy will replace those changes.", "Replace server copy")
+            question = ((f"{f.remote_path} on {f.server_name} was changed by someone else after you opened it. "
+                         "Uploading your saved copy will replace those changes."), "Replace server copy")
         if question and not confirm(self, "File changed on the server", question[0], question[1], danger=True):
             f.busy, f.skipped = False, stamp
             self.toast(f"{f.name} was not uploaded. Your changes are kept in the local copy; "
@@ -2251,10 +2458,17 @@ class SftpPage(Page):
         active = sum(1 for j in self.jobs if j.status in ("queued", "running"))
         done = sum(1 for j in self.jobs if j.status == "done")
         failed = sum(1 for j in self.jobs if j.status == "failed")
-        if not self.jobs:
-            self.transfer_summary.setText("No transfers — drag files between the panes to start")
-        else:
-            self.transfer_summary.setText(f"{active} active · {done} completed" + (f" · {failed} failed" if failed else ""))
+        cancelled = len(self.jobs) - active - done - failed
+        empty = not self.jobs
+        first_job = self.queue_toggle.isHidden()
+        self.queue_toggle.setVisible(not empty)
+        self.clear_jobs.setVisible(not empty)
+        if empty or first_job:
+            self._show_queue(not empty)
+        self.clear_jobs.setEnabled(len(self.jobs) > active)
+        counts = ((active, "active"), (done, "completed"), (failed, "failed"), (cancelled, "cancelled"))
+        self.transfer_summary.setText("Drag files between panes to start a transfer" if empty else
+                                      "  ·  ".join(f"{n} {name}" for n, name in counts if n))
 
     def shutdown(self) -> None:
         self._stop_search()

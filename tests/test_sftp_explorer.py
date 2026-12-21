@@ -17,7 +17,7 @@ def page(qtbot, tmp_path, memory_keyring, monkeypatch):
     from app.core.context import AppContext
     from app.core.openssh import detect
     from app.security.credentials import CredentialStore
-    monkeypatch.setattr(qa, "windows_quick_access", lambda: [])
+    monkeypatch.setattr(qa, "windows_quick_access", list)
     ctx = AppContext(tmp_path / "db" / "s.db", credentials=CredentialStore("ExplorerTest"),
                      openssh=detect(probe_version=False))
     from app.ui.main_window import MainWindow
@@ -248,3 +248,69 @@ def test_select_all_invert_and_sort_menu(qtbot, page, folders):
     size = next(x for x in page.local_sort_menu.actions() if x.text() == "Size")
     size.trigger()
     assert page.local_view.header().sortIndicatorSection() == 1
+
+
+def test_connection_panel_and_transfer_actions(qtbot, page, folders, make_server, monkeypatch):
+    local = folders[0]
+    page.local_cd(str(local))
+    assert page.btn_connect.isHidden() and not page.btn_add.isHidden()
+    assert not page.remote_idle.isHidden() and page.remote_chrome.isHidden()
+    server = page.ctx.servers.create(make_server(name="Staging"))
+    page._fill_servers()
+    assert page.server_combo.currentData() == server.id
+    assert not page.btn_connect.isHidden() and page.btn_add.isHidden()
+    monkeypatch.setattr("app.ui.pages.sftp_page.ensure_host_trusted", lambda _c, _s, _p, start, abort: start())
+    monkeypatch.setattr(page.ctx.sftp, "home", lambda _s: "/srv")
+    remote = RemoteEntry("app.conf", "/srv/app.conf", False, 512, "-rw-r--r--", "Dec 20")
+    monkeypatch.setattr(page.ctx.sftp, "list_dir", lambda _s, _p: [remote])
+    page.set_remote_visible(False)
+    page.btn_connect.click()
+    assert not page.server_combo.isEnabled()
+    qtbot.waitUntil(lambda: page.remote_path == "/srv")
+    assert page.remote_idle.isHidden() and not page.remote_pane.isHidden()
+    assert page.remote_count.text() == "1 item" and page.connection_state.text() == "Connected"
+    assert not page.btn_upload.isEnabled() and not page.rc_download.isEnabled()
+
+    # Hold the queue so we can inspect the destinations without opening a network connection.
+    monkeypatch.setattr(page, "MAX_PARALLEL", 0)
+    select(qtbot, page, local / "notes.txt")
+    page.remote_view.selectRow(0)
+    assert page.local_count.text() == page.remote_count.text() == "1 selected"
+    page.btn_upload.click()
+    page.rc_download.click()
+    assert [(j.direction, j.remote_path) for j in page.jobs] == [
+        ("upload", "/srv/notes.txt"), ("download", "/srv/app.conf")]
+    assert Path(page.jobs[1].local_path) == local / "app.conf"
+    assert not page.transfer_area.isHidden() and not page.clear_jobs.isEnabled()
+    page.queue_toggle.click()
+    assert page.transfer_area.isHidden() and len(page.jobs) == 2
+    for job in page.jobs:
+        page.rows[job.id].cancel.click()
+    assert page.clear_jobs.isEnabled() and "2 cancelled" in page.transfer_summary.toolTip()
+    page.clear_jobs.click()
+    assert not page.jobs and page.transfer_area.isHidden() and page.queue_toggle.isHidden()
+    page.btn_connect.click()
+    assert page.server is None and not page.remote_idle.isHidden()
+    assert page.remote_chrome.isHidden() and not page.btn_upload.isEnabled()
+
+
+def test_compact_columns_and_queue_resize(qtbot, page, make_server):
+    from app.services.sftp_service import TransferJob
+
+    page.shell.resize(1100, 680)
+    page.shell.show()
+    page.shell.navigate("sftp")
+    page.server = page.ctx.servers.create(make_server())
+    page._set_connected(True)
+    qtbot.waitUntil(lambda: page.remote_view.isColumnHidden(4))
+    page.remote_view_menu.aboutToShow.emit()
+    toggle = next(a for a in page.remote_view_menu.actions() if a.text() == "Always show all columns")
+    toggle.trigger()
+    assert all(not page.remote_view.isColumnHidden(i) for i in range(5))
+    toggle.trigger()
+    assert page.remote_view.isColumnHidden(4)
+    page._add_job(TransferJob("download", "a.txt", "/srv/a.txt", status="done", percent=100))
+    qtbot.waitUntil(lambda: page.transfer_area.isVisible())
+    page.clear_jobs.click()
+    qtbot.waitUntil(lambda: page.queue.height() < 90)
+    assert page.main_split.height() + page.queue.height() + page.vsplit.handleWidth() == page.vsplit.height()

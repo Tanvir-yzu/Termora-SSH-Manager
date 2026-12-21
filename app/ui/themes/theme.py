@@ -328,40 +328,54 @@ QPushButton:checked {{ background: {p.accent_soft}; border-color: {p.accent}; }}
 #EngineTitle {{ font-size: 10.5pt; font-weight: 700; }}
 #SetupPill[state="bad"] {{ background: {_soft(p.danger, 0.16)}; color: {p.danger}; }}
 #PaneHeader {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 10px; }}
-/* ---------- SFTP page: Windows 11 Explorer-style panes ---------- */
-#ExplorerPane {{ background: {p.sidebar}; border: 1px solid {p.border}; border-radius: 12px; }}
+/* ---------- SFTP file manager ---------- */
+#ExplorerPane {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 16px; }}
+#ExplorerPane #PaneTitle {{ font-size: 11pt; }}
+#SftpIdleTitle {{ font-size: 15pt; font-weight: 700; }}
+#SftpServer:disabled {{ color: {p.text}; background: {p.surface}; }}
+#ExplorerPane QToolButton[variant="ghost"] {{ padding: 6px; border-radius: 8px; }}
+#ExplorerPane #FolderTerminal::menu-button {{ border: none; width: 14px; }}
+#TransferJob {{ border-radius: 10px; background: {p.surface2}; }}
+#TransferJob QLabel[role="h3"] {{ color: {p.text}; font-weight: 600; }}
+#ExplorerPane QToolButton[variant="ghost"]:checked {{ background: {p.accent_soft}; }}
+#ExplorerPane QPushButton#FileTransfer:disabled {{ background: {p.surface2}; border: 1px solid {p.border}; color: {p.muted}; }}
 #PaneTitle {{ font-weight: 700; color: {p.text}; margin-right: 4px; }}
 QTabBar#FolderTabs {{ background: transparent; }}
-QTabBar#FolderTabs::tab {{ background: transparent; color: {p.muted}; border: 1px solid transparent; border-bottom: none;
-    border-top-left-radius: 8px; border-top-right-radius: 8px; padding: 7px 6px 8px 10px; margin: 0 1px 0 0;
-    min-width: 96px; max-width: 190px; }}
+QTabBar#FolderTabs::tab {{ background: transparent; color: {p.muted}; border: 1px solid transparent;
+    border-radius: 9px; padding: 6px 4px 6px 9px; margin: 0 3px 0 0; min-width: 60px; max-width: 166px; }}
 QTabBar#FolderTabs::tab:hover {{ background: {p.hover}; color: {p.text}; }}
-QTabBar#FolderTabs::tab:selected {{ background: {p.surface2}; color: {p.text}; border-color: {p.border}; font-weight: 600; }}
-QTabBar#FolderTabs QToolButton {{ background: {p.sidebar}; border: none; border-radius: 6px; padding: 2px; }}
+QTabBar#FolderTabs::tab:selected {{ background: {p.accent_soft}; color: {p.text}; border-color: {p.border_strong}; font-weight: 600; }}
+QTabBar#FolderTabs QToolButton {{ background: {p.surface}; border: none; border-radius: 6px; padding: 2px; }}
 QToolButton#NewTab {{ background: transparent; border: none; border-radius: 7px; padding: 5px; }}
 QToolButton#NewTab:hover {{ background: {p.hover}; }}
-#ExplorerChrome {{ background: {p.surface2}; border: none; border-top: 1px solid {p.border}; border-bottom: 1px solid {p.border}; }}
+#ExplorerChrome {{ background: {p.surface}; border: none; }}
 QToolButton#NavButton {{ background: transparent; border: none; border-radius: 7px; padding: 6px; }}
 QToolButton#NavButton:hover {{ background: {p.hover}; }}
 QToolButton#NavButton:disabled {{ background: transparent; }}
-#Breadcrumb {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; min-height: 30px; }}
+#Breadcrumb, #ExplorerPane #PaneSearch {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 9px; }}
+#Breadcrumb {{ min-height: 30px; }}
+#ExplorerPane #PaneSearch:focus {{ border-color: {p.accent}; }}
 #Breadcrumb:hover {{ border-color: {p.border_strong}; }}
 QToolButton#Crumb {{ background: transparent; border: none; border-radius: 6px; padding: 4px 7px; color: {p.text}; }}
 QToolButton#Crumb:hover {{ background: {p.hover}; }}
 QToolButton#CrumbChevron {{ background: transparent; border: none; border-radius: 5px; padding: 4px 2px; color: {p.muted}; }}
 QToolButton#CrumbChevron:hover {{ background: {p.hover}; }}
 QLineEdit#BreadcrumbEdit {{ background: transparent; border: none; padding: 4px 6px; }}
-#CommandBar {{ background: transparent; border: none; }}
-#CommandBar QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 6px 8px; }}
+#CommandBar {{ background: {p.surface2}; border: 1px solid {p.border}; border-radius: 10px; }}
+#CommandBar QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 5px 4px; }}
 #CommandBar QToolButton:hover {{ background: {p.hover}; }}
 #CommandBar QToolButton:pressed {{ background: {p.border}; }}
 #CommandBar QToolButton:disabled {{ background: transparent; color: {p.subtle}; }}
-#CommandBar QToolButton#CmdMenu {{ padding-right: 20px; }}
+#CommandBar QToolButton#CmdMenu {{ padding-right: 13px; }}
 #CommandBar QToolButton#CmdMenu::menu-indicator {{ image: url({icons}/chevron-down-{p.name}.svg); width: 10px; height: 10px;
-    subcontrol-origin: padding; subcontrol-position: center right; right: 6px; }}
+    subcontrol-origin: padding; subcontrol-position: center right; right: 3px; }}
 #CmdSep {{ background: {p.border}; margin: 0 4px; }}
 #ExplorerPane QTreeView, #ExplorerPane QTableView, #ExplorerPane #IconView, #ExplorerPane QListWidget#QuickAccess,
 #ExplorerPane QTreeWidget#SearchResults {{ background: {p.surface}; }}
+#ExplorerPane QTreeView, #ExplorerPane QTableView {{ border: none; padding: 0; }}
+#ExplorerPane QTreeView::item, #ExplorerPane QTableView::item {{ padding: 8px 5px; }}
+#ExplorerPane QHeaderView::section {{ background: {p.surface}; padding: 8px 6px; color: {p.muted}; }}
+#ExplorerPane QListWidget#QuickAccess {{ background: {p.surface2}; border: none; border-radius: 11px; padding: 4px; }}
 
 /* ---------- terminal page status bar, find bar & header search ---------- */
 #TerminalStatusBar {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 11px; }}
